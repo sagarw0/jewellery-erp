@@ -50,12 +50,12 @@ export const cloudService = {
   // Tenants & Dynamic Branches
   async getTenantByDomainOrSlug(domainOrSlug: string): Promise<TenantConfig | null> {
     try {
-      const clean = domainOrSlug.trim().toLowerCase();
+      const clean = domainOrSlug.trim().toLowerCase().replace(/^https?:\/\//, '').replace(/\/+$/, '');
       if (!clean) return null;
       const { data, error } = await supabase
         .from('erp_tenants')
         .select('*')
-        .or(`custom_domain.eq.${clean},slug.eq.${clean},shop_code.eq.${clean.toUpperCase()}`)
+        .or(`custom_domain.eq.${clean},custom_domain.eq.${clean}.ogaworld.in,slug.eq.${clean},shop_code.eq.${clean.toUpperCase()}`)
         .limit(1)
         .maybeSingle();
       if (error || !data) return null;
@@ -79,6 +79,11 @@ export const cloudService = {
   },
 
   async saveTenant(tenant: TenantConfig): Promise<boolean> {
+    const res = await this.saveTenantWithResult(tenant);
+    return res.ok;
+  },
+
+  async saveTenantWithResult(tenant: TenantConfig): Promise<{ ok: boolean; error?: string }> {
     try {
       const { error } = await supabase.from('erp_tenants').upsert(
         {
@@ -103,10 +108,52 @@ export const cloudService = {
         },
         { onConflict: 'id' }
       );
-      return !error;
-    } catch {
-      return false;
+      if (error) return { ok: false, error: error.message };
+      return { ok: true };
+    } catch (err: any) {
+      return { ok: false, error: err?.message || 'Network or Supabase unreachable' };
     }
+  },
+
+  async syncTenantBundleToCloud(bundle: {
+    tenant: TenantConfig;
+    branches: BranchInfo[];
+    staffUsers: Array<{
+      code: string;
+      name: string;
+      role: UserRole;
+      branchId: string;
+      password?: string;
+      email?: string;
+      phone?: string;
+      status?: string;
+      isOwner?: boolean;
+      tenant_id?: string;
+    }>;
+    accounts?: AccountMaster[];
+  }): Promise<{ ok: boolean; error?: string }> {
+    const tRes = await this.saveTenantWithResult(bundle.tenant);
+    if (!tRes.ok) {
+      return { ok: false, error: tRes.error || 'Failed writing erp_tenants (check database/sql/supabase_schema.sql)' };
+    }
+    for (const b of bundle.branches) {
+      const bOk = await this.saveBranch(b, bundle.tenant.id);
+      if (!bOk) {
+        return { ok: false, error: `Tenant created, but branch "${b.code}" failed writing erp_branches.` };
+      }
+    }
+    for (const su of bundle.staffUsers) {
+      const sOk = await this.saveStaffUser(su, bundle.tenant.id);
+      if (!sOk) {
+        return { ok: false, error: `Branches saved, but staff "${su.code}" failed writing erp_staff_users.` };
+      }
+    }
+    if (bundle.accounts) {
+      for (const acc of bundle.accounts) {
+        await this.saveAccount(acc, bundle.tenant.id);
+      }
+    }
+    return { ok: true };
   },
 
   async getBranches(tenantId: string = resolveActiveTenantId()): Promise<BranchInfo[] | null> {

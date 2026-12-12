@@ -16,6 +16,7 @@ import {
   Lock,
   Send,
   Sparkles,
+  RefreshCw,
 } from 'lucide-react';
 import { useTheme } from '../../context/ThemeContext';
 import { BranchInfo, TenantConfig } from '../../types/erp';
@@ -41,6 +42,7 @@ export interface TenantOnboardingModalProps {
     result: TenantOnboardingResult,
     options?: { switchImmediately?: boolean }
   ) => void;
+  onSyncToCloud?: (result: TenantOnboardingResult) => Promise<{ ok: boolean; error?: string }>;
 }
 
 interface BranchDraft {
@@ -71,6 +73,7 @@ export const TenantOnboardingModal: React.FC<TenantOnboardingModalProps> = ({
   onClose,
   sellerStaff,
   onTenantProvisioned,
+  onSyncToCloud,
 }) => {
   const { isDark } = useTheme();
   const [companyName, setCompanyName] = useState('');
@@ -91,6 +94,10 @@ export const TenantOnboardingModal: React.FC<TenantOnboardingModalProps> = ({
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [provisionedResult, setProvisionedResult] = useState<TenantOnboardingResult | null>(null);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const [cloudSyncState, setCloudSyncState] = useState<{
+    status: 'idle' | 'syncing' | 'synced' | 'error';
+    message?: string;
+  }>({ status: 'idle' });
 
   const [branches, setBranches] = useState<BranchDraft[]>([
     {
@@ -188,6 +195,31 @@ export const TenantOnboardingModal: React.FC<TenantOnboardingModalProps> = ({
     onTenantProvisioned(result, { switchImmediately: false });
     setProvisionedResult(result);
     setSellerAdminPassword('');
+    if (onSyncToCloud) {
+      setCloudSyncState({ status: 'syncing' });
+      onSyncToCloud(result)
+        .then((res) => {
+          setCloudSyncState(
+            res.ok
+              ? { status: 'synced', message: 'Synced to Supabase Cloud — ready on Buyer desktop/mobile!' }
+              : { status: 'error', message: res.error || 'Supabase sync failed. Run database/sql/supabase_schema.sql first.' }
+          );
+        })
+        .catch((err) => {
+          setCloudSyncState({ status: 'error', message: err?.message || 'Supabase sync failed.' });
+        });
+    }
+  };
+
+  const handleRetryCloudSync = async () => {
+    if (!provisionedResult || !onSyncToCloud) return;
+    setCloudSyncState({ status: 'syncing' });
+    const res = await onSyncToCloud(provisionedResult);
+    setCloudSyncState(
+      res.ok
+        ? { status: 'synced', message: 'Synced to Supabase Cloud — ready on Buyer desktop/mobile!' }
+        : { status: 'error', message: res.error || 'Supabase sync failed. Run database/sql/supabase_schema.sql first.' }
+    );
   };
 
   const handleCopyText = (key: string, value: string) => {
@@ -255,8 +287,7 @@ export const TenantOnboardingModal: React.FC<TenantOnboardingModalProps> = ({
             const urls = buildBuyerLaunchUrls(provisionedResult.tenant);
             const welcomeKit = [
               `Welcome to ${provisionedResult.tenant.company_name} ERP (Powered by Swarna ERP)`,
-              `Application URL: ${urls.directAppUrl}`,
-              `Custom Domain URL: ${urls.customDomainUrl}`,
+              `Login Application URL: ${urls.directAppUrl}`,
               `Buyer Login Code: ${provisionedResult.tenant.shop_code}`,
               `Owner ID: ${provisionedResult.ownerUser.code}`,
               `Owner Password: ${provisionedResult.ownerUser.password}`,
@@ -281,10 +312,45 @@ export const TenantOnboardingModal: React.FC<TenantOnboardingModalProps> = ({
                       </span>
                     </div>
                     <p className="text-[11px] opacity-85">
-                      Isolated Tenant ID <span className="font-mono font-bold">{provisionedResult.tenant.id}</span>, {provisionedResult.branches.length} showroom branch(es), sequential #0001 counters, clean accounting COA, and Supabase cloud sync are ready.
+                      Isolated Tenant ID <span className="font-mono font-bold">{provisionedResult.tenant.id}</span>, {provisionedResult.branches.length} showroom branch(es), sequential #0001 counters &amp; clean COA created.
                     </p>
                   </div>
                 </div>
+
+                {/* Live Supabase Sync Verification Status */}
+                {cloudSyncState.status !== 'idle' && (
+                  <div
+                    className={`p-3 rounded-xl border flex flex-wrap items-center justify-between gap-2 text-[11px] font-semibold ${
+                      cloudSyncState.status === 'synced'
+                        ? isDark
+                          ? 'bg-emerald-500/15 border-emerald-500/35 text-emerald-300'
+                          : 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                        : cloudSyncState.status === 'syncing'
+                          ? isDark
+                            ? 'bg-sky-500/15 border-sky-500/35 text-sky-300'
+                            : 'bg-sky-50 border-sky-200 text-sky-800'
+                          : isDark
+                            ? 'bg-amber-500/15 border-amber-500/40 text-amber-200'
+                            : 'bg-amber-50 border-amber-300 text-amber-900'
+                    }`}
+                  >
+                    <span>
+                      {cloudSyncState.status === 'syncing'
+                        ? 'Syncing store, branches & Owner credentials to Supabase Cloud...'
+                        : cloudSyncState.message}
+                    </span>
+                    {cloudSyncState.status === 'error' && onSyncToCloud && (
+                      <button
+                        type="button"
+                        onClick={handleRetryCloudSync}
+                        className="px-2.5 py-1 rounded-lg bg-[#97144d] text-white font-bold flex items-center gap-1 cursor-pointer shrink-0"
+                      >
+                        <RefreshCw className="w-3 h-3" />
+                        <span>Retry Cloud Sync</span>
+                      </button>
+                    )}
+                  </div>
+                )}
 
                 {/* Direct Live Application Link + Copy Link */}
                 <div className={`p-4 rounded-xl border space-y-3 ${isDark ? 'bg-white/5 border-white/15' : 'bg-slate-50 border-slate-200'}`}>
@@ -323,7 +389,7 @@ export const TenantOnboardingModal: React.FC<TenantOnboardingModalProps> = ({
 
                   <div>
                     <label className="block text-[10.5px] font-bold uppercase tracking-wider mb-1 opacity-75">
-                      Custom Subdomain URL (Requires Wildcard DNS *.ogaworld.in in Vercel)
+                      Optional Custom Subdomain URL (Works ONLY after GoDaddy DNS CNAME * → cname.vercel-dns.com + Vercel *.ogaworld.in)
                     </label>
                     <div className="flex items-center gap-2">
                       <input

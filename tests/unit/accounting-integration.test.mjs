@@ -1125,6 +1125,14 @@ try {
   const buyerUrls = tenantEng.buildBuyerLaunchUrls(provisionedBuyer.tenant, 'https://akshayjewellers.ogaworld.in');
   assert.equal(buyerUrls.directAppUrl, 'https://akshayjewellers.ogaworld.in/?tenant=saffron');
   assert.equal(buyerUrls.customDomainUrl, 'https://saffron.ogaworld.in');
+  const subAliasMatch = tenantEng.findTenantByIdentifier('akashjewelers', [{
+    ...provisionedBuyer.tenant,
+    id: 'ten_akash',
+    slug: 'akash',
+    shop_code: 'AKASH',
+    custom_domain: 'akashjewelers.ogaworld.in',
+  }]);
+  assert.equal(subAliasMatch?.id, 'ten_akash', 'Query slug must resolve even when matching subdomain prefix of custom_domain');
   console.log('  ✓ Qty proportional scaling, Teams chat scoping, seller admin auth & buyer URLs verified\n');
 
   console.log('ALL E2E ACCOUNTING & MODULE ASSERTIONS PASSED!');

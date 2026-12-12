@@ -3,6 +3,7 @@ dist
 dist-ssr
 .vite
 .tmp-test-build
+.vercel
 *.local
 .vscode/*
 !.vscode/extensions.json
@@ -13,3 +14,4 @@ dist-ssr
 *.njsproj
 *.sln
 *.sw?
+.vercel

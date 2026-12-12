@@ -609,13 +609,50 @@ export function App() {
     },
     options?: { switchImmediately?: boolean }
   ) => {
-    cloudService.saveTenant(result.tenant);
-    result.branches.forEach((b) => cloudService.saveBranch(b, result.tenant.id));
-    cloudService.saveStaffUser(result.ownerUser, result.tenant.id);
-    buildCleanChartOfAccounts().forEach((acc) => cloudService.saveAccount(acc, result.tenant.id));
     setAllTenants(getRegisteredTenants());
     if (options?.switchImmediately) {
       reloadTenantWorkspace(result.tenant);
+    }
+  };
+
+  const handleSyncTenantBundleToCloud = async (result: {
+    tenant: TenantConfig;
+    branches: BranchInfo[];
+    ownerUser: ProvisionedStaffSeed;
+  }): Promise<{ ok: boolean; error?: string }> => {
+    return cloudService.syncTenantBundleToCloud({
+      tenant: result.tenant,
+      branches: result.branches,
+      staffUsers: [result.ownerUser],
+      accounts: buildCleanChartOfAccounts(),
+    });
+  };
+
+  const handleSyncExistingTenantToCloud = async (
+    targetTenant: TenantConfig
+  ): Promise<{ ok: boolean; error?: string }> => {
+    try {
+      const prefix = `swarna:${targetTenant.id}`;
+      const rawBranches = localStorage.getItem(`${prefix}:erp_branches`);
+      const rawStaff = localStorage.getItem(`${prefix}:erp_staff_users`);
+      const tBranches: BranchInfo[] = rawBranches
+        ? JSON.parse(rawBranches)
+        : targetTenant.id === activeTenant.id
+          ? branches
+          : [];
+      const tStaff: ManagedUser[] = rawStaff
+        ? JSON.parse(rawStaff)
+        : targetTenant.id === activeTenant.id
+          ? staffUsers
+          : [];
+      return cloudService.syncTenantBundleToCloud({
+        tenant: targetTenant,
+        branches: tBranches,
+        staffUsers: tStaff,
+        accounts: targetTenant.is_demo ? undefined : buildCleanChartOfAccounts(),
+      });
+    } catch (err: any) {
+      return { ok: false, error: err?.message || 'Failed reading store data to sync' };
     }
   };
 
@@ -2040,6 +2077,7 @@ export function App() {
         branches={branches}
         onSwitchTenant={handleSwitchTenant}
         onTenantProvisioned={handleTenantProvisioned}
+        onSyncToCloud={handleSyncTenantBundleToCloud}
         onLoginSuccess={(user) => {
           setCurrentUser(user);
           setRbacAlert(null);
@@ -2791,6 +2829,7 @@ export function App() {
               setCurrentSection('branches');
             }}
             onSwitchTenant={handleSwitchTenant}
+            onSyncTenantToCloud={handleSyncExistingTenantToCloud}
           />
         )}
 
@@ -3014,6 +3053,7 @@ export function App() {
         onTenantProvisioned={(res, opts) => {
           handleTenantProvisioned(res, opts);
         }}
+        onSyncToCloud={handleSyncTenantBundleToCloud}
       />
 
       {/* Salesman Exact Item Deep-Link Inspector in Namabh */}

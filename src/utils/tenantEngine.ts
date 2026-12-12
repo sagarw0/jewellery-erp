@@ -247,7 +247,9 @@ export function findTenantByIdentifier(
       t.id.toLowerCase() === clean ||
       t.slug.toLowerCase() === clean ||
       t.shop_code.toLowerCase() === clean ||
-      (t.custom_domain && t.custom_domain.toLowerCase() === clean)
+      (t.custom_domain &&
+        (t.custom_domain.toLowerCase() === clean ||
+          t.custom_domain.split('.')[0].toLowerCase() === clean))
   );
 }
 

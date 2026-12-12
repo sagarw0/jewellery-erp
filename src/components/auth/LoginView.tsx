@@ -29,6 +29,7 @@ import { INITIAL_VENDORS, INITIAL_KARAGIRS } from '../../utils/mockData';
 import { INITIAL_BRANCHES } from '../../utils/branchEngine';
 import {
   DEFAULT_TENANT,
+  DEFAULT_TENANT_ID,
   ProvisionedStaffSeed,
 } from '../../utils/tenantEngine';
 import { getVendorRegisteredBranches } from '../../utils/vendorStockMonitor';
@@ -57,6 +58,11 @@ interface LoginViewProps {
     },
     options?: { switchImmediately?: boolean }
   ) => void;
+  onSyncToCloud?: (result: {
+    tenant: TenantConfig;
+    branches: BranchInfo[];
+    ownerUser: ProvisionedStaffSeed;
+  }) => Promise<{ ok: boolean; error?: string }>;
 }
 
 export const BRANCHES_LIST: { id: BranchId; label: string; city: string; code: string }[] = [
@@ -132,6 +138,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
   branches,
   onSwitchTenant,
   onTenantProvisioned,
+  onSyncToCloud,
 }) => {
   const { currentTheme, isDark, setTheme } = useTheme();
   const portalQuery = parsePortalQueryParams();
@@ -642,12 +649,23 @@ export const LoginView: React.FC<LoginViewProps> = ({
             {/* Active Tenant / Buyer Store Switcher */}
             <div className="mb-3 p-2 rounded-xl bg-black/30 border border-white/15 flex items-center justify-between gap-2 text-[11px]">
               {lockedByDomain ? (
-                <div className="flex items-center justify-between w-full">
-                  <span className="text-emerald-300 font-bold flex items-center gap-1">
-                    <ShieldCheck className="w-3.5 h-3.5" />
-                    <span>Isolated Tenant: {activeTenant.shop_code}</span>
+                <div className="flex items-center justify-between w-full gap-2">
+                  <span className="text-emerald-300 font-bold flex items-center gap-1 min-w-0 truncate">
+                    <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
+                    <span className="truncate">Isolated Tenant: {activeTenant.shop_code}</span>
                   </span>
-                  <span className="font-mono text-[10px] text-white/75">{activeBranchesList.length} branches</span>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <span className="font-mono text-[10px] text-white/75">{activeBranchesList.length} branches</span>
+                    {activeTenant.id === DEFAULT_TENANT_ID && onTenantProvisioned && (
+                      <button
+                        type="button"
+                        onClick={() => setShowOnboardingModal(true)}
+                        className="px-2 py-0.5 rounded-lg bg-amber-400/20 hover:bg-amber-400/30 border border-amber-400/40 text-amber-200 font-bold text-[10.5px] cursor-pointer"
+                      >
+                        + New Buyer
+                      </button>
+                    )}
+                  </div>
                 </div>
               ) : (
                 <>
@@ -1047,6 +1065,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
             setPassword(res.ownerUser.password);
           }
         }}
+        onSyncToCloud={onSyncToCloud}
       />
     </div>
   );

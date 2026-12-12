@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Settings, Save, Building, Scale, Percent, Users, Palette, Sun, Moon, Check, Hash, Plus, Copy, ExternalLink, Globe } from 'lucide-react';
+import { Settings, Save, Building, Scale, Percent, Users, Palette, Sun, Moon, Check, Hash, Plus, Copy, ExternalLink, Globe, RefreshCw } from 'lucide-react';
 import { bullionRatesService } from '../../services/bullionRatesService';
 import { useTheme } from '../../context/ThemeContext';
 import { BranchInfo, DocumentSequenceConfig, SequenceDocumentType, TenantConfig } from '../../types/erp';
@@ -10,7 +10,7 @@ import {
   loadTenantSequences,
   updateSequenceConfig,
 } from '../../utils/sequenceEngine';
-import { buildBuyerLaunchUrls, DEFAULT_TENANT } from '../../utils/tenantEngine';
+import { buildBuyerLaunchUrls, DEFAULT_TENANT, DEFAULT_TENANT_ID } from '../../utils/tenantEngine';
 
 interface SettingsViewProps {
   gold24kRate: number;
@@ -25,6 +25,7 @@ interface SettingsViewProps {
   onOpenTenantOnboarding?: () => void;
   onOpenAddBranch?: () => void;
   onSwitchTenant?: (tenantId: string) => void;
+  onSyncTenantToCloud?: (tenant: TenantConfig) => Promise<{ ok: boolean; error?: string }>;
 }
 
 const SEQUENCE_DOC_LABELS: { docType: SequenceDocumentType; label: string }[] = [
@@ -51,9 +52,13 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   onOpenTenantOnboarding,
   onOpenAddBranch,
   onSwitchTenant,
+  onSyncTenantToCloud,
 }) => {
   const { isDark, themeMode, setThemeMode } = useTheme();
+  const isPlatformSellerStore = activeTenant.id === DEFAULT_TENANT_ID;
   const [copiedUrlId, setCopiedUrlId] = useState<string | null>(null);
+  const [syncResults, setSyncResults] = useState<Record<string, { ok: boolean; msg: string }>>({});
+  const [syncingTenantId, setSyncingTenantId] = useState<string | null>(null);
   const [showroomName, setShowroomName] = useState(activeTenant.company_name);
   const [customDomain, setCustomDomain] = useState(activeTenant.custom_domain || '');
   const [gstin, setGstin] = useState(branches[0]?.gstin || '27AAACS1234F1Z8');
@@ -159,7 +164,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               <span>Add New Branch</span>
             </button>
           )}
-          {onOpenTenantOnboarding && (
+          {isPlatformSellerStore && onOpenTenantOnboarding && (
             <button
               onClick={onOpenTenantOnboarding}
               className={`flex items-center space-x-1.5 px-3 py-2 text-xs font-bold rounded-lg border transition-all cursor-pointer ${
@@ -555,8 +560,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         </div>
       </div>
 
-      {/* Sold Jewellery Shops & Live Application URLs Directory */}
-      {allTenants.length > 0 && (
+      {/* Sold Jewellery Shops & Live Application URLs Directory (Platform Seller Store Only) */}
+      {isPlatformSellerStore && allTenants.length > 0 && (
         <div
           className={`border rounded-xl p-5 shadow-sm space-y-3 text-xs transition-all ${
             isDark ? 'bg-[#121a2d] border-white/10 text-slate-100' : 'bg-white border-slate-300 text-slate-800'
@@ -569,7 +574,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 Sold Jewellery Shops &amp; Live Application URLs ({allTenants.length})
               </h3>
             </div>
-            {onOpenTenantOnboarding && (
+            {isPlatformSellerStore && onOpenTenantOnboarding && (
               <button
                 type="button"
                 onClick={onOpenTenantOnboarding}
@@ -656,7 +661,41 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     >
                       <ExternalLink className="w-3.5 h-3.5" />
                     </a>
+                    {onSyncTenantToCloud && (
+                      <button
+                        type="button"
+                        disabled={syncingTenantId === t.id}
+                        onClick={async () => {
+                          setSyncingTenantId(t.id);
+                          const res = await onSyncTenantToCloud(t);
+                          setSyncingTenantId(null);
+                          setSyncResults((prev) => ({
+                            ...prev,
+                            [t.id]: {
+                              ok: res.ok,
+                              msg: res.ok ? 'Synced to Supabase Cloud' : res.error || 'Sync failed — check SQL schema',
+                            },
+                          }));
+                        }}
+                        className="px-2 py-1 rounded-lg bg-sky-600 hover:bg-sky-700 disabled:opacity-50 text-white text-[10px] font-bold flex items-center gap-1 cursor-pointer shrink-0"
+                        title="Push store, branches & credentials to Supabase Cloud"
+                      >
+                        <RefreshCw className={`w-3 h-3 ${syncingTenantId === t.id ? 'animate-spin' : ''}`} />
+                        <span>Sync</span>
+                      </button>
+                    )}
                   </div>
+                  {syncResults[t.id] && (
+                    <div
+                      className={`text-[10px] font-semibold px-2 py-1 rounded ${
+                        syncResults[t.id].ok
+                          ? 'bg-emerald-500/15 text-emerald-500'
+                          : 'bg-amber-500/15 text-amber-500'
+                      }`}
+                    >
+                      {syncResults[t.id].msg}
+                    </div>
+                  )}
                 </div>
               );
             })}
