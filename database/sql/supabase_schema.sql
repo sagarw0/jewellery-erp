@@ -267,6 +267,46 @@ CREATE TABLE IF NOT EXISTS erp_vendors (
   UNIQUE (tenant_id, phone)
 );
 
+ALTER TABLE erp_vendors ADD COLUMN IF NOT EXISTS onboarded_branch_id TEXT DEFAULT 'mumbai';
+ALTER TABLE erp_vendors ADD COLUMN IF NOT EXISTS onboarded_branch_name TEXT;
+ALTER TABLE erp_vendors ADD COLUMN IF NOT EXISTS allowed_branch_ids TEXT[] NOT NULL DEFAULT ARRAY['mumbai']::TEXT[];
+ALTER TABLE erp_vendors ADD COLUMN IF NOT EXISTS portal_access_enabled BOOLEAN NOT NULL DEFAULT TRUE;
+ALTER TABLE erp_vendors ADD COLUMN IF NOT EXISTS portal_pin TEXT;
+
+-- 8b. Karagirs / Goldsmiths Master Table
+CREATE TABLE IF NOT EXISTS erp_karagirs (
+  id TEXT PRIMARY KEY,
+  tenant_id TEXT NOT NULL DEFAULT 'ten_akshay',
+  karagir_code TEXT NOT NULL,
+  karagir_name TEXT NOT NULL,
+  contact_person TEXT,
+  phone TEXT,
+  email TEXT,
+  specialty TEXT NOT NULL DEFAULT 'Gold Jewellery',
+  workshop_name TEXT,
+  address TEXT,
+  city TEXT,
+  state TEXT,
+  pincode TEXT,
+  pan_no TEXT,
+  gstin TEXT,
+  default_making_rate_per_gm NUMERIC DEFAULT 380,
+  default_wastage_pct NUMERIC DEFAULT 1.5,
+  opening_balance_gold_fine_gm NUMERIC DEFAULT 0,
+  opening_balance_silver_fine_gm NUMERIC DEFAULT 0,
+  opening_balance_cash NUMERIC DEFAULT 0,
+  balance_type TEXT DEFAULT 'Cr',
+  bank_name TEXT,
+  bank_account_no TEXT,
+  ifsc_code TEXT,
+  branch_name TEXT,
+  active_jobs_count INTEGER DEFAULT 0,
+  status TEXT DEFAULT 'Active',
+  notes TEXT,
+  created_at TIMESTAMPTZ DEFAULT NOW(),
+  UNIQUE (tenant_id, karagir_code)
+);
+
 -- 9. Branch-Scoped Vendor Purchase Orders Table
 CREATE TABLE IF NOT EXISTS erp_vendor_orders (
   id TEXT PRIMARY KEY,
@@ -345,9 +385,17 @@ CREATE TABLE IF NOT EXISTS erp_sales_invoices (
 );
 
 -- ==============================================================================
--- IDEMPOTENT COLUMN UPGRADES FOR EXISTING SINGLE-TENANT DATABASES
+-- IDEMPOTENT COLUMN & CONSTRAINT UPGRADES FOR EXISTING SUPABASE DATABASES
 -- ==============================================================================
+ALTER TABLE erp_tenants ADD COLUMN IF NOT EXISTS plan_name TEXT;
+ALTER TABLE erp_tenants ADD COLUMN IF NOT EXISTS owner_name TEXT;
+ALTER TABLE erp_tenants ADD COLUMN IF NOT EXISTS owner_code TEXT;
+ALTER TABLE erp_tenants ADD COLUMN IF NOT EXISTS sale_date DATE;
+ALTER TABLE erp_tenants ADD COLUMN IF NOT EXISTS sale_amount NUMERIC;
+ALTER TABLE erp_tenants ADD COLUMN IF NOT EXISTS sold_notes TEXT;
+ALTER TABLE erp_staff_users ADD COLUMN IF NOT EXISTS password TEXT;
 ALTER TABLE erp_accounts ADD COLUMN IF NOT EXISTS tenant_id TEXT NOT NULL DEFAULT 'ten_akshay';
+CREATE UNIQUE INDEX IF NOT EXISTS idx_erp_accounts_tenant_code ON erp_accounts(tenant_id, account_code);
 ALTER TABLE erp_orders ADD COLUMN IF NOT EXISTS tenant_id TEXT NOT NULL DEFAULT 'ten_akshay';
 ALTER TABLE erp_orders ADD COLUMN IF NOT EXISTS branch_id TEXT NOT NULL DEFAULT 'mumbai';
 ALTER TABLE erp_purchases ADD COLUMN IF NOT EXISTS tenant_id TEXT NOT NULL DEFAULT 'ten_akshay';
@@ -360,12 +408,36 @@ ALTER TABLE erp_stock ADD COLUMN IF NOT EXISTS tenant_id TEXT NOT NULL DEFAULT '
 ALTER TABLE erp_stock ADD COLUMN IF NOT EXISTS branch_id TEXT NOT NULL DEFAULT 'mumbai';
 ALTER TABLE erp_customers ADD COLUMN IF NOT EXISTS tenant_id TEXT NOT NULL DEFAULT 'ten_akshay';
 ALTER TABLE erp_customers ADD COLUMN IF NOT EXISTS branch_id TEXT DEFAULT 'mumbai';
+ALTER TABLE erp_customers ADD COLUMN IF NOT EXISTS alternate_phone TEXT;
+ALTER TABLE erp_customers ADD COLUMN IF NOT EXISTS dob DATE;
+ALTER TABLE erp_customers ADD COLUMN IF NOT EXISTS anniversary_date DATE;
+ALTER TABLE erp_customers ADD COLUMN IF NOT EXISTS pan_no TEXT;
+ALTER TABLE erp_customers ADD COLUMN IF NOT EXISTS referred_by_code TEXT;
+ALTER TABLE erp_customers ADD COLUMN IF NOT EXISTS referred_by_name TEXT;
+ALTER TABLE erp_customers ADD COLUMN IF NOT EXISTS referred_by_phone TEXT;
+CREATE UNIQUE INDEX IF NOT EXISTS idx_erp_customers_tenant_code ON erp_customers(tenant_id, customer_code);
 ALTER TABLE erp_vendor_notifications ADD COLUMN IF NOT EXISTS tenant_id TEXT NOT NULL DEFAULT 'ten_akshay';
 ALTER TABLE erp_vendor_notifications ADD COLUMN IF NOT EXISTS branch_id TEXT DEFAULT 'mumbai';
 ALTER TABLE erp_vendor_notifications ADD COLUMN IF NOT EXISTS branch_name TEXT;
 
+-- Seed Platform Demo Tenant safely so foreign keys succeed
+INSERT INTO erp_tenants (id, slug, shop_code, custom_domain, company_name, headquarters, huid_license, support_phone, is_demo, status)
+VALUES (
+  'ten_akshay',
+  'akshayjewellers',
+  'AKSHAY',
+  'akshayjewellers.ogaworld.in',
+  'Akshay Jewellers',
+  'Zaveri Bazaar, Mumbai, Maharashtra',
+  'HM-916-MH-4421',
+  '+91 97672 11065',
+  TRUE,
+  'Active'
+)
+ON CONFLICT (id) DO NOTHING;
+
 -- ==============================================================================
--- ROW-LEVEL SECURITY (JWT TENANT + VENDOR BRANCH ISOLATION)
+-- ROW-LEVEL SECURITY (JWT TENANT + ANON FALLBACK + VENDOR BRANCH ISOLATION)
 -- ==============================================================================
 CREATE OR REPLACE FUNCTION current_jwt_tenant_id()
 RETURNS TEXT
@@ -393,76 +465,95 @@ ALTER TABLE erp_tenants ENABLE ROW LEVEL SECURITY;
 DROP POLICY IF EXISTS "Tenant discovery read" ON erp_tenants;
 CREATE POLICY "Tenant discovery read" ON erp_tenants
   FOR SELECT USING (status = 'Active');
+DROP POLICY IF EXISTS "Tenant provision write" ON erp_tenants;
+CREATE POLICY "Tenant provision write" ON erp_tenants
+  FOR ALL USING (current_jwt_tenant_id() IS NULL OR id = current_jwt_tenant_id())
+  WITH CHECK (current_jwt_tenant_id() IS NULL OR id = current_jwt_tenant_id());
 
 ALTER TABLE erp_branches ENABLE ROW LEVEL SECURITY;
 DROP POLICY IF EXISTS "Branch read active tenant" ON erp_branches;
 CREATE POLICY "Branch read active tenant" ON erp_branches
-  FOR SELECT USING (
+  FOR ALL USING (
+    current_jwt_tenant_id() IS NULL OR tenant_id = current_jwt_tenant_id()
+  )
+  WITH CHECK (
     current_jwt_tenant_id() IS NULL OR tenant_id = current_jwt_tenant_id()
   );
+
+ALTER TABLE erp_staff_users ENABLE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS "Tenant isolated staff users" ON erp_staff_users;
+CREATE POLICY "Tenant isolated staff users" ON erp_staff_users
+  FOR ALL USING (current_jwt_tenant_id() IS NULL OR tenant_id = current_jwt_tenant_id())
+  WITH CHECK (current_jwt_tenant_id() IS NULL OR tenant_id = current_jwt_tenant_id());
 
 ALTER TABLE erp_sequences ENABLE ROW LEVEL SECURITY;
 DROP POLICY IF EXISTS "Tenant isolated sequences" ON erp_sequences;
 CREATE POLICY "Tenant isolated sequences" ON erp_sequences
-  FOR ALL USING (tenant_id = current_jwt_tenant_id())
-  WITH CHECK (tenant_id = current_jwt_tenant_id());
+  FOR ALL USING (current_jwt_tenant_id() IS NULL OR tenant_id = current_jwt_tenant_id())
+  WITH CHECK (current_jwt_tenant_id() IS NULL OR tenant_id = current_jwt_tenant_id());
 
 ALTER TABLE erp_accounts ENABLE ROW LEVEL SECURITY;
 DROP POLICY IF EXISTS "Tenant isolated erp_accounts" ON erp_accounts;
 CREATE POLICY "Tenant isolated erp_accounts" ON erp_accounts
-  FOR ALL USING (tenant_id = current_jwt_tenant_id())
-  WITH CHECK (tenant_id = current_jwt_tenant_id());
+  FOR ALL USING (current_jwt_tenant_id() IS NULL OR tenant_id = current_jwt_tenant_id())
+  WITH CHECK (current_jwt_tenant_id() IS NULL OR tenant_id = current_jwt_tenant_id());
 
 ALTER TABLE erp_orders ENABLE ROW LEVEL SECURITY;
 DROP POLICY IF EXISTS "Tenant isolated erp_orders" ON erp_orders;
 CREATE POLICY "Tenant isolated erp_orders" ON erp_orders
-  FOR ALL USING (tenant_id = current_jwt_tenant_id())
-  WITH CHECK (tenant_id = current_jwt_tenant_id());
+  FOR ALL USING (current_jwt_tenant_id() IS NULL OR tenant_id = current_jwt_tenant_id())
+  WITH CHECK (current_jwt_tenant_id() IS NULL OR tenant_id = current_jwt_tenant_id());
 
 ALTER TABLE erp_purchases ENABLE ROW LEVEL SECURITY;
 DROP POLICY IF EXISTS "Tenant isolated erp_purchases" ON erp_purchases;
 CREATE POLICY "Tenant isolated erp_purchases" ON erp_purchases
-  FOR ALL USING (tenant_id = current_jwt_tenant_id())
-  WITH CHECK (tenant_id = current_jwt_tenant_id());
+  FOR ALL USING (current_jwt_tenant_id() IS NULL OR tenant_id = current_jwt_tenant_id())
+  WITH CHECK (current_jwt_tenant_id() IS NULL OR tenant_id = current_jwt_tenant_id());
 
 ALTER TABLE erp_refineries ENABLE ROW LEVEL SECURITY;
 DROP POLICY IF EXISTS "Tenant isolated erp_refineries" ON erp_refineries;
 CREATE POLICY "Tenant isolated erp_refineries" ON erp_refineries
-  FOR ALL USING (tenant_id = current_jwt_tenant_id())
-  WITH CHECK (tenant_id = current_jwt_tenant_id());
+  FOR ALL USING (current_jwt_tenant_id() IS NULL OR tenant_id = current_jwt_tenant_id())
+  WITH CHECK (current_jwt_tenant_id() IS NULL OR tenant_id = current_jwt_tenant_id());
 
 ALTER TABLE erp_daybook ENABLE ROW LEVEL SECURITY;
 DROP POLICY IF EXISTS "Tenant isolated erp_daybook" ON erp_daybook;
 CREATE POLICY "Tenant isolated erp_daybook" ON erp_daybook
-  FOR ALL USING (tenant_id = current_jwt_tenant_id())
-  WITH CHECK (tenant_id = current_jwt_tenant_id());
+  FOR ALL USING (current_jwt_tenant_id() IS NULL OR tenant_id = current_jwt_tenant_id())
+  WITH CHECK (current_jwt_tenant_id() IS NULL OR tenant_id = current_jwt_tenant_id());
 
 ALTER TABLE erp_stock ENABLE ROW LEVEL SECURITY;
 DROP POLICY IF EXISTS "Tenant isolated erp_stock" ON erp_stock;
 CREATE POLICY "Tenant isolated erp_stock" ON erp_stock
-  FOR ALL USING (tenant_id = current_jwt_tenant_id())
-  WITH CHECK (tenant_id = current_jwt_tenant_id());
+  FOR ALL USING (current_jwt_tenant_id() IS NULL OR tenant_id = current_jwt_tenant_id())
+  WITH CHECK (current_jwt_tenant_id() IS NULL OR tenant_id = current_jwt_tenant_id());
 
 ALTER TABLE erp_customers ENABLE ROW LEVEL SECURITY;
 DROP POLICY IF EXISTS "Tenant isolated erp_customers" ON erp_customers;
 CREATE POLICY "Tenant isolated erp_customers" ON erp_customers
-  FOR ALL USING (tenant_id = current_jwt_tenant_id())
-  WITH CHECK (tenant_id = current_jwt_tenant_id());
+  FOR ALL USING (current_jwt_tenant_id() IS NULL OR tenant_id = current_jwt_tenant_id())
+  WITH CHECK (current_jwt_tenant_id() IS NULL OR tenant_id = current_jwt_tenant_id());
+
+ALTER TABLE erp_karagirs ENABLE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS "Tenant isolated erp_karagirs" ON erp_karagirs;
+CREATE POLICY "Tenant isolated erp_karagirs" ON erp_karagirs
+  FOR ALL USING (current_jwt_tenant_id() IS NULL OR tenant_id = current_jwt_tenant_id())
+  WITH CHECK (current_jwt_tenant_id() IS NULL OR tenant_id = current_jwt_tenant_id());
 
 ALTER TABLE erp_vendors ENABLE ROW LEVEL SECURITY;
 DROP POLICY IF EXISTS "Tenant and self vendor access" ON erp_vendors;
 CREATE POLICY "Tenant and self vendor access" ON erp_vendors
   FOR ALL USING (
-    tenant_id = current_jwt_tenant_id()
+    (current_jwt_tenant_id() IS NULL OR tenant_id = current_jwt_tenant_id())
     AND (current_jwt_vendor_id() IS NULL OR id = current_jwt_vendor_id())
   )
-  WITH CHECK (tenant_id = current_jwt_tenant_id());
+  WITH CHECK (current_jwt_tenant_id() IS NULL OR tenant_id = current_jwt_tenant_id());
 
 ALTER TABLE erp_vendor_orders ENABLE ROW LEVEL SECURITY;
 DROP POLICY IF EXISTS "Tenant and branch-scoped vendor orders" ON erp_vendor_orders;
 CREATE POLICY "Tenant and branch-scoped vendor orders" ON erp_vendor_orders
   FOR ALL USING (
-    tenant_id = current_jwt_tenant_id()
+    (current_jwt_tenant_id() IS NULL OR tenant_id = current_jwt_tenant_id())
     AND (
       current_jwt_vendor_id() IS NULL
       OR (
@@ -479,13 +570,13 @@ CREATE POLICY "Tenant and branch-scoped vendor orders" ON erp_vendor_orders
       )
     )
   )
-  WITH CHECK (tenant_id = current_jwt_tenant_id());
+  WITH CHECK (current_jwt_tenant_id() IS NULL OR tenant_id = current_jwt_tenant_id());
 
 ALTER TABLE erp_vendor_notifications ENABLE ROW LEVEL SECURITY;
 DROP POLICY IF EXISTS "Tenant and branch-scoped vendor notifications" ON erp_vendor_notifications;
 CREATE POLICY "Tenant and branch-scoped vendor notifications" ON erp_vendor_notifications
   FOR ALL USING (
-    tenant_id = current_jwt_tenant_id()
+    (current_jwt_tenant_id() IS NULL OR tenant_id = current_jwt_tenant_id())
     AND (
       current_jwt_vendor_id() IS NULL
       OR (
@@ -502,13 +593,13 @@ CREATE POLICY "Tenant and branch-scoped vendor notifications" ON erp_vendor_noti
       )
     )
   )
-  WITH CHECK (tenant_id = current_jwt_tenant_id());
+  WITH CHECK (current_jwt_tenant_id() IS NULL OR tenant_id = current_jwt_tenant_id());
 
 ALTER TABLE erp_sales_invoices ENABLE ROW LEVEL SECURITY;
 DROP POLICY IF EXISTS "Tenant isolated erp_sales_invoices" ON erp_sales_invoices;
 CREATE POLICY "Tenant isolated erp_sales_invoices" ON erp_sales_invoices
-  FOR ALL USING (tenant_id = current_jwt_tenant_id())
-  WITH CHECK (tenant_id = current_jwt_tenant_id());
+  FOR ALL USING (current_jwt_tenant_id() IS NULL OR tenant_id = current_jwt_tenant_id())
+  WITH CHECK (current_jwt_tenant_id() IS NULL OR tenant_id = current_jwt_tenant_id());
 
 -- 12. Teams-Style Collaboration Chat (Jewellery Shop <-> Vendors <-> Karagirs)
 CREATE TABLE IF NOT EXISTS erp_partner_chats (
@@ -540,5 +631,5 @@ CREATE INDEX IF NOT EXISTS idx_partner_chats_channel ON erp_partner_chats(tenant
 ALTER TABLE erp_partner_chats ENABLE ROW LEVEL SECURITY;
 DROP POLICY IF EXISTS "Tenant isolated erp_partner_chats" ON erp_partner_chats;
 CREATE POLICY "Tenant isolated erp_partner_chats" ON erp_partner_chats
-  FOR ALL USING (tenant_id = current_jwt_tenant_id())
-  WITH CHECK (tenant_id = current_jwt_tenant_id());
+  FOR ALL USING (current_jwt_tenant_id() IS NULL OR tenant_id = current_jwt_tenant_id())
+  WITH CHECK (current_jwt_tenant_id() IS NULL OR tenant_id = current_jwt_tenant_id());
