@@ -6,6 +6,7 @@
 import { ErpContext, ChatMessage } from './aiChatbotService';
 import { ERP_TOOL_DECLARATIONS, FunctionDeclaration } from './toolDefinitions';
 import { executeToolCall, ToolExecutionResult } from './toolResolvers';
+import { normalizeCopilotQuery } from './copilotQueryParser';
 
 export interface SemanticRouteResponse {
   messageId: string;
@@ -21,6 +22,7 @@ export interface SemanticRouteResponse {
   disambiguationPrompt?: string;
   disambiguationOptions?: ToolExecutionResult['disambiguationOptions'];
   clientNavigation?: ToolExecutionResult['clientNavigation'];
+  startTask?: ToolExecutionResult['startTask'];
   quickChips?: { label: string; action: string; payload: any }[];
   timestamp: string;
 }
@@ -101,6 +103,7 @@ export class SemanticRouterService {
         disambiguationPrompt: toolResult.disambiguationPrompt,
         disambiguationOptions: toolResult.disambiguationOptions,
         clientNavigation: toolResult.clientNavigation,
+        startTask: toolResult.startTask,
         quickChips: toolResult.quickChips,
         timestamp
       };
@@ -110,12 +113,12 @@ export class SemanticRouterService {
     return {
       messageId: `bot-msg-${Date.now()}`,
       sender: 'bot',
-      text: semanticDecision.directReply || `I understand your inquiry. How can I assist you further with your showroom records, sales analytics, orders, or suppliers?`,
+      text: semanticDecision.directReply || `I understand your inquiry. How can I assist you further with branches, customers, Bhishi schemes, digital links, or sales billing?`,
       quickChips: semanticDecision.quickChips || [
-        { label: '📊 View Sales Analytics', action: 'query', payload: 'Show sales report' },
-        { label: '🏢 Find Suppliers', action: 'query', payload: 'Search vendors' },
-        { label: '📋 Lookup Orders', action: 'query', payload: 'Track orders' },
-        { label: '💰 Open Sales POS (F4)', action: 'navigate', payload: { section: 'transactions', subView: 'sales_invoice' } },
+        { label: '🏢 Compare Mumbai vs Pune', action: 'query', payload: 'Compare Mumbai vs Pune stock and collections' },
+        { label: '🧮 All Counts & Balances', action: 'query', payload: 'Count all customers, stock, orders and show all balances' },
+        { label: '🧾 Start Sales Billing (Q&A)', action: 'query', payload: 'Make a new sales bill' },
+        { label: '🔗 Digital Stock Links', action: 'query', payload: 'Give digital stock link for Floral Bangle' },
       ],
       timestamp
     };
@@ -123,11 +126,11 @@ export class SemanticRouterService {
 
   /**
    * Embedded Semantic Intent Classifier & Entity Extractor
-   * Evaluates complete sentences, context, and intent without naive regex or keyword checks.
+   * Evaluates complete sentences, context, entities, and action verbs cleanly.
    */
   private analyzeSemanticIntent(
     text: string,
-    history: ChatMessage[],
+    _history: ChatMessage[],
     context: ErpContext
   ): {
     functionName?: string;
@@ -135,26 +138,296 @@ export class SemanticRouterService {
     directReply?: string;
     quickChips?: { label: string; action: string; payload: any }[];
   } {
-    const lower = text.toLowerCase();
+    const lower = text.toLowerCase().trim();
+    const norm = normalizeCopilotQuery(text);
+
+    const hasAnalyticalVerb = /\b(compare|difference|diff|delta|calculate|calc|compute|count|how many|total|sum|balance|vs|versus|between|ratio)\b/i.test(norm);
+    const hasLinkIntent = /\b(link|url|qr|share|namabh|digital stock|digital catalogue|enquire)\b/i.test(norm);
+    const isExplicitNav =
+      /^(go to|take me to|navigate|switch to|open|नेव्हिगेट|उघडा|खोलो)\b/i.test(lower) &&
+      !hasAnalyticalVerb &&
+      !hasLinkIntent &&
+      !/\b(make|create|book|sell|enroll|start|new)\b/i.test(norm);
+
+    const branchHits = ['mumbai', 'pune', 'thane', 'zaveri', 'naupada'].filter((b) => norm.includes(b));
+
+    // Pre-match known customers so 2-customer balance comparison works cleanly
+    const customerNames = (context.customers || []).map((c) => c.customer_name.toLowerCase());
+    const debtorNames = (context.debtors || []).map((d) => d.customer_name.toLowerCase());
+    const allCustNames = [...new Set([...customerNames, ...debtorNames])];
+    const matchedCustCount = allCustNames.filter((cn) => {
+      const clean = cn.replace(/\b(mr|mrs|ms|smt|shri)\.?\s*/g, '').trim();
+      const first = clean.split(/\s+/)[0];
+      return (clean.length >= 3 && norm.includes(clean)) || (first && first.length >= 4 && norm.includes(first));
+    }).length;
+    const hasMatchedCustomerName = matchedCustCount > 0;
 
     // ------------------------------------------------------------------------
-    // INTENT A: UI Navigation & Screen Redirection
-    // User wants to go to, open, navigate, or visit a screen in ERP
+    // V2 INTENT A: Today's & Upcoming Birthdays / Anniversaries
+    // ------------------------------------------------------------------------
+    if (/\b(birthday|anniversary)\b/i.test(norm) && !isExplicitNav) {
+      const event_type =
+        norm.includes('birthday') && !norm.includes('anniversary')
+          ? 'birthday'
+          : norm.includes('anniversary') && !norm.includes('birthday')
+            ? 'anniversary'
+            : 'both';
+      const timeframe = /\b(upcoming|next|coming|week|month|soon)\b/i.test(norm) ? 'upcoming' : 'today';
+      return {
+        functionName: 'query_customer_celebrations',
+        arguments: { event_type, timeframe, raw_query: text },
+      };
+    }
+
+    // ------------------------------------------------------------------------
+    // V2 INTENT B: Customer Payment Receivable / Outstanding Payment List
+    // ------------------------------------------------------------------------
+    const asksReceivable =
+      (/\b(receivable|outstanding|recoverable|baaki|pending payment|payment pending|payment due from customer|due from customer)\b/i.test(norm) ||
+        (/\bcustomer\b/.test(norm) && /\b(payment|receivable|outstanding|baaki)\b/.test(norm))) &&
+      !(norm.includes('compare') && matchedCustCount >= 2);
+    if (asksReceivable && !isExplicitNav) {
+      return {
+        functionName: 'query_customer_receivables',
+        arguments: { raw_query: text },
+      };
+    }
+
+    // ------------------------------------------------------------------------
+    // V2 INTENT C: Branch-Aware Customer Count (1 sentence answer)
+    // ------------------------------------------------------------------------
+    const asksCustomerCountOnly =
+      /\bcustomer\b/.test(norm) &&
+      /\b(count|how many|total|number of)\b/.test(norm) &&
+      !/\b(all entities|all balance|everything|order|stock|vendor|bhishi|receivable|outstanding|pending)\b/.test(norm);
+    if (asksCustomerCountOnly && !isExplicitNav) {
+      return {
+        functionName: 'query_customer_count',
+        arguments: { raw_query: text },
+      };
+    }
+
+    // ------------------------------------------------------------------------
+    // INTENT 1: Bhishi Actions & Bhishi Pending Dues
+    // ------------------------------------------------------------------------
+    const mentionsBhishi = /\b(bhishi|gold scheme|saving scheme|swarna nidhi|suvarna kalash|भिशी|सुवर्ण ठेव)\b/i.test(norm);
+    if (mentionsBhishi && !isExplicitNav) {
+      if (/\b(book|order|create order|place order|ऑर्डर)\b/i.test(norm)) {
+        return {
+          functionName: 'manage_bhishi_scheme',
+          arguments: { action: 'book_order_from_bhishi', raw_query: text },
+        };
+      }
+      if (/\b(enroll|join|add|register|new member|passbook)\b/i.test(norm)) {
+        return {
+          functionName: 'manage_bhishi_scheme',
+          arguments: { action: 'enroll_member', raw_query: text },
+        };
+      }
+      if (/\b(due|pending|overdue|unpaid|missed|late|defaulter|left)\b/i.test(norm)) {
+        return {
+          functionName: 'query_bhishi_due',
+          arguments: { raw_query: text },
+        };
+      }
+      if (/\bmatured\b/i.test(norm)) {
+        return {
+          functionName: 'manage_bhishi_scheme',
+          arguments: { action: 'matured_list', raw_query: text },
+        };
+      }
+      return {
+        functionName: 'manage_bhishi_scheme',
+        arguments: { action: 'summary', raw_query: text },
+      };
+    }
+
+    // ------------------------------------------------------------------------
+    // V2 INTENT D: Karagir Pending Orders (Count, Qtys, Status & Duration)
+    // ------------------------------------------------------------------------
+    const asksKaragirPending =
+      !hasLinkIntent &&
+      !isExplicitNav &&
+      (/\bkaragir\b/.test(norm) && /\b(pending|order|due|workshop|open|queue|status|duration|how long|active)\b/.test(norm));
+    if (asksKaragirPending) {
+      return {
+        functionName: 'query_karagir_pending_orders',
+        arguments: { raw_query: text },
+      };
+    }
+
+    // ------------------------------------------------------------------------
+    // V2 INTENT E: URD Collection Reports (Today / Yesterday / Month / Specific Date)
+    // ------------------------------------------------------------------------
+    const isRefineryCreate = /\b(make|create|new|add|record|start)\b.*\b(refinery|melting voucher|scrap melting)\b/i.test(norm);
+    const asksUrdReport =
+      !isExplicitNav &&
+      !isRefineryCreate &&
+      (/\burd\b|\bold gold\b|\bscrap gold\b/.test(norm) &&
+        /\b(today|yesterday|month|collected|collection|report|total|how much|what|show|list|give|on|\d{4}-\d{2}-\d{2}|\d{1,2}\/\d{1,2})\b/.test(norm));
+    if (asksUrdReport) {
+      return {
+        functionName: 'query_urd_collections',
+        arguments: { raw_query: text },
+      };
+    }
+
+    // ------------------------------------------------------------------------
+    // INTENT 2: Guided Sales POS, Custom Order & Inventory Workflows (Q&A)
+    // ------------------------------------------------------------------------
+    const isSalesExecution =
+      (/\b(make|create|new|generate|perform|do|start|prepare|record|raise|issue)\b/i.test(norm) &&
+        /\b(sale|sales|bill|invoice|pos|billing|transaction)\b/i.test(norm)) ||
+      (/\b(sell|selling|bill this|bill to)\b/i.test(norm) && !/\b(total sales|today sales|my sales)\b/i.test(norm));
+
+    if (isSalesExecution && !isExplicitNav) {
+      return {
+        functionName: 'start_transaction_workflow',
+        arguments: { task_type: 'sales_invoice', raw_query: text },
+      };
+    }
+
+    const isOrderExecution =
+      (/\b(book|create|new|place|make|take|start)\b/i.test(norm) && /\border\b/i.test(norm)) ||
+      /\border booking\b/i.test(norm);
+    if (isOrderExecution && !isExplicitNav) {
+      return {
+        functionName: 'start_transaction_workflow',
+        arguments: { task_type: 'order_booking', raw_query: text },
+      };
+    }
+
+    if (!isExplicitNav && /\b(new|create|make|add|record|start)\b/i.test(norm)) {
+      if (/\b(purchase inward|purchase bill|add purchase)\b/i.test(norm)) {
+        return { functionName: 'start_transaction_workflow', arguments: { task_type: 'purchase_inward', raw_query: text } };
+      }
+      if (/\b(barcode|generate tag|new tag)\b/i.test(norm)) {
+        return { functionName: 'start_transaction_workflow', arguments: { task_type: 'barcode_generate', raw_query: text } };
+      }
+      if (isRefineryCreate) {
+        return { functionName: 'start_transaction_workflow', arguments: { task_type: 'refinery_melting', raw_query: text } };
+      }
+      if (/\b(expense voucher|daybook voucher|galla voucher)\b/i.test(norm)) {
+        return { functionName: 'start_transaction_workflow', arguments: { task_type: 'daybook_expense', raw_query: text } };
+      }
+    }
+
+    // ------------------------------------------------------------------------
+    // INTENT 3: Specific Digital Stock, Catalogue, Namabh & Portal URLs
+    // ------------------------------------------------------------------------
+    if (
+      hasLinkIntent ||
+      norm.includes('catalogue') ||
+      norm.includes('catalog') ||
+      norm.includes('vendor portal') ||
+      norm.includes('karagir portal')
+    ) {
+      if (!isExplicitNav) {
+        return {
+          functionName: 'get_digital_links',
+          arguments: { raw_query: text },
+        };
+      }
+    }
+
+    // ------------------------------------------------------------------------
+    // INTENT 4: Multi-Branch Calculations, Comparisons & Consolidated Summary
+    // ------------------------------------------------------------------------
+    const mentionsBranch = /\b(branch|branches|showroom|consolidated|शाखा)\b/i.test(norm);
+    if ((mentionsBranch || branchHits.length >= 2 || (branchHits.length === 1 && (hasAnalyticalVerb || /\b(stock|collection|cash|order|purchase|detail|summary|report|performance)\b/i.test(norm)))) && !isExplicitNav) {
+      return {
+        functionName: 'calculate_branches',
+        arguments: {
+          branch_a: branchHits[0],
+          branch_b: branchHits[1],
+          raw_query: text,
+        },
+      };
+    }
+
+    // ------------------------------------------------------------------------
+    // INTENT 5: Customers, All Counts & Balances, Financials, GST & Calculator
+    // ------------------------------------------------------------------------
+    const mentionsFinancialStmt = /\b(trial balance|profit\s*&?\s*loss|p&l|balance sheet|financial statement)\b/i.test(norm);
+    if (mentionsFinancialStmt && !isExplicitNav) {
+      return {
+        functionName: 'query_customers_and_balances',
+        arguments: { scope: 'financial_statements', raw_query: text },
+      };
+    }
+
+    const mentionsLowStock = /\b(low stock|refill|shortage|deficit|min limit|minimum stock|restock)\b/i.test(norm);
+    if (mentionsLowStock && !isExplicitNav) {
+      return {
+        functionName: 'query_customers_and_balances',
+        arguments: { scope: 'low_stock', raw_query: text },
+      };
+    }
+
+    const mentionsGstSummary = /\b(input itc|output gst|net gst|gst ledger|gst payable|cgst|sgst|igst)\b/i.test(norm);
+    if (mentionsGstSummary && !isExplicitNav) {
+      return {
+        functionName: 'query_customers_and_balances',
+        arguments: { scope: 'gst_summary', raw_query: text },
+      };
+    }
+
+    const mentionsCountsOrBalances =
+      /\b(count|all balance|balance|debtor|debtors|creditor|creditors|customer|cash in hand|bank balance|cashflow|liquidity|pending gold|referred by|pan no|pan number|how many|everything|all entities)\b/i.test(norm);
+
+    if (mentionsCountsOrBalances || hasMatchedCustomerName) {
+      if (!isExplicitNav) {
+        return {
+          functionName: 'query_customers_and_balances',
+          arguments: {
+            scope: hasMatchedCustomerName ? 'customer_detail' : 'all_counts_and_balances',
+            raw_query: text,
+          },
+        };
+      }
+    }
+
+    const hasWeightUnit = /(\d+(?:\.\d+)?)\s*(?:gm|gms|gram|grams|g)\b/i.test(lower);
+    if (hasWeightUnit || (/\b(calculate|calc|estimate|rate|quote|making)\b/i.test(norm) && /\b(gold|silver|22k|24k|18k|gst)\b/i.test(norm))) {
+      return {
+        functionName: 'query_customers_and_balances',
+        arguments: { scope: 'math_quote', raw_query: text },
+      };
+    }
+
+    // ------------------------------------------------------------------------
+    // INTENT 6: UI Navigation & Screen Redirection
     // ------------------------------------------------------------------------
     const isNavigation =
-      lower.startsWith('go to') ||
-      lower.startsWith('open') ||
-      lower.startsWith('take me to') ||
-      lower.startsWith('navigate') ||
-      lower.startsWith('switch to') ||
+      isExplicitNav ||
       lower.includes('screen') ||
-      lower.includes('page') ||
-      lower.includes('view') ||
-      lower.startsWith('नेव्हिगेट') ||
-      lower.startsWith('उघडा') ||
-      lower.startsWith('खोलो');
+      lower.includes('page');
 
     if (isNavigation) {
+      if (lower.includes('branch') || lower.includes('शाखा')) {
+        return {
+          functionName: 'navigate_ui',
+          arguments: { route_name: 'branches', confirmation_message: 'Redirecting you to **Multi-Branch Consolidated & Branch-Wise Hub**...' }
+        };
+      }
+      if (lower.includes('catalogue') || lower.includes('catalog') || lower.includes('कॅटलॉग')) {
+        return {
+          functionName: 'navigate_ui',
+          arguments: { route_name: 'catalogue', confirmation_message: 'Redirecting you to **Digital Jewellery Catalogue Manager**...' }
+        };
+      }
+      if (lower.includes('customer master') || lower.includes('customers')) {
+        return {
+          functionName: 'navigate_ui',
+          arguments: { route_name: 'customer_master', confirmation_message: 'Redirecting you to **Customer Master Directory**...' }
+        };
+      }
+      if (lower.includes('low stock') || lower.includes('refill')) {
+        return {
+          functionName: 'navigate_ui',
+          arguments: { route_name: 'stock_refill', confirmation_message: 'Redirecting you to **Low Stock Refill & Vendor Alerts**...' }
+        };
+      }
       if (lower.includes('pos') || lower.includes('sale') || lower.includes('bill') || lower.includes('invoice') || lower.includes('विक्री')) {
         return {
           functionName: 'navigate_ui',
@@ -230,37 +503,36 @@ export class SemanticRouterService {
     }
 
     // ------------------------------------------------------------------------
-    // INTENT B: Sales Queries, Turnover, Analytics, Margins, Financials
+    // INTENT 7: Sales Queries, Turnover, Analytics, Margins (typo tolerant)
     // ------------------------------------------------------------------------
     const isSalesQuery =
-      lower.includes('sale') ||
-      lower.includes('turnover') ||
-      lower.includes('revenue') ||
-      lower.includes('how much did we sell') ||
-      lower.includes('average order') ||
-      lower.includes('aov') ||
-      lower.includes('margin') ||
-      lower.includes('gst') ||
-      lower.includes('বিক্রয়') ||
+      norm.includes('sales') ||
+      norm.includes('sale') ||
+      norm.includes('turnover') ||
+      norm.includes('revenue') ||
+      norm.includes('average order') ||
+      norm.includes('aov') ||
+      norm.includes('margin') ||
+      norm.includes('gst') ||
       lower.includes('विक्री') ||
-      lower.includes('उलाढाल') ||
-      lower.includes('बिक्री');
+      lower.includes('उलाढाल');
 
     if (isSalesQuery) {
       let dateRange = 'today';
-      if (lower.includes('yesterday') || lower.includes('काल')) dateRange = 'yesterday';
-      if (lower.includes('this week') || lower.includes('week') || lower.includes('आठवडा')) dateRange = 'this_week';
-      if (lower.includes('this month') || lower.includes('month') || lower.includes('महिना')) dateRange = 'this_month';
+      if (/\b(all|recent|history)\b/.test(norm)) dateRange = 'all';
+      else if (norm.includes('yesterday') || lower.includes('काल')) dateRange = 'yesterday';
+      else if (norm.includes('this week') || norm.includes('week') || lower.includes('आठवडा')) dateRange = 'this_week';
+      else if (norm.includes('this month') || norm.includes('month') || lower.includes('महिना')) dateRange = 'this_month';
 
       let category = 'All';
-      if (lower.includes('gold') || lower.includes('सोने')) category = 'Gold';
-      if (lower.includes('silver') || lower.includes('चांदी')) category = 'Silver';
-      if (lower.includes('diamond') || lower.includes('हिरे')) category = 'Diamond';
+      if (norm.includes('gold') || lower.includes('सोने')) category = 'Gold';
+      if (norm.includes('silver') || lower.includes('चांदी')) category = 'Silver';
+      if (norm.includes('diamond') || lower.includes('हिरे')) category = 'Diamond';
 
       let paymentMode = 'All';
-      if (lower.includes('cash') || lower.includes('रोख')) paymentMode = 'Cash';
-      if (lower.includes('upi') || lower.includes('gpay')) paymentMode = 'UPI';
-      if (lower.includes('card')) paymentMode = 'Card';
+      if (norm.includes('cash') || lower.includes('रोख')) paymentMode = 'Cash';
+      if (norm.includes('upi') || norm.includes('gpay')) paymentMode = 'UPI';
+      if (norm.includes('card')) paymentMode = 'Card';
 
       return {
         functionName: 'query_sales_data',
@@ -268,14 +540,14 @@ export class SemanticRouterService {
           date_range: dateRange,
           category,
           payment_mode: paymentMode,
+          raw_query: text,
           calculations: ['total_revenue', 'gross_margin', 'average_order_value', 'tax_total', 'item_count']
         }
       };
     }
 
     // ------------------------------------------------------------------------
-    // INTENT C: Vendor & Supplier Searches
-    // Inquiries about suppliers, dealers, manufacturers, casting units
+    // INTENT 8: Vendor & Supplier Searches
     // ------------------------------------------------------------------------
     const isVendorQuery =
       lower.includes('vendor') ||
@@ -283,7 +555,6 @@ export class SemanticRouterService {
       lower.includes('dealer') ||
       lower.includes('manufacturer') ||
       lower.includes('casting') ||
-      lower.includes('rajesh') ||
       lower.includes('mahalaxmi') ||
       lower.includes('navkar') ||
       lower.includes('om sai') ||
@@ -293,13 +564,12 @@ export class SemanticRouterService {
       lower.includes('व्यापारी');
 
     if (isVendorQuery) {
-      // Extract search term from the sentence
       let queryTerm = text
         .replace(/search for vendor|search vendor|find supplier|find vendor|lookup vendor|vendor|supplier|व्हेंडर|सप्लायर/gi, '')
         .trim();
 
       if (!queryTerm || queryTerm.length < 2) {
-        queryTerm = 'Rajesh'; // Sensible default search if general vendor inquiry
+        queryTerm = 'Rajesh';
       }
 
       return {
@@ -312,23 +582,19 @@ export class SemanticRouterService {
     }
 
     // ------------------------------------------------------------------------
-    // INTENT D: Order Lookup & Tracking
-    // Inquiries about customer orders, delivery dates, job cards, karagir work
+    // INTENT 9: Order Lookup & Tracking
     // ------------------------------------------------------------------------
     const isOrderQuery =
       lower.includes('order') ||
       lower.includes('tracking') ||
       lower.includes('delivery') ||
       lower.includes('ord-') ||
-      lower.includes('sunita') ||
-      lower.includes('ananya') ||
       lower.includes('bridal necklace') ||
       lower.includes('ऑर्डर');
 
     if (isOrderQuery) {
-      // Check if specific order ID in text
       const orderIdMatch = text.match(/ORD-[\w-]+|\b\d{3,4}\b/i);
-      const customerMatch = text.match(/sunita|ananya|ramesh|deshmukh|joshi|kulkarni/i);
+      const customerMatch = text.match(/sunita|ananya|ramesh|deshmukh|joshi|kulkarni|patil/i);
 
       return {
         functionName: 'lookup_order',
@@ -340,19 +606,21 @@ export class SemanticRouterService {
       };
     }
 
-    // Conversational general reply
+    // Intelligent Clarification Fallback (Rule #10 — never guess or fabricate)
     return {
       arguments: {},
-      directReply: `I am your **Swarna AI ERP Copilot**. You can ask me to:
-- 📊 **Analyze sales & margins:** *"What were our total sales and average order value today?"*
-- 🏢 **Search suppliers:** *"Find vendor Rajesh"* or *"Check balance for Mahalaxmi Silver"*
-- 📋 **Track customer orders:** *"Where is order ORD-2026-108?"* or *"Orders due today"*
-- 🚀 **Navigate modules:** *"Take me to Sales POS"* or *"Open Vendor Master"*`,
+      directReply: `I couldn't understand your query. Could you please clarify?
+
+Could you specify which detail you are looking for?
+- **Customers & Celebrations:** Today/upcoming birthdays or anniversaries, customer count by branch, or total customer receivables?
+- **Sales & URD Reports:** Today's sales breakdown, or URD collected today / yesterday / this month / a specific date?
+- **Schemes & Workshop:** Pending Bhishi installments, or Karagir-wise pending orders?`,
       quickChips: [
-        { label: '📊 Today’s Sales Turnover', action: 'query', payload: 'What were our total sales today?' },
-        { label: '🏢 Find Supplier Rajesh', action: 'query', payload: 'Find supplier Rajesh' },
-        { label: '📋 Track Order ORD-2026-108', action: 'query', payload: 'Track order ORD-2026-108' },
-        { label: '🚀 Go to Sales POS (F4)', action: 'navigate', payload: { section: 'transactions', subView: 'sales_invoice' } },
+        { label: '🎂 Birthdays Today', action: 'query', payload: 'Whose birthday is today?' },
+        { label: '💳 Customer Receivables', action: 'query', payload: 'How much payment is receivable from customers?' },
+        { label: '📊 Today’s Sales', action: 'query', payload: "What are my today's sales?" },
+        { label: '🪙 Bhishi Due List', action: 'query', payload: 'Which Bhishi payments are due?' },
+        { label: '🔨 Karagir Pending Orders', action: 'query', payload: 'Show pending orders at Karagirs' },
       ]
     };
   }
@@ -373,14 +641,24 @@ export class SemanticRouterService {
       role: 'user',
       parts: [
         {
-          text: `You are the intelligent AI Copilot for Swarna Jewellery ERP Platform.
-You MUST evaluate the user's complete semantic intent and invoke the appropriate tool from:
-1. query_sales_data: for sales, revenue, average ticket sizes, margins, or arithmetic aggregates.
-2. search_vendor: for searching suppliers, dealers, or looking up vendor contact & metal balances.
-3. lookup_order: for custom bridal order tracking, progress stage, and promised delivery dates.
-4. navigate_ui: when user asks to open, go to, or view a screen in the application.
+          text: `You are Swarna AI ERP Copilot v2 for Jewellery ERP.
+Automatically correct spelling/grammar mistakes internally and invoke the matching tool:
+1. query_customer_celebrations: today or upcoming customer birthdays & anniversaries with phone numbers.
+2. query_customer_count: customer count in 1 sentence for logged-in branch or requested multi-branches.
+3. query_customer_receivables: total customer payment receivable for branch(es) with clickable card to pending payment list.
+4. query_bhishi_due: list customers with pending/due Bhishi installments.
+5. query_sales_data: today/yesterday/monthly/date-specific real sales total + sold item qty/amount breakdown.
+6. query_urd_collections: today, yesterday, specific date, or this month gathered URD reports.
+7. query_karagir_pending_orders: Karagir-wise pending order count, details, qty, status & pending duration.
+8. calculate_branches: multi-branch comparisons & deltas (Mumbai vs Pune vs Thane).
+9. query_customers_and_balances: all counts & balances, customer 360, Trial Balance, P&L, Balance Sheet, Low Stock, GST, or quotes.
+10. manage_bhishi_scheme: Bhishi plan summary, enrollment, or booking orders from Bhishi.
+11. get_digital_links: digital stock item URLs, Namabh links, shop catalogue URLs, partner portals.
+12. start_transaction_workflow: Sales billing / Custom Order / Purchase / Barcode / Refinery Q&A.
+13. search_vendor, 14. lookup_order, 15. navigate_ui.
 
-Always invoke the tool with structured arguments rather than giving vague conversational answers.`
+Logged-in Branch ID: ${context.userBranchId || context.selectedBranch || 'all'} (${context.branchName || 'All Branches'}). Live Rates: 24K=₹${context.gold24kRate}/g, 22K=₹${context.gold22kRate}/g, Silver=₹${context.silverRate}/g.
+NEVER fabricate customers, mobile numbers, dates, counts, sales, or balances. If the user's request is unclear or ambiguous, respond starting with: "I couldn't understand your query. Could you please clarify?" and ask concise follow-up questions.`
         }
       ]
     };
@@ -421,14 +699,15 @@ Always invoke the tool with structured arguments rather than giving vague conver
     const functionCall = candidate?.content?.parts?.find((p: any) => p.functionCall)?.functionCall;
 
     if (functionCall) {
-      const toolResult = executeToolCall(functionCall.name, functionCall.args || {}, context);
+      const mergedArgs = { ...(functionCall.args || {}), raw_query: (functionCall.args as any)?.raw_query || prompt };
+      const toolResult = executeToolCall(functionCall.name, mergedArgs, context);
       return {
         messageId: `bot-msg-${Date.now()}`,
         sender: 'bot',
         text: toolResult.markdownText,
         toolCallExecuted: {
           toolName: functionCall.name,
-          args: functionCall.args || {}
+          args: mergedArgs
         },
         summaryCards: toolResult.summaryCards,
         tableData: toolResult.tableData,
@@ -436,6 +715,7 @@ Always invoke the tool with structured arguments rather than giving vague conver
         disambiguationPrompt: toolResult.disambiguationPrompt,
         disambiguationOptions: toolResult.disambiguationOptions,
         clientNavigation: toolResult.clientNavigation,
+        startTask: toolResult.startTask,
         quickChips: toolResult.quickChips,
         timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
       };

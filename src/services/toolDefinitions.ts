@@ -175,10 +175,14 @@ export const NAVIGATE_UI_SCHEMA: FunctionDeclaration = {
           'account_master',
           'vendor_master',
           'karagir_master',
+          'customer_master',
           'day_book',
           'stock_report',
+          'stock_refill',
           'account_display',
           'book_display',
+          'branches',
+          'catalogue',
           'gold_scheme',
           'messenger',
           'backup',
@@ -205,6 +209,201 @@ export const NAVIGATE_UI_SCHEMA: FunctionDeclaration = {
 };
 
 // ============================================================================
+// 5. calculate_branches
+// ============================================================================
+export const CALCULATE_BRANCHES_SCHEMA: FunctionDeclaration = {
+  name: 'calculate_branches',
+  description: 'Compares branches (Mumbai, Pune, Thane), computes consolidated or branch-wise totals, and calculates arithmetic differences/ratios for stock valuation, collections, cashflow, orders, and purchases.',
+  parameters: {
+    type: 'object',
+    properties: {
+      branch_a: { type: 'string', description: 'First branch name/id (e.g. "mumbai", "pune", "thane") or "all"' },
+      branch_b: { type: 'string', description: 'Optional second branch name/id for direct side-by-side comparison & delta math' },
+      metric: {
+        type: 'string',
+        description: 'Focus metric: "all", "stock", "sales", "collections", "cashflow", "orders", "purchases"',
+        enum: ['all', 'stock', 'sales', 'collections', 'cashflow', 'orders', 'purchases']
+      }
+    },
+    required: []
+  }
+};
+
+// ============================================================================
+// 6. query_customers_and_balances
+// ============================================================================
+export const QUERY_CUSTOMERS_AND_BALANCES_SCHEMA: FunctionDeclaration = {
+  name: 'query_customers_and_balances',
+  description: 'Looks up customer records, calculates all ERP entity counts & account balances (Debtors, Creditors, Cash, Bank, Stock, GST ITC/Output, Trial Balance, P&L, Balance Sheet), and computes cross-customer or cross-account totals and differences.',
+  parameters: {
+    type: 'object',
+    properties: {
+      customer_query: { type: 'string', description: 'Optional customer name, mobile, code, or PAN' },
+      compare_customer: { type: 'string', description: 'Optional second customer name for balance difference comparison' },
+      scope: {
+        type: 'string',
+        description: '"all_counts_and_balances", "customer_detail", "financial_statements", "low_stock", "gst_summary", "math_quote"',
+        enum: ['all_counts_and_balances', 'customer_detail', 'financial_statements', 'low_stock', 'gst_summary', 'math_quote']
+      },
+      weight_gm: { type: 'number', description: 'Optional weight in grams for bullion/making/GST quote calculation' },
+      purity_pct: { type: 'number', description: 'Optional purity percentage (e.g. 91.6, 99.5, 75)' },
+      making_per_gm: { type: 'number', description: 'Optional making charges per gram in INR' }
+    },
+    required: []
+  }
+};
+
+// ============================================================================
+// 7. manage_bhishi_scheme
+// ============================================================================
+export const MANAGE_BHISHI_SCHEME_SCHEMA: FunctionDeclaration = {
+  name: 'manage_bhishi_scheme',
+  description: 'Inspects Swarna Nidhi / Suvarna Kalash Bhishi Gold Scheme plans & member balances, filters matured vs active members, initiates member enrollment, or starts a custom order booking funded from Bhishi scheme accumulated balance.',
+  parameters: {
+    type: 'object',
+    properties: {
+      action: {
+        type: 'string',
+        description: '"summary", "member_lookup", "book_order_from_bhishi", "enroll_member", "matured_list"',
+        enum: ['summary', 'member_lookup', 'book_order_from_bhishi', 'enroll_member', 'matured_list']
+      },
+      member_query: { type: 'string', description: 'Customer/member name, phone, or member number' },
+      item_name: { type: 'string', description: 'Custom ornament name when booking an order from Bhishi scheme' },
+      approx_wt: { type: 'number', description: 'Target weight in grams for Bhishi-funded order' }
+    },
+    required: []
+  }
+};
+
+// ============================================================================
+// 8. get_digital_links
+// ============================================================================
+export const GET_DIGITAL_LINKS_SCHEMA: FunctionDeclaration = {
+  name: 'get_digital_links',
+  description: 'Generates specific clickable & copyable URLs for shop Digital Jewellery Catalogues, individual Digital Stock items (public catalogue link & Namabh salesman inspector link), WhatsApp share URLs, and Vendor/Karagir Partner Portals.',
+  parameters: {
+    type: 'object',
+    properties: {
+      item_query: { type: 'string', description: 'Ornament name, barcode TAG-*, item ID (e.g. stk-1), or "all"' },
+      shop_query: { type: 'string', description: 'Shop/branch slug or city (e.g. "mumbai", "pune", "thane", "all")' },
+      link_type: {
+        type: 'string',
+        description: '"stock_item", "shop_catalogue", "partner_portal", "all"',
+        enum: ['stock_item', 'shop_catalogue', 'partner_portal', 'all']
+      }
+    },
+    required: []
+  }
+};
+
+// ============================================================================
+// 9. start_transaction_workflow
+// ============================================================================
+export const START_TRANSACTION_WORKFLOW_SCHEMA: FunctionDeclaration = {
+  name: 'start_transaction_workflow',
+  description: 'Launches an interactive guided Q&A workflow for performing Sales POS billing, Custom Order Booking, Bhishi Scheme enrollment, Purchase Inward, Barcode generation, or Refinery melting—automatically pre-filling any user-provided details and asking questions only for missing required fields.',
+  parameters: {
+    type: 'object',
+    properties: {
+      task_type: {
+        type: 'string',
+        enum: ['sales_invoice', 'order_booking', 'bhishi_enroll', 'purchase_inward', 'barcode_generate', 'refinery_melting', 'account_create', 'daybook_expense']
+      },
+      prefilled_data: {
+        type: 'object',
+        description: 'Partial transaction values extracted from the user message (customer_name, phone, item_name, net_wt, rate, making_per_gm, old_gold_amount, advance_amount, payment_mode, delivery_date, etc.)'
+      }
+    },
+    required: ['task_type']
+  }
+};
+
+// ============================================================================
+// 10. query_customer_celebrations (Today/Upcoming Birthdays & Anniversaries)
+// ============================================================================
+export const QUERY_CUSTOMER_CELEBRATIONS_SCHEMA: FunctionDeclaration = {
+  name: 'query_customer_celebrations',
+  description: 'Lists customers celebrating birthdays or anniversaries today or within the upcoming 30 days, along with their mobile numbers and dates.',
+  parameters: {
+    type: 'object',
+    properties: {
+      event_type: { type: 'string', enum: ['birthday', 'anniversary', 'both'] },
+      timeframe: { type: 'string', enum: ['today', 'upcoming'] },
+    },
+    required: [],
+  },
+};
+
+// ============================================================================
+// 11. query_customer_count (Branch-Aware Customer Count)
+// ============================================================================
+export const QUERY_CUSTOMER_COUNT_SCHEMA: FunctionDeclaration = {
+  name: 'query_customer_count',
+  description: 'Returns the exact customer count in a single sentence for the logged-in user branch, or combined/individual counts across two or more requested branches.',
+  parameters: {
+    type: 'object',
+    properties: {
+      raw_query: { type: 'string', description: 'Original user query mentioning branch names if any' },
+    },
+    required: [],
+  },
+};
+
+// ============================================================================
+// 12. query_bhishi_due (Bhishi Pending / Due Installments)
+// ============================================================================
+export const QUERY_BHISHI_DUE_SCHEMA: FunctionDeclaration = {
+  name: 'query_bhishi_due',
+  description: 'Lists Bhishi / Gold Savings Scheme customers whose monthly installments are currently due or pending.',
+  parameters: { type: 'object', properties: {}, required: [] },
+};
+
+// ============================================================================
+// 13. query_urd_collections (Today / Specific Date / Yesterday / This Month)
+// ============================================================================
+export const QUERY_URD_COLLECTIONS_SCHEMA: FunctionDeclaration = {
+  name: 'query_urd_collections',
+  description: 'Reports real URD (old gold scrap/exchange) collection totals, transactions, and customer info for today, yesterday, this month, or a specific date.',
+  parameters: {
+    type: 'object',
+    properties: {
+      raw_query: { type: 'string', description: 'Original user query containing date/period and branch info' },
+    },
+    required: [],
+  },
+};
+
+// ============================================================================
+// 14. query_karagir_pending_orders (Karagir-Wise Pending Orders & Durations)
+// ============================================================================
+export const QUERY_KARAGIR_PENDING_ORDERS_SCHEMA: FunctionDeclaration = {
+  name: 'query_karagir_pending_orders',
+  description: 'Displays a Karagir-wise breakdown of pending workshop orders with pending count, order details, pending qty, status, and pending duration.',
+  parameters: {
+    type: 'object',
+    properties: {
+      raw_query: { type: 'string' },
+    },
+    required: [],
+  },
+};
+
+// ============================================================================
+// 15. query_customer_receivables (Branch-Aware Receivable + Drill-down Card)
+// ============================================================================
+export const QUERY_CUSTOMER_RECEIVABLES_SCHEMA: FunctionDeclaration = {
+  name: 'query_customer_receivables',
+  description: 'Calculates total outstanding payment receivable from customers for the logged-in or requested branch(es), returning a clickable summary card leading to customer-wise pending payments.',
+  parameters: {
+    type: 'object',
+    properties: {
+      raw_query: { type: 'string' },
+    },
+    required: [],
+  },
+};
+
+// ============================================================================
 // Array of all Tools for LLM Function Calling Registration
 // ============================================================================
 export const ERP_TOOL_DECLARATIONS: FunctionDeclaration[] = [
@@ -212,6 +411,17 @@ export const ERP_TOOL_DECLARATIONS: FunctionDeclaration[] = [
   SEARCH_VENDOR_SCHEMA,
   LOOKUP_ORDER_SCHEMA,
   NAVIGATE_UI_SCHEMA,
+  CALCULATE_BRANCHES_SCHEMA,
+  QUERY_CUSTOMERS_AND_BALANCES_SCHEMA,
+  MANAGE_BHISHI_SCHEME_SCHEMA,
+  GET_DIGITAL_LINKS_SCHEMA,
+  START_TRANSACTION_WORKFLOW_SCHEMA,
+  QUERY_CUSTOMER_CELEBRATIONS_SCHEMA,
+  QUERY_CUSTOMER_COUNT_SCHEMA,
+  QUERY_BHISHI_DUE_SCHEMA,
+  QUERY_URD_COLLECTIONS_SCHEMA,
+  QUERY_KARAGIR_PENDING_ORDERS_SCHEMA,
+  QUERY_CUSTOMER_RECEIVABLES_SCHEMA,
 ];
 
 export const ERP_TOOLS: ToolDefinition[] = ERP_TOOL_DECLARATIONS.map((fn) => ({

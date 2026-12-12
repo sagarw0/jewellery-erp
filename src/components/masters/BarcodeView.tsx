@@ -1,3219 +1,1919 @@
-import React, { useState, useMemo, useEffect } from 'react';
+import React, { useState, useMemo, useEffect, useRef } from 'react';
 import {
   Barcode,
   Printer,
-  XCircle,
   Plus,
   Trash2,
-  Sliders,
-  QrCode,
-  Tag,
-  ArrowRightLeft,
+  Scale,
+  X,
+  Settings2,
+  Calendar,
   CheckCircle2,
-  AlertTriangle,
-  Layers,
-  Filter,
-  Search,
+  ArrowUp,
+  ArrowDown,
   RotateCcw,
-  CheckSquare,
-  Square,
-  List,
-  LayoutGrid,
-  Eye,
-  Copy,
-  Sparkles,
-  Download,
-  FileSpreadsheet,
+  Sliders,
+  ChevronDown,
+  Tag as TagIcon,
+  RefreshCw,
+  Search,
   Check,
-  Scissors,
-  History,
-  FileText
+  GripVertical,
+  ExternalLink,
+  Layers,
+  Sparkles,
+  ArrowRight,
+  Camera,
+  Upload,
+  Eye,
+  PackageCheck,
 } from 'lucide-react';
-import { StockItem, BarcodeTagItem, ColumnSetting, ItemMasterDefinition } from '../../types/erp';
-import { formatWeight, formatCurrency } from '../../utils/calculations';
-import { ColumnSettingsModal } from '../common/ColumnSettingsModal';
+import { PurchaseRecord, StockItem } from '../../types/erp';
 import { useTheme } from '../../context/ThemeContext';
+import {
+  BulkBarcodePrintSheetModal,
+  ThermalTagPreviewPanel,
+  ThermalTagRecord,
+} from '../common/ThermalTagCard';
+import {
+  BarcodeImageCaptureModal,
+  BarcodeImageModalMode,
+} from '../common/BarcodeImageCaptureModal';
+import { AutocompleteOption, SmartAutocompleteInput } from '../common/SmartAutocompleteInput';
+import {
+  collectInwardStockLots,
+  generateUniqueBarcodes,
+  InwardStockLot,
+} from '../../utils/barcodeGenerator';
 
-interface BarcodeViewProps {
+export interface BarcodeViewProps {
   stockItems: StockItem[];
+  purchases?: PurchaseRecord[];
   onClose: () => void;
+  goldRate?: number;
+  onSaveStockItem?: (item: StockItem) => void;
+  onSaveBarcodeBatch?: (items: StockItem[], replacedLooseIds?: string[]) => void;
+  onUpdateStockItemImage?: (stockIdOrTagNo: string, imageUrl: string | undefined) => void;
+  onNavigateToSingleBarcode?: () => void;
 }
 
-// Crisp SVG Barcode Generator Component (Code 128 / Code 39 Style)
-const BarcodeSvg: React.FC<{ value: string; width?: number; height?: number; showText?: boolean }> = ({
-  value,
-  width = 140,
-  height = 36,
-  showText = false
-}) => {
-  // Generate deterministic bar widths from characters in the tag value
-  const bars = useMemo(() => {
-    const chars = (value || 'TAG916').toUpperCase();
-    const pattern: { x: number; w: number }[] = [];
-    let currentX = 4;
-    for (let i = 0; i < chars.length; i++) {
-      const code = chars.charCodeAt(i) || 65;
-      const w1 = (code % 3) + 1.2;
-      const space1 = ((code * 2) % 3) + 1.2;
-      const w2 = ((code * 3) % 2) + 1.4;
-      const space2 = ((code * 4) % 2) + 1.2;
-      
-      pattern.push({ x: currentX, w: w1 });
-      currentX += w1 + space1;
-      pattern.push({ x: currentX, w: w2 });
-      currentX += w2 + space2;
-    }
-    return { pattern, totalWidth: currentX + 6 };
-  }, [value]);
+export interface GridColumnConfig {
+  key: string;
+  label: string;
+  width: number;
+  visible: boolean;
+  align: 'left' | 'right' | 'center';
+  isNumeric?: boolean;
+}
 
-  return (
-    <div className="inline-flex flex-col items-center">
-      <svg
-        viewBox={`0 0 ${bars.totalWidth} ${height}`}
-        style={{ width: `${width}px`, height: `${height}px` }}
-        className="overflow-visible"
-      >
-        {/* Guard bars start */}
-        <rect x={1} y={0} width={2} height={height} fill="#0f172a" />
-        <rect x={4} y={0} width={1.5} height={height} fill="#0f172a" />
-
-        {/* Data bars */}
-        {bars.pattern.map((bar, idx) => (
-          <rect key={idx} x={bar.x} y={0} width={bar.w} height={height} fill="#0f172a" rx={0.2} />
-        ))}
-
-        {/* Guard bars end */}
-        <rect x={bars.totalWidth - 5} y={0} width={1.5} height={height} fill="#0f172a" />
-        <rect x={bars.totalWidth - 2} y={0} width={2} height={height} fill="#0f172a" />
-      </svg>
-      {showText && (
-        <span className="font-mono text-[10px] tracking-widest text-slate-800 font-bold mt-0.5 select-all">
-          {value}
-        </span>
-      )}
-    </div>
-  );
-};
-
-const DEFAULT_BARCODE_COLUMNS: ColumnSetting[] = [
-  { id: 'select', label: 'Select', visible: true, width: 40, order: 0 },
-  { id: 'sr_no', label: 'Sr No', visible: true, width: 50, order: 1 },
-  { id: 'item_name', label: 'Item Name', visible: true, width: 220, order: 2 },
-  { id: 'tag_no', label: 'Tag / Barcode No', visible: true, width: 120, order: 3 },
-  { id: 'barcode_preview', label: 'Barcode Graphic', visible: true, width: 150, order: 4 },
-  { id: 'category', label: 'Category', visible: true, width: 90, order: 5 },
-  { id: 'item_type', label: 'Type', visible: true, width: 90, order: 6 },
-  { id: 'qty', label: 'Qty', visible: true, width: 50, order: 7 },
-  { id: 'gross_wt', label: 'Gross Wt', visible: true, width: 90, order: 8 },
-  { id: 'net_wt', label: 'Net Wt', visible: true, width: 90, order: 9 },
-  { id: 'purity', label: 'Purity', visible: true, width: 75, order: 10 },
-  { id: 'fine_wt', label: 'Fine Bullion', visible: true, width: 95, order: 11 },
-  { id: 'huid', label: 'HUID', visible: true, width: 85, order: 12 },
-  { id: 'size', label: 'Size', visible: true, width: 70, order: 13 },
-  { id: 'mkg_gm', label: 'Mkg/Gm', visible: true, width: 80, order: 14 },
-  { id: 'status', label: 'Print Status', visible: true, width: 95, order: 15 },
-  { id: 'action', label: 'Actions', visible: true, width: 100, order: 16 },
+const DEFAULT_COLUMNS: GridColumnConfig[] = [
+  { key: 'tag', label: 'Tag / Barcode', width: 105, visible: true, align: 'left' },
+  { key: 'photo', label: 'Image / Upload', width: 115, visible: true, align: 'center' },
+  { key: 'gross_wt', label: 'GrossWt', width: 75, visible: true, align: 'right', isNumeric: true },
+  { key: 'black_b', label: 'Black.B', width: 65, visible: true, align: 'right', isNumeric: true },
+  { key: 'qty', label: 'Qty', width: 45, visible: true, align: 'right', isNumeric: true },
+  { key: 'net_wt', label: 'NetWt', width: 75, visible: true, align: 'right', isNumeric: true },
+  { key: 'purity', label: 'Purity', width: 60, visible: true, align: 'right', isNumeric: true },
+  { key: 'stone_wt', label: 'StoneWt', width: 65, visible: true, align: 'right', isNumeric: true },
+  { key: 'mkg_gm', label: 'Mkg/Gm', width: 70, visible: true, align: 'right', isNumeric: true },
+  { key: 'making_pct', label: 'MakingPercent', width: 85, visible: true, align: 'right', isNumeric: true },
+  { key: 'size', label: 'Size', width: 55, visible: true, align: 'center' },
+  { key: 'hallmark_charges', label: 'HallM.Charges', width: 85, visible: true, align: 'right', isNumeric: true },
+  { key: 'huid', label: 'HUID', width: 75, visible: true, align: 'center' },
+  { key: 'manual_tag', label: 'Manual Tag', width: 80, visible: true, align: 'left' },
+  // Extra columns that can be toggled on:
+  { key: 'item_name', label: 'Item Name', width: 150, visible: false, align: 'left' },
+  { key: 'diamond_wt', label: 'Diamond(cts)', width: 85, visible: false, align: 'right', isNumeric: true },
+  { key: 'location', label: 'Location', width: 90, visible: false, align: 'left' },
+  { key: 'shelf_tray', label: 'Shelf Tray', width: 85, visible: false, align: 'left' },
+  { key: 'description', label: 'Description', width: 120, visible: false, align: 'left' },
+  { key: 'hsn_code', label: 'HSN Code', width: 75, visible: false, align: 'center' },
+  { key: 'salesman', label: 'Salesman', width: 90, visible: false, align: 'left' },
+  { key: 'category', label: 'Category', width: 90, visible: false, align: 'left' },
+  { key: 'wastage_pct', label: 'Wastage %', width: 75, visible: false, align: 'right', isNumeric: true },
+  { key: 'stone_rate', label: 'Stone Rate', width: 80, visible: false, align: 'right', isNumeric: true },
+  { key: 'diamond_rate', label: 'Diamond Rate', width: 85, visible: false, align: 'right', isNumeric: true },
 ];
 
-export interface LooseStockLot {
+export interface BarcodeGridRow {
   id: string;
-  item_name: string;
-  category: 'Gold' | 'Silver' | 'Diamond' | '1gm Imitation' | 'URD Gold' | 'URD Silver';
-  item_type: string;
-  source: string;
-  voucher_no: string;
-  inward_date: string;
-  gross_wt: number;
-  purity: number;
-  fine_wt: number;
-  rate_per_gm: number;
-  target_tag_no: string;
-  huid: string;
-  making_per_gm: number;
-  stone_wt: number;
+  tag: string;
+  item_name?: string;
+  qty: string | number;
+  gross_wt: string | number;
+  net_wt: string | number;
+  purity: string | number;
+  black_b: string | number;
+  stone_wt: string | number;
+  diamond_wt: string | number;
+  mkg_gm: string | number;
+  making_pct: string | number;
   size: string;
-}
-
-export interface SplitPieceDraft {
-  id: string;
-  tag_no: string;
-  gross_wt: number;
-  net_wt: number;
-  stone_wt: number;
-  purity: number;
+  hallmark_charges: string | number;
   huid: string;
-  size: string;
-  making_per_gm: number;
+  manual_tag: string;
+  image_url?: string;
+  source_stock_id?: string;
+  source_invoice_no?: string;
+  supplier_name?: string;
+  location?: string;
+  shelf_tray?: string;
+  description?: string;
+  hsn_code?: string;
+  salesman?: string;
+  category?: string;
+  wastage_pct?: string | number;
+  stone_rate?: string | number;
+  diamond_rate?: string | number;
 }
 
-export interface StockTransferHistoryRecord {
-  id: string;
-  date: string;
-  from_lot: string;
-  to_tag: string;
-  item_name: string;
-  gross_wt: number;
-  purity: number;
-  category: string;
-  action_type: 'Transfer to Tag' | 'Split to Multi-Tags' | 'Untagged to Loose';
-  operator: string;
-}
+// Preset Catalog Lookup items
+const CATALOG_ITEMS = [
+  'A-ring Jod',
+  'Jents Angathi',
+  'Ledies Angathi',
+  'Bebi Angathi',
+  'Chain Tops',
+  'Ledies Pendant',
+  'Chandrakor',
+  'Akkasaheb Doral',
+  'Dorale Vati',
+  'Disine Vati Jod',
+  'Shimpla Vati Jod',
+  'Badam Peti',
+  'Gents Bali',
+  'Fancy Ring Jod',
+  'Kudak Jod',
+  'Springbali Jod',
+];
 
-export const BarcodeView: React.FC<BarcodeViewProps> = ({ stockItems, onClose }) => {
-  const { currentTheme, isDark } = useTheme();
-  const [activeTab, setActiveTab] = useState<'multiple_opening' | 'loose_to_barcode' | 'print_studio'>('print_studio');
+const ITEM_BATCH_PRESETS: Record<
+  string,
+  { prefix: string; purity: number; gross: number; blackB: number; stone: number; mkgGm: number; size: string; huidBase: string }
+> = {
+  'A-ring Jod': { prefix: 'A-R', purity: 91.6, gross: 6.5, blackB: 0, stone: 0.25, mkgGm: 420, size: '18', huidBase: 'AR10' },
+  'Jents Angathi': { prefix: 'J-A', purity: 91.6, gross: 8.2, blackB: 0, stone: 0, mkgGm: 410, size: '22', huidBase: 'JA20' },
+  'Ledies Angathi': { prefix: 'L-A', purity: 91.6, gross: 4.8, blackB: 0, stone: 0.35, mkgGm: 460, size: '14', huidBase: 'LA30' },
+  'Bebi Angathi': { prefix: 'B-A', purity: 91.6, gross: 2.5, blackB: 0, stone: 0, mkgGm: 390, size: '10', huidBase: 'BA40' },
+  'Chain Tops': { prefix: 'C-T', purity: 91.6, gross: 5.4, blackB: 0, stone: 0.2, mkgGm: 490, size: 'Std', huidBase: 'CT50' },
+  'Ledies Pendant': { prefix: 'L-P', purity: 91.6, gross: 7.0, blackB: 0, stone: 0.4, mkgGm: 470, size: 'Std', huidBase: 'LP60' },
+  Chandrakor: { prefix: 'C-K', purity: 91.6, gross: 14.5, blackB: 0.3, stone: 0.4, mkgGm: 500, size: '18"', huidBase: 'CK70' },
+  'Akkasaheb Doral': { prefix: 'A-D', purity: 91.6, gross: 18.2, blackB: 0.5, stone: 0.3, mkgGm: 490, size: '20"', huidBase: 'AD80' },
+  'Dorale Vati': { prefix: 'D-V', purity: 91.6, gross: 9.8, blackB: 0.2, stone: 0, mkgGm: 450, size: 'Std', huidBase: 'DV90' },
+  'Disine Vati Jod': { prefix: 'D-J', purity: 91.6, gross: 11.2, blackB: 0.25, stone: 0.15, mkgGm: 470, size: 'Std', huidBase: 'DJ10' },
+  'Shimpla Vati Jod': { prefix: 'S-V', purity: 91.6, gross: 10.5, blackB: 0.2, stone: 0, mkgGm: 460, size: 'Std', huidBase: 'SV11' },
+  'Badam Peti': { prefix: 'B-P', purity: 91.6, gross: 24.65, blackB: 0.2, stone: 0.6, mkgGm: 480, size: '16"', huidBase: 'BP13' },
+  'Gents Bali': { prefix: 'G-B', purity: 91.6, gross: 3.8, blackB: 0, stone: 0, mkgGm: 400, size: '14mm', huidBase: 'GB14' },
+  'Fancy Ring Jod': { prefix: 'F-R', purity: 91.6, gross: 7.6, blackB: 0, stone: 0.45, mkgGm: 510, size: '17', huidBase: 'FR15' },
+  'Kudak Jod': { prefix: 'K-J', purity: 91.6, gross: 4.2, blackB: 0, stone: 0.2, mkgGm: 440, size: 'Std', huidBase: 'KJ16' },
+  'Springbali Jod': { prefix: 'S-B', purity: 91.6, gross: 5.8, blackB: 0, stone: 0, mkgGm: 450, size: '20mm', huidBase: 'SB17' },
+};
 
-  // Master batch items available for breaking down into multiple barcodes
-  const [masterItems] = useState<ItemMasterDefinition[]>([
+const buildBatchRowsForItem = (itemName: string): BarcodeGridRow[] => {
+  const clean = itemName.trim();
+  const preset = ITEM_BATCH_PRESETS[clean] || {
+    prefix: clean.slice(0, 2).toUpperCase().replace(/[^A-Z]/g, 'T') + '-T',
+    purity: 91.6,
+    gross: 8.5,
+    blackB: 0,
+    stone: 0.2,
+    mkgGm: 450,
+    size: 'Std',
+    huidBase: 'HM91',
+  };
+  const net1 = parseFloat(Math.max(0, preset.gross - preset.blackB - preset.stone).toFixed(3));
+  const gross2 = parseFloat((preset.gross + 1.15).toFixed(3));
+  const net2 = parseFloat(Math.max(0, gross2 - preset.blackB - preset.stone).toFixed(3));
+  return [
     {
-      id: 'itm-1',
-      item_name: '22K 916 Casted Royal Floral Ring',
-      item_type: 'Ring',
-      item_group: 'Gold',
-      design: 'Casted',
-      weight_or_qty: 'Weight',
-      total_stock_weight: 50.0,
-      remaining_weight: 50.0,
-      created_at: '2026-08-25',
-    },
-    {
-      id: 'itm-2',
-      item_name: '916 Antique Temple Lakshmi Bangle',
-      item_type: 'Bangle',
-      item_group: 'Gold',
-      design: 'Antique',
-      weight_or_qty: 'Weight',
-      total_stock_weight: 120.0,
-      remaining_weight: 120.0,
-      created_at: '2026-08-26',
-    },
-    {
-      id: 'itm-3',
-      item_name: '1 Gram Micro-Plated Bridal Mangalsutra',
-      item_type: 'Mangalsutra',
-      item_group: '1gm Imitation',
-      design: 'Handmade',
-      weight_or_qty: 'QTY',
-      total_stock_weight: 200.0,
-      remaining_weight: 200.0,
-      created_at: '2026-08-27',
-    },
-  ]);
-
-  // Tab 1: Multiple Opening Stock Barcodes State
-  const [selectedMasterItem, setSelectedMasterItem] = useState<string>(masterItems[0].item_name);
-  const currentMaster = masterItems.find((m) => m.item_name === selectedMasterItem) || masterItems[0];
-  const initialBatchWeight = currentMaster.total_stock_weight;
-
-  const [openingTags, setOpeningTags] = useState<BarcodeTagItem[]>([
-    {
-      id: 'tag-101',
-      sr_no: 1,
-      tag_no: 'TAG-88201',
-      item_name: masterItems[0].item_name,
-      item_type: 'Ring',
-      category: 'Gold',
+      id: `row-${Date.now()}-1`,
+      tag: `${preset.prefix}01042`,
       qty: 1,
-      gross_wt: 12.500,
-      net_wt: 12.000,
-      purity: 91.6,
-      black_b: 0,
-      stone_wt: 0.500,
-      making_per_gm: 450,
+      gross_wt: preset.gross,
+      net_wt: net1,
+      purity: preset.purity,
+      black_b: preset.blackB,
+      stone_wt: preset.stone,
+      diamond_wt: 0,
+      mkg_gm: preset.mkgGm,
       making_pct: 0,
-      size: '14',
+      size: preset.size,
       hallmark_charges: 45,
-      huid: 'B8K2M1',
-      manual_tag: 'M-101',
-      is_printed: true,
-      is_loose: false,
+      huid: `${preset.huidBase}42`,
+      manual_tag: 'M-01',
     },
     {
-      id: 'tag-102',
-      sr_no: 2,
-      tag_no: 'TAG-88202',
-      item_name: masterItems[0].item_name,
-      item_type: 'Ring',
-      category: 'Gold',
+      id: `row-${Date.now()}-2`,
+      tag: `${preset.prefix}01043`,
       qty: 1,
-      gross_wt: 15.000,
-      net_wt: 14.500,
-      purity: 91.6,
-      black_b: 0,
-      stone_wt: 0.500,
-      making_per_gm: 450,
+      gross_wt: gross2,
+      net_wt: net2,
+      purity: preset.purity,
+      black_b: preset.blackB,
+      stone_wt: preset.stone,
+      diamond_wt: 0,
+      mkg_gm: preset.mkgGm,
       making_pct: 0,
-      size: '16',
+      size: preset.size,
       hallmark_charges: 45,
-      huid: 'B8K2M2',
-      manual_tag: 'M-102',
-      is_printed: false,
-      is_loose: false,
+      huid: `${preset.huidBase}43`,
+      manual_tag: 'M-02',
     },
-  ]);
+  ];
+};
 
-  // Dynamic calculation for Tab 1 weight reconciliation
-  const totalAllocatedGrossWt = openingTags.reduce((s, t) => s + (t.gross_wt || 0), 0);
-  const remainingWeightToReconcile = Math.max(0, Number((initialBatchWeight - totalAllocatedGrossWt).toFixed(3)));
-  const isWeightReconciled = remainingWeightToReconcile === 0;
+export const BarcodeView: React.FC<BarcodeViewProps> = ({
+  stockItems,
+  purchases = [],
+  onClose,
+  goldRate = 11120,
+  onSaveStockItem,
+  onSaveBarcodeBatch,
+  onUpdateStockItemImage,
+  onNavigateToSingleBarcode,
+}) => {
+  const { isDark } = useTheme();
 
-  // New tag entry form inside Tab 1
-  const [newGrossWt, setNewGrossWt] = useState(remainingWeightToReconcile > 0 ? remainingWeightToReconcile : 5.0);
-  const [newStoneWt, setNewStoneWt] = useState(0.2);
-  const [newPurity, setNewPurity] = useState(91.6);
-  const [newMkgGm, setNewMkgGm] = useState(450);
-  const [newMkgPct, setNewMkgPct] = useState(0);
-  const [newSize, setNewSize] = useState('14');
-  const [newHuid, setNewHuid] = useState('B9M4K1');
-  const [newManualTag, setNewManualTag] = useState('');
+  // Active top tab
+  const [activeTab, setActiveTab] = useState<'multiple_opening_stock' | 'transfer_loose' | 'barcode_printing'>('multiple_opening_stock');
 
-  // Tab 3: Loose Stock Transfer to Barcode State
-  const [looseInventory, setLooseInventory] = useState<LooseStockLot[]>(() => [
-    {
-      id: 'ls-1',
-      item_name: '24K Raw Bullion Granules (999 Purity)',
-      category: 'Gold',
-      item_type: 'Bullion',
-      source: 'MMTC Bullion Purchase',
-      voucher_no: 'PUR-891',
-      inward_date: '2026-09-12',
-      gross_wt: 250.000,
-      purity: 99.9,
-      fine_wt: 249.750,
-      rate_per_gm: 7420,
-      target_tag_no: 'TAG-BUL-101',
-      huid: 'B9K8L1',
-      making_per_gm: 50,
-      stone_wt: 0,
-      size: 'Standard',
-    },
-    {
-      id: 'ls-2',
-      item_name: '22K Casted Bangles Lot #442',
-      category: 'Gold',
-      item_type: 'Bangle',
-      source: 'Karagir Workshop Return',
-      voucher_no: 'KARA-REC-104',
-      inward_date: '2026-09-13',
-      gross_wt: 85.400,
-      purity: 91.6,
-      fine_wt: 78.226,
-      rate_per_gm: 6850,
-      target_tag_no: 'TAG-BAN-442',
-      huid: 'B2P9Q4',
-      making_per_gm: 480,
-      stone_wt: 0.400,
-      size: '2.6',
-    },
-    {
-      id: 'ls-3',
-      item_name: '22K Traditional Mangalsutra Vati Lot',
-      category: 'Gold',
-      item_type: 'Mangalsutra',
-      source: 'Opening Vault Batch',
-      voucher_no: 'OPN-VLT-02',
-      inward_date: '2026-09-10',
-      gross_wt: 42.600,
-      purity: 91.6,
-      fine_wt: 39.022,
-      rate_per_gm: 6850,
-      target_tag_no: 'TAG-MS-301',
-      huid: 'B5M7K8',
-      making_per_gm: 420,
-      stone_wt: 1.200,
-      size: '22 inch',
-    },
-    {
-      id: 'ls-4',
-      item_name: '92.5 Fine Silver Ankle Payal Lot #88',
-      category: 'Silver',
-      item_type: 'Payal',
-      source: 'Silver Supplier Inward',
-      voucher_no: 'SLV-PUR-301',
-      inward_date: '2026-09-11',
-      gross_wt: 320.000,
-      purity: 92.5,
-      fine_wt: 296.000,
-      rate_per_gm: 94,
-      target_tag_no: 'TAG-SLV-880',
-      huid: 'SL88K9',
-      making_per_gm: 22,
-      stone_wt: 0,
-      size: '10.5 inch',
-    },
-    {
-      id: 'ls-5',
-      item_name: '18K Rose Gold Diamond Mounts',
-      category: 'Diamond',
-      item_type: 'Ring',
-      source: 'Surat Diamond Exchange',
-      voucher_no: 'DIA-INW-09',
-      inward_date: '2026-09-13',
-      gross_wt: 28.500,
-      purity: 75.0,
-      fine_wt: 21.375,
-      rate_per_gm: 5600,
-      target_tag_no: 'TAG-DIA-901',
-      huid: 'D1R8X9',
-      making_per_gm: 950,
-      stone_wt: 1.850,
-      size: '13',
-    },
-    {
-      id: 'ls-6',
-      item_name: 'URD Old Gold Melted Scrap Ingot #12',
-      category: 'URD Gold',
-      item_type: 'Bullion',
-      source: 'Counter Exchange Melting',
-      voucher_no: 'URD-MLT-12',
-      inward_date: '2026-09-13',
-      gross_wt: 64.200,
-      purity: 85.0,
-      fine_wt: 54.570,
-      rate_per_gm: 6350,
-      target_tag_no: 'TAG-URD-12',
-      huid: 'URD85K',
-      making_per_gm: 0,
-      stone_wt: 0,
-      size: 'Bar',
-    },
-    ...stockItems
-      .filter((s) => s.is_loose)
-      .map((s, idx) => ({
-        id: `loose-stk-${s.id}`,
-        item_name: s.item_name,
-        category: (s.category as any) || 'Gold',
-        item_type: 'Ornament',
-        source: s.is_urd ? 'URD Scrap Counter' : 'Opening Vault / Inward',
-        voucher_no: `VCH-${1000 + idx}`,
-        inward_date: '2026-09-13',
-        gross_wt: s.gross_wt,
-        purity: s.purity || 91.6,
-        fine_wt: Number(((s.gross_wt * (s.purity || 91.6)) / 100).toFixed(3)),
-        rate_per_gm: 6800,
-        target_tag_no: `TAG-LS-${Math.floor(10000 + Math.random() * 90000)}`,
-        huid: 'B9K7T1',
-        making_per_gm: 450,
-        stone_wt: 0,
-        size: 'Standard',
-      })),
-  ]);
+  // Filter Bar state (starts unselected until user chooses an item or inward lot)
+  const [selectedItem, setSelectedItem] = useState('');
+  const [fromDate, setFromDate] = useState('2026-11-25');
+  const [toDate, setToDate] = useState('2026-11-25');
+  const [useWeightMachine, setUseWeightMachine] = useState(false);
+  const [downloadURD, setDownloadURD] = useState(false);
+  const [showInwardPanel, setShowInwardPanel] = useState(true);
 
-  // Sync newly added loose stock items from props (e.g. from Purchase Invoices)
+  // Column Configuration State (loaded from localStorage or default, ensuring Photo column exists)
+  const [columns, setColumns] = useState<GridColumnConfig[]>(() => {
+    try {
+      const saved = localStorage.getItem('SWARNA_BARCODE_COLUMNS');
+      if (saved) {
+        const parsed: GridColumnConfig[] = JSON.parse(saved);
+        if (Array.isArray(parsed) && parsed.length > 0) {
+          const hasPhoto = parsed.some((c) => c.key === 'photo');
+          if (!hasPhoto) {
+            const next = [...parsed];
+            next.splice(1, 0, DEFAULT_COLUMNS[1]);
+            return next;
+          }
+          return parsed;
+        }
+      }
+    } catch {}
+    return DEFAULT_COLUMNS;
+  });
+
+  // Drag and drop states for table header columns
+  const [draggedHeaderKey, setDraggedHeaderKey] = useState<string | null>(null);
+  const [dragOverHeaderKey, setDragOverHeaderKey] = useState<string | null>(null);
+
+  // Drag and drop states for modal column list
+  const [draggedModalIdx, setDraggedModalIdx] = useState<number | null>(null);
+  const [dragOverModalIdx, setDragOverModalIdx] = useState<number | null>(null);
+
+  const [showColumnModal, setShowColumnModal] = useState(false);
+  const [savedNotice, setSavedNotice] = useState<string | null>(null);
+  const [selectedPrintRowIds, setSelectedPrintRowIds] = useState<string[]>([]);
+  const [showBulkPrintModal, setShowBulkPrintModal] = useState(false);
+  const [imageModalState, setImageModalState] = useState<{
+    isOpen: boolean;
+    rowIndex: number;
+    mode: BarcodeImageModalMode;
+  }>({ isOpen: false, rowIndex: 0, mode: 'choose' });
+
+  // Active row & cell selection
+  const [activeRowIndex, setActiveRowIndex] = useState(0);
+  const [activeCellKey, setActiveCellKey] = useState<string>('tag');
+
+  // Input elements refs for 4-way arrow keys & Tab/Enter navigation
+  const cellRefs = useRef<{ [key: string]: HTMLInputElement | null }>({});
+
+  // Grid Data (starts empty prior to user selecting an item or generating inward barcodes)
+  const [gridRows, setGridRows] = useState<BarcodeGridRow[]>([]);
+
+  // Inward stock collected directly from Purchase Invoices and loose stock
+  const inwardLots = useMemo(
+    () => collectInwardStockLots(purchases, stockItems),
+    [purchases, stockItems]
+  );
+
+  const allExistingTags = useMemo(() => {
+    const tags = new Set<string>();
+    stockItems.forEach((s) => {
+      if (s.tag_no) tags.add(s.tag_no.toUpperCase());
+    });
+    gridRows.forEach((r) => {
+      if (r.tag) tags.add(r.tag.toUpperCase());
+    });
+    return tags;
+  }, [stockItems, gridRows]);
+
+  // Persist columns whenever modified
   useEffect(() => {
-    const looseFromProps = stockItems.filter((s) => s.is_loose);
-    setLooseInventory((prev) => {
-      const existingIds = new Set(prev.map((p) => p.id));
-      const additions: LooseStockLot[] = [];
-      looseFromProps.forEach((s, idx) => {
-        const id = `loose-stk-${s.id}`;
-        if (!existingIds.has(id)) {
-          additions.push({
-            id: id,
-            item_name: s.item_name,
-            category: (s.category as any) || 'Gold',
-            item_type: 'Ornament',
-            source: s.is_urd ? 'URD Scrap Counter' : 'Purchase Inward / Vault',
-            voucher_no: `PUR-${1000 + idx}`,
-            inward_date: new Date().toISOString().slice(0, 10),
-            gross_wt: s.gross_wt,
-            purity: s.purity || 91.6,
-            fine_wt: Number(((s.gross_wt * (s.purity || 91.6)) / 100).toFixed(3)),
-            rate_per_gm: 6800,
-            target_tag_no: `TAG-LS-${Math.floor(10000 + Math.random() * 90000)}`,
-            huid: s.huid || 'B9K7T1',
-            making_per_gm: 450,
-            stone_wt: 0,
-            size: 'Standard',
+    localStorage.setItem('SWARNA_BARCODE_COLUMNS', JSON.stringify(columns));
+  }, [columns]);
+
+  // Sync print checkboxes when rows change
+  useEffect(() => {
+    setSelectedPrintRowIds(gridRows.map((r) => r.id));
+  }, [gridRows.length]);
+
+  // Keyboard shortcut listener for F6 (Attachment / Photo Studio)
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'F6') {
+        e.preventDefault();
+        if (gridRows.length > 0) {
+          setImageModalState({
+            isOpen: true,
+            rowIndex: activeRowIndex,
+            mode: gridRows[activeRowIndex]?.image_url ? 'preview' : 'choose',
           });
         }
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [gridRows, activeRowIndex]);
+
+  // Safe Cell Value Change Handler (prevents string concatenation crashes and enables smooth typing)
+  const handleCellChange = (rowIndex: number, field: string, rawVal: string) => {
+ setGridRows((prev) => {
+ const updated = [...prev];
+ const prevRow = updated[rowIndex];
+ if (!prevRow) return prev;
+
+ const row: any = { ...prevRow, [field]: rawVal };
+
+ // Automatically recalculate net weight if weight fields change
+ if (['gross_wt', 'black_b', 'stone_wt', 'diamond_wt'].includes(field)) {
+ const gross = parseFloat(String(field === 'gross_wt' ? rawVal : row.gross_wt)) || 0;
+ const bb = parseFloat(String(field === 'black_b' ? rawVal : row.black_b)) || 0;
+ const stone = parseFloat(String(field === 'stone_wt' ? rawVal : row.stone_wt)) || 0;
+ const dia = parseFloat(String(field === 'diamond_wt' ? rawVal : row.diamond_wt)) || 0;
+ const calcNet = gross - bb - stone - dia * 0.2;
+ row.net_wt = calcNet > 0 ? parseFloat(calcNet.toFixed(3)) : 0;
+ }
+
+ updated[rowIndex] = row;
+ return updated;
+ });
+  };
+
+  // Focus a specific cell by row index and column key, selecting its text
+  const focusCell = (rIdx: number, colKey: string) => {
+ setActiveRowIndex(rIdx);
+ setActiveCellKey(colKey);
+ const refKey = `${rIdx}_${colKey}`;
+ requestAnimationFrame(() => {
+ const el = cellRefs.current[refKey];
+ if (el) {
+ el.focus();
+ el.select();
+ }
+ });
+  };
+
+  // Get Weight from RS232 scale for active row
+  const handleGetWeight = () => {
+    if (gridRows.length === 0) {
+      alert('Please select an Item first before reading weighing scale data.');
+      return;
+    }
+    const simulated = parseFloat((Math.random() * 8 + 3).toFixed(3));
+    handleCellChange(activeRowIndex, 'gross_wt', String(simulated));
+    alert(`⚖️ Digital Scale: Synchronized Gross Weight ${simulated}g to row #${activeRowIndex + 1} (${gridRows[activeRowIndex]?.tag})`);
+  };
+
+  // Add a new row to grid with collision-free unique tag generation and automatic focus
+  const handleAddRow = (focusFirstCell = true) => {
+    setGridRows((prev) => {
+      const existingPool = new Set<string>(allExistingTags);
+      prev.forEach((r) => {
+        if (r.tag) existingPool.add(r.tag.toUpperCase());
       });
-      return additions.length > 0 ? [...additions, ...prev] : prev;
-    });
-  }, [stockItems]);
-
-  const [selectedLooseIds, setSelectedLooseIds] = useState<string[]>([]);
-  const [looseSearchTerm, setLooseSearchTerm] = useState('');
-  const [looseFilterCategory, setLooseFilterCategory] = useState<string>('All');
-  const [looseFilterSource, setLooseFilterSource] = useState<string>('All');
-
-  // Modals for Tab 3
-  const [showInwardModal, setShowInwardModal] = useState(false);
-  const [newInwardItem, setNewInwardItem] = useState<Partial<LooseStockLot>>({
-    item_name: '',
-    category: 'Gold',
-    item_type: 'Ring',
-    source: 'Vendor Purchase Inward',
-    voucher_no: `PUR-${Math.floor(100 + Math.random() * 900)}`,
-    inward_date: new Date().toISOString().slice(0, 10),
-    gross_wt: 10.0,
-    purity: 91.6,
-    rate_per_gm: 6850,
-    target_tag_no: `TAG-${Math.floor(10000 + Math.random() * 90000)}`,
-    huid: 'B7K2P1',
-    making_per_gm: 450,
-    stone_wt: 0,
-    size: 'Standard',
-  });
-
-  // Split Lot Modal
-  const [showSplitModal, setShowSplitModal] = useState(false);
-  const [splitTargetLot, setSplitTargetLot] = useState<LooseStockLot | null>(null);
-  const [splitPieces, setSplitPieces] = useState<SplitPieceDraft[]>([]);
-
-  // Transfer History
-  const [transferHistory, setTransferHistory] = useState<StockTransferHistoryRecord[]>([
-    {
-      id: 'hist-1',
-      date: '2026-09-13 18:24',
-      from_lot: 'Loose Casted Bangles Lot #441 (#KARA-REC-101)',
-      to_tag: 'TAG-88201',
-      item_name: '22K Casted Bangles Lot #441 (Piece 1)',
-      gross_wt: 12.500,
-      purity: 91.6,
-      category: 'Gold',
-      action_type: 'Transfer to Tag',
-      operator: 'Admin / Sagar',
-    },
-    {
-      id: 'hist-2',
-      date: '2026-09-13 18:30',
-      from_lot: 'Loose Casted Bangles Lot #441 (#KARA-REC-101)',
-      to_tag: 'TAG-88202',
-      item_name: '22K Casted Bangles Lot #441 (Piece 2)',
-      gross_wt: 15.000,
-      purity: 91.6,
-      category: 'Gold',
-      action_type: 'Transfer to Tag',
-      operator: 'Admin / Sagar',
-    },
-  ]);
-
-  // Tab 3: Print Barcode & QR Code Studio State
-  const [allBarcodeInventory, setAllBarcodeInventory] = useState<BarcodeTagItem[]>(() => {
-    // Collect stock items with tag_no
-    const stockTags: BarcodeTagItem[] = stockItems
-      .filter((s) => s.tag_no && s.tag_no.trim() !== '')
-      .map((s, idx) => ({
-        id: `stk-tag-${s.id}`,
-        sr_no: idx + 5,
-        tag_no: s.tag_no!,
-        item_name: s.item_name,
-        item_type: 'Ornament',
-        category: s.category || 'Gold',
-        qty: s.qty || 1,
-        gross_wt: s.gross_wt,
-        net_wt: s.net_wt,
-        purity: s.purity,
-        black_b: 0,
-        stone_wt: 0,
-        making_per_gm: 400,
-        making_pct: 0,
-        size: 'Standard',
-        hallmark_charges: 45,
-        huid: 'B7K9X2',
-        manual_tag: `M-${s.tag_no}`,
-        is_printed: false,
-        is_loose: false,
-      }));
-
-    return [
-      ...openingTags,
-      {
-        id: 'tag-201',
-        sr_no: 3,
-        tag_no: 'TAG-99101',
-        item_name: '22K Antique Temple Lakshmi Bangle',
-        item_type: 'Bangle',
-        category: 'Gold',
-        tray: 'Tray-A1',
-        section: 'Showcase-1',
-        attachment: 'Plain',
+      const [uniqueTag] = generateUniqueBarcodes(selectedItem || 'Ornament', 'Gold', 1, existingPool);
+      const newRow: BarcodeGridRow = {
+        id: `row-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        tag: uniqueTag,
+        item_name: selectedItem || '22K Gold Ornament',
         qty: 1,
-        gross_wt: 28.500,
-        net_wt: 28.000,
+        gross_wt: 0,
+        net_wt: 0,
         purity: 91.6,
         black_b: 0,
-        stone_wt: 0.500,
-        making_per_gm: 520,
-        making_pct: 0,
-        size: '2.4',
-        hallmark_charges: 45,
-        huid: 'B9K7M2',
-        manual_tag: 'M-201',
-        is_printed: true,
-        is_loose: false,
-      },
-      {
-        id: 'tag-202',
-        sr_no: 4,
-        tag_no: 'TAG-99102',
-        item_name: '1 Gram Micro-Plated Bridal Mangalsutra',
-        item_type: 'Mangalsutra',
-        category: '1gm Imitation',
-        tray: 'Tray-M1',
-        section: 'Counter-2',
-        attachment: 'Black Beads',
-        qty: 1,
-        gross_wt: 18.000,
-        net_wt: 16.000,
-        purity: 10.0,
-        black_b: 2.0,
         stone_wt: 0,
-        making_per_gm: 150,
+        diamond_wt: 0,
+        mkg_gm: 450,
         making_pct: 0,
-        size: '24 inch',
-        hallmark_charges: 0,
-        huid: 'N/A',
-        manual_tag: 'M-IM-01',
-        is_printed: false,
-        is_loose: false,
-      },
-      {
-        id: 'tag-203',
-        sr_no: 5,
-        tag_no: 'TAG-99103',
-        item_name: 'Silver Traditional Payal / Anklet 92.5',
-        item_type: 'Payal',
-        category: 'Silver',
-        tray: 'Tray-S2',
-        section: 'Silver Counter',
-        attachment: 'Bells',
-        qty: 1,
-        gross_wt: 65.200,
-        net_wt: 64.500,
-        purity: 92.5,
-        black_b: 0,
-        stone_wt: 0.700,
-        making_per_gm: 18,
-        making_pct: 0,
-        size: '10.5 inch',
-        hallmark_charges: 25,
-        huid: 'SL89K1',
-        manual_tag: 'M-SL-03',
-        is_printed: false,
-        is_loose: false,
-      },
-      ...stockTags,
-    ];
-  });
-
-  // View Mode: 'list' (Table) vs 'grid' (Label Cards)
-  const [viewMode, setViewMode] = useState<'list' | 'grid'>('list');
-
-  // Search & Filters for Barcode Studio
-  const [searchTerm, setSearchTerm] = useState('');
-  const [printFilterStatus, setPrintFilterStatus] = useState<'all' | 'printed' | 'not_printed'>('all');
-  const [filterCategory, setFilterCategory] = useState('All');
-  const [filterType, setFilterType] = useState('All');
-  const [selectedTagIds, setSelectedTagIds] = useState<string[]>([]);
-  const [printFormat, setPrintFormat] = useState<'dumbbell' | 'two_up' | 'qr_label' | 'sheet'>('dumbbell');
-  const [printCopies, setPrintCopies] = useState(1);
-
-  // Print Preview Modal State
-  const [showPrintModal, setShowPrintModal] = useState(false);
-  const [singlePrintTag, setSinglePrintTag] = useState<BarcodeTagItem | null>(null);
-
-  // Grid Settings Modal
-  const [columns, setColumns] = useState<ColumnSetting[]>(DEFAULT_BARCODE_COLUMNS);
-  const [showColumnSettings, setShowColumnSettings] = useState(false);
-
-  // Filtered list of barcode tags in studio
-  const filteredPrintTags = useMemo(() => {
-    return allBarcodeInventory.filter((t) => {
-      if (printFilterStatus === 'printed' && !t.is_printed) return false;
-      if (printFilterStatus === 'not_printed' && t.is_printed) return false;
-      if (filterCategory !== 'All' && t.category !== filterCategory) return false;
-      if (filterType !== 'All' && t.item_type !== filterType) return false;
-      if (searchTerm.trim()) {
-        const term = searchTerm.toLowerCase();
-        const matchesName = (t.item_name || '').toLowerCase().includes(term);
-        const matchesTag = (t.tag_no || '').toLowerCase().includes(term);
-        const matchesHuid = (t.huid || '').toLowerCase().includes(term);
-        const matchesCat = (t.category || '').toLowerCase().includes(term);
-        const matchesType = (t.item_type || '').toLowerCase().includes(term);
-        if (!matchesName && !matchesTag && !matchesHuid && !matchesCat && !matchesType) {
-          return false;
-        }
-      }
-      return true;
-    });
-  }, [allBarcodeInventory, printFilterStatus, filterCategory, filterType, searchTerm]);
-
-  // Aggregate stats for filtered list
-  const stats = useMemo(() => {
-    const totalTags = filteredPrintTags.length;
-    const totalGross = filteredPrintTags.reduce((s, t) => s + (t.gross_wt || 0), 0);
-    const totalNet = filteredPrintTags.reduce((s, t) => s + (t.net_wt || 0), 0);
-    const totalFine = filteredPrintTags.reduce((s, t) => s + ((t.net_wt * (t.purity || 0)) / 100), 0);
-    const printedCount = filteredPrintTags.filter((t) => t.is_printed).length;
-    const unprintedCount = totalTags - printedCount;
-    return { totalTags, totalGross, totalNet, totalFine, printedCount, unprintedCount };
-  }, [filteredPrintTags]);
-
-  // Add piece to Tab 1
-  const handleAddOpeningTag = () => {
-    if (newGrossWt <= 0) {
-      alert('Please enter valid gross weight');
-      return;
-    }
-    if (newGrossWt > remainingWeightToReconcile) {
-      alert(`Cannot add ${newGrossWt}g! Only ${remainingWeightToReconcile}g remaining from total batch.`);
-      return;
-    }
-
-    const calculatedNet = Math.max(0, newGrossWt - newStoneWt);
-    const newTag: BarcodeTagItem = {
-      id: `tag-${Date.now()}`,
-      sr_no: openingTags.length + 1,
-      tag_no: `TAG-${Math.floor(10000 + Math.random() * 90000)}`,
-      item_name: currentMaster.item_name,
-      item_type: currentMaster.item_type,
-      category: currentMaster.item_group,
-      qty: 1,
-      gross_wt: newGrossWt,
-      net_wt: calculatedNet,
-      purity: newPurity,
-      black_b: 0,
-      stone_wt: newStoneWt,
-      making_per_gm: newMkgGm,
-      making_pct: newMkgPct,
-      size: newSize,
-      hallmark_charges: 45,
-      huid: newHuid,
-      manual_tag: newManualTag || `M-${openingTags.length + 1}`,
-      is_printed: false,
-      is_loose: false,
-    };
-
-    setOpeningTags([...openingTags, newTag]);
-    setAllBarcodeInventory([...allBarcodeInventory, newTag]);
-    setNewGrossWt(Math.max(0, Number((remainingWeightToReconcile - newGrossWt).toFixed(3))));
-  };
-
-  // Filtered Loose Inventory for Tab 3
-  const filteredLooseInventory = useMemo(() => {
-    return looseInventory.filter((item) => {
-      if (looseFilterCategory !== 'All' && item.category !== looseFilterCategory) return false;
-      if (looseFilterSource !== 'All' && item.source !== looseFilterSource) return false;
-      if (looseSearchTerm.trim()) {
-        const q = looseSearchTerm.toLowerCase();
-        const matchesName = (item.item_name || '').toLowerCase().includes(q);
-        const matchesVoucher = (item.voucher_no || '').toLowerCase().includes(q);
-        const matchesSource = (item.source || '').toLowerCase().includes(q);
-        const matchesTag = (item.target_tag_no || '').toLowerCase().includes(q);
-        const matchesHuid = (item.huid || '').toLowerCase().includes(q);
-        if (!matchesName && !matchesVoucher && !matchesSource && !matchesTag && !matchesHuid) return false;
-      }
-      return true;
-    });
-  }, [looseInventory, looseFilterCategory, looseFilterSource, looseSearchTerm]);
-
-  const looseStats = useMemo(() => {
-    const totalLots = filteredLooseInventory.length;
-    const totalGross = filteredLooseInventory.reduce((acc, curr) => acc + (curr.gross_wt || 0), 0);
-    const totalFine = filteredLooseInventory.reduce((acc, curr) => acc + ((curr.gross_wt * (curr.purity || 0)) / 100), 0);
-    return { totalLots, totalGross, totalFine };
-  }, [filteredLooseInventory]);
-
-  // Convert Barcode to Loose
-  const handleBarcodeToLoose = (tag: BarcodeTagItem) => {
-    if (confirm(`Untag barcode ${tag.tag_no} for "${tag.item_name}" and return ${tag.gross_wt}g to Loose Stock?`)) {
-      setAllBarcodeInventory(allBarcodeInventory.filter((t) => t.id !== tag.id));
-      const fineWeight = Number(((tag.gross_wt * (tag.purity || 91.6)) / 100).toFixed(3));
-      const newLoose: LooseStockLot = {
-        id: `ls-${Date.now()}`,
-        item_name: `${tag.item_name} (Untagged from ${tag.tag_no})`,
-        category: (tag.category as any) || 'Gold',
-        item_type: tag.item_type || 'Ornament',
-        source: 'Barcode to Loose Untagging',
-        voucher_no: `UNT-${Math.floor(100 + Math.random() * 900)}`,
-        inward_date: new Date().toISOString().slice(0, 10),
-        gross_wt: tag.gross_wt,
-        purity: tag.purity || 91.6,
-        fine_wt: fineWeight,
-        rate_per_gm: 6800,
-        target_tag_no: `TAG-${Math.floor(10000 + Math.random() * 90000)}`,
-        huid: tag.huid || 'B9K8L1',
-        making_per_gm: tag.making_per_gm || 450,
-        stone_wt: tag.stone_wt || 0,
-        size: tag.size || 'Standard',
-      };
-      setLooseInventory([newLoose, ...looseInventory]);
-      setTransferHistory([
-        {
-          id: `hist-${Date.now()}`,
-          date: new Date().toLocaleString(),
-          from_lot: `Tag ${tag.tag_no}`,
-          to_tag: 'Loose Inventory',
-          item_name: tag.item_name,
-          gross_wt: tag.gross_wt,
-          purity: tag.purity || 91.6,
-          category: tag.category || 'Gold',
-          action_type: 'Untagged to Loose',
-          operator: 'Current User',
-        },
-        ...transferHistory,
-      ]);
-      alert(`Tag ${tag.tag_no} (${tag.item_name}) untagged and moved to loose inventory!`);
-    }
-  };
-
-  // Single Lot Transfer to Tag
-  const handleSingleTransfer = (lot: LooseStockLot) => {
-    const netWeight = Math.max(0, Number((lot.gross_wt - (lot.stone_wt || 0)).toFixed(3)));
-    const newTag: BarcodeTagItem = {
-      id: `tag-${Date.now()}`,
-      sr_no: allBarcodeInventory.length + 1,
-      tag_no: lot.target_tag_no || `TAG-${Math.floor(10000 + Math.random() * 90000)}`,
-      item_name: lot.item_name,
-      item_type: lot.item_type || 'Ornament',
-      category: lot.category || 'Gold',
-      qty: 1,
-      gross_wt: lot.gross_wt,
-      net_wt: netWeight,
-      purity: lot.purity,
-      black_b: 0,
-      stone_wt: lot.stone_wt || 0,
-      making_per_gm: lot.making_per_gm || 450,
-      making_pct: 0,
-      size: lot.size || 'Standard',
-      hallmark_charges: 45,
-      huid: lot.huid || 'B9K8L1',
-      manual_tag: `M-${lot.target_tag_no || 'TAG'}`,
-      is_printed: false,
-      is_loose: false,
-    };
-
-    setAllBarcodeInventory([newTag, ...allBarcodeInventory]);
-    setLooseInventory(looseInventory.filter((x) => x.id !== lot.id));
-    setSelectedLooseIds(selectedLooseIds.filter((id) => id !== lot.id));
-
-    // Add to history
-    setTransferHistory([
-      {
-        id: `hist-${Date.now()}`,
-        date: new Date().toLocaleString(),
-        from_lot: `${lot.item_name} (#${lot.voucher_no})`,
-        to_tag: newTag.tag_no,
-        item_name: lot.item_name,
-        gross_wt: lot.gross_wt,
-        purity: lot.purity,
-        category: lot.category,
-        action_type: 'Transfer to Tag',
-        operator: 'Current User',
-      },
-      ...transferHistory,
-    ]);
-
-    alert(`✓ Successfully transferred "${lot.item_name}" (${lot.gross_wt}g) to Barcode Tag ${newTag.tag_no}! Available in Tab 1 (Barcode List).`);
-  };
-
-  // Batch transfer selected lots
-  const handleBatchTransferSelected = () => {
-    if (selectedLooseIds.length === 0) return;
-    const selectedLots = looseInventory.filter((l) => selectedLooseIds.includes(l.id));
-    const newTags: BarcodeTagItem[] = selectedLots.map((lot, idx) => {
-      const netWeight = Math.max(0, Number((lot.gross_wt - (lot.stone_wt || 0)).toFixed(3)));
-      return {
-        id: `tag-${Date.now()}-${idx}`,
-        sr_no: allBarcodeInventory.length + idx + 1,
-        tag_no: lot.target_tag_no || `TAG-${Math.floor(10000 + Math.random() * 90000)}`,
-        item_name: lot.item_name,
-        item_type: lot.item_type || 'Ornament',
-        category: lot.category || 'Gold',
-        qty: 1,
-        gross_wt: lot.gross_wt,
-        net_wt: netWeight,
-        purity: lot.purity,
-        black_b: 0,
-        stone_wt: lot.stone_wt || 0,
-        making_per_gm: lot.making_per_gm || 450,
-        making_pct: 0,
-        size: lot.size || 'Standard',
+        size: 'Std',
         hallmark_charges: 45,
-        huid: lot.huid || 'B9K8L1',
-        manual_tag: `M-${lot.target_tag_no || 'TAG'}`,
-        is_printed: false,
-        is_loose: false,
+        huid: '',
+        manual_tag: `M-${String(prev.length + 1).padStart(2, '0')}`,
+        category: 'Gold',
       };
+      const newRows = [...prev, newRow];
+      if (focusFirstCell) {
+        const nextIdx = newRows.length - 1;
+        const visibleCols = columns.filter((c) => c.visible && c.key !== 'photo');
+        const firstColKey = visibleCols[0]?.key || 'tag';
+        setTimeout(() => {
+          focusCell(nextIdx, firstColKey);
+        }, 35);
+      }
+      return newRows;
     });
+  };
 
-    const newHistoryRecords: StockTransferHistoryRecord[] = selectedLots.map((lot, idx) => ({
-      id: `hist-${Date.now()}-${idx}`,
-      date: new Date().toLocaleString(),
-      from_lot: `${lot.item_name} (#${lot.voucher_no})`,
-      to_tag: newTags[idx].tag_no,
-      item_name: lot.item_name,
-      gross_wt: lot.gross_wt,
-      purity: lot.purity,
+  // Delete active or specified row
+  const handleDeleteRow = (index?: number) => {
+    const targetIdx = index !== undefined ? index : activeRowIndex;
+    if (gridRows.length <= 1) {
+      setGridRows([]);
+      return;
+    }
+    setGridRows((prev) => prev.filter((_, idx) => idx !== targetIdx));
+    if (activeRowIndex >= gridRows.length - 1) {
+      setActiveRowIndex(Math.max(0, gridRows.length - 2));
+    }
+  };
+
+  // Clear all grid rows and item filter
+  const handleClear = () => {
+    setSelectedItem('');
+    setGridRows([]);
+    setSelectedPrintRowIds([]);
+    setActiveRowIndex(0);
+  };
+
+  // Generate unique per-piece rows from an inwarded lot
+  const buildUniqueRowsFromInwardLot = (lot: InwardStockLot, existingPool: Set<string>): BarcodeGridRow[] => {
+    const pieceCount = Math.max(1, Math.min(25, Math.round(lot.qty || 1)));
+    const uniqueTags = generateUniqueBarcodes(lot.itemName, lot.category, pieceCount, existingPool);
+    uniqueTags.forEach((t) => existingPool.add(t.toUpperCase()));
+    const perGross = parseFloat((lot.grossWt / pieceCount).toFixed(3));
+    const perBlackB = parseFloat((lot.blackBeats / pieceCount).toFixed(3));
+    const perStone = parseFloat((lot.stoneWt / pieceCount).toFixed(3));
+    const perNet = parseFloat(Math.max(0, lot.netWt / pieceCount).toFixed(3));
+
+    return uniqueTags.map((tagNo, i) => ({
+      id: `inw-row-${lot.lotId}-${i}-${Date.now()}`,
+      tag: tagNo,
+      item_name: lot.itemName,
+      qty: 1,
+      gross_wt: perGross,
+      net_wt: perNet,
+      purity: lot.purity || 91.6,
+      black_b: perBlackB,
+      stone_wt: perStone,
+      diamond_wt: 0,
+      mkg_gm: lot.category === 'Silver' ? 65 : 450,
+      making_pct: 0,
+      size: 'Std',
+      hallmark_charges: 45,
+      huid: lot.huid || `HM${Math.floor(1000 + Math.random() * 8999)}`,
+      manual_tag: `${lot.voucherNo}-${i + 1}`,
+      image_url: lot.imageUrl,
+      source_stock_id: lot.stockId,
+      source_invoice_no: lot.voucherNo,
+      supplier_name: lot.supplierName,
       category: lot.category,
-      action_type: 'Transfer to Tag',
-      operator: 'Current User',
+      wastage_pct: lot.wastagePct,
     }));
-
-    setAllBarcodeInventory([...newTags, ...allBarcodeInventory]);
-    setLooseInventory(looseInventory.filter((l) => !selectedLooseIds.includes(l.id)));
-    setSelectedLooseIds([]);
-    setTransferHistory([...newHistoryRecords, ...transferHistory]);
-
-    alert(`✓ Batch Transfer Successful! ${selectedLots.length} loose lots converted to Barcodes & registered in Print Studio.`);
   };
 
-  // Open Split Modal for a Lot
-  const handleOpenSplitModal = (lot: LooseStockLot) => {
-    setSplitTargetLot(lot);
-    // Initialize with 2 equal pieces
-    const halfWt = Number((lot.gross_wt / 2).toFixed(3));
-    const remainder = Number((lot.gross_wt - halfWt).toFixed(3));
-    setSplitPieces([
-      {
-        id: `sp-${Date.now()}-1`,
-        tag_no: `${lot.target_tag_no || 'TAG-SPL'}-1`,
-        gross_wt: halfWt,
-        net_wt: halfWt,
-        stone_wt: 0,
-        purity: lot.purity,
-        huid: lot.huid || 'B9K8L1',
-        size: lot.size || 'Standard',
-        making_per_gm: lot.making_per_gm || 450,
-      },
-      {
-        id: `sp-${Date.now()}-2`,
-        tag_no: `${lot.target_tag_no || 'TAG-SPL'}-2`,
-        gross_wt: remainder,
-        net_wt: remainder,
-        stone_wt: 0,
-        purity: lot.purity,
-        huid: lot.huid || 'B9K8L2',
-        size: lot.size || 'Standard',
-        making_per_gm: lot.making_per_gm || 450,
-      },
-    ]);
-    setShowSplitModal(true);
+  const handleLoadInwardLot = (lot: InwardStockLot) => {
+    const pool = new Set<string>(allExistingTags);
+    const newRows = buildUniqueRowsFromInwardLot(lot, pool);
+    setSelectedItem(lot.itemName);
+    setGridRows(newRows);
+    setSelectedPrintRowIds(newRows.map((r) => r.id));
+    setActiveRowIndex(0);
+    setSavedNotice(`Generated ${newRows.length} unique barcode(s) for ${lot.itemName}`);
+    setTimeout(() => setSavedNotice(null), 2600);
   };
 
-  const handleAddSplitPiece = () => {
-    if (!splitTargetLot) return;
-    const currentAllocated = splitPieces.reduce((acc, p) => acc + (p.gross_wt || 0), 0);
-    const unallocated = Math.max(0, Number((splitTargetLot.gross_wt - currentAllocated).toFixed(3)));
-    const newPiece: SplitPieceDraft = {
-      id: `sp-${Date.now()}`,
-      tag_no: `${splitTargetLot.target_tag_no || 'TAG-SPL'}-${splitPieces.length + 1}`,
-      gross_wt: unallocated > 0 ? unallocated : 5.0,
-      net_wt: unallocated > 0 ? unallocated : 5.0,
-      stone_wt: 0,
-      purity: splitTargetLot.purity,
-      huid: `B${Math.floor(10 + Math.random() * 89)}K${Math.floor(10 + Math.random() * 89)}`,
-      size: splitTargetLot.size || 'Standard',
-      making_per_gm: splitTargetLot.making_per_gm || 450,
-    };
-    setSplitPieces([...splitPieces, newPiece]);
-  };
-
-  const handleRemoveSplitPiece = (id: string) => {
-    setSplitPieces(splitPieces.filter((p) => p.id !== id));
-  };
-
-  const handleUpdateSplitPiece = (id: string, field: keyof SplitPieceDraft, value: any) => {
-    setSplitPieces(
-      splitPieces.map((p) => {
-        if (p.id !== id) return p;
-        const updated = { ...p, [field]: value };
-        if (field === 'gross_wt' || field === 'stone_wt') {
-          const gross = field === 'gross_wt' ? Number(value) : p.gross_wt;
-          const stone = field === 'stone_wt' ? Number(value) : p.stone_wt;
-          updated.net_wt = Math.max(0, Number((gross - stone).toFixed(3)));
-        }
-        return updated;
-      })
-    );
-  };
-
-  const handleConfirmSplit = () => {
-    if (!splitTargetLot) return;
-    const totalAllocated = splitPieces.reduce((acc, p) => acc + (p.gross_wt || 0), 0);
-    const diff = Math.abs(totalAllocated - splitTargetLot.gross_wt);
-    if (diff > 0.005) {
-      alert(`Weight mismatch! Total lot weight is ${splitTargetLot.gross_wt}g, but split tags sum to ${totalAllocated.toFixed(3)}g. Difference: ${(totalAllocated - splitTargetLot.gross_wt).toFixed(3)}g. Please adjust before confirming.`);
+  const handleGenerateAllPendingInward = () => {
+    const pending = inwardLots.filter((l) => !l.isBarcoded);
+    if (pending.length === 0) {
+      setSavedNotice('All inward lots already have barcodes generated.');
+      setTimeout(() => setSavedNotice(null), 2400);
       return;
     }
-
-    const newTags: BarcodeTagItem[] = splitPieces.map((piece, idx) => ({
-      id: `tag-${Date.now()}-${idx}`,
-      sr_no: allBarcodeInventory.length + idx + 1,
-      tag_no: piece.tag_no,
-      item_name: `${splitTargetLot.item_name} (Piece #${idx + 1})`,
-      item_type: splitTargetLot.item_type || 'Ornament',
-      category: splitTargetLot.category || 'Gold',
-      qty: 1,
-      gross_wt: piece.gross_wt,
-      net_wt: piece.net_wt,
-      purity: piece.purity,
-      black_b: 0,
-      stone_wt: piece.stone_wt,
-      making_per_gm: piece.making_per_gm,
-      making_pct: 0,
-      size: piece.size,
-      hallmark_charges: 45,
-      huid: piece.huid,
-      manual_tag: `M-${piece.tag_no}`,
-      is_printed: false,
-      is_loose: false,
-    }));
-
-    const newHistories: StockTransferHistoryRecord[] = splitPieces.map((piece, idx) => ({
-      id: `hist-${Date.now()}-${idx}`,
-      date: new Date().toLocaleString(),
-      from_lot: `${splitTargetLot.item_name} (#${splitTargetLot.voucher_no})`,
-      to_tag: piece.tag_no,
-      item_name: `${splitTargetLot.item_name} (Piece #${idx + 1})`,
-      gross_wt: piece.gross_wt,
-      purity: piece.purity,
-      category: splitTargetLot.category,
-      action_type: 'Split to Multi-Tags',
-      operator: 'Current User',
-    }));
-
-    setAllBarcodeInventory([...newTags, ...allBarcodeInventory]);
-    setLooseInventory(looseInventory.filter((l) => l.id !== splitTargetLot.id));
-    setTransferHistory([...newHistories, ...transferHistory]);
-    setShowSplitModal(false);
-    setSplitTargetLot(null);
-    setSplitPieces([]);
-
-    alert(`✓ Successfully split "${splitTargetLot.item_name}" into ${newTags.length} barcode tags!`);
-  };
-
-  const handleSaveNewInward = () => {
-    if (!newInwardItem.item_name || !newInwardItem.gross_wt) {
-      alert('Please provide Item Name and Gross Weight');
-      return;
-    }
-    const fineWeight = Number((((newInwardItem.gross_wt || 0) * (newInwardItem.purity || 91.6)) / 100).toFixed(3));
-    const newItem: LooseStockLot = {
-      id: `ls-${Date.now()}`,
-      item_name: newInwardItem.item_name,
-      category: (newInwardItem.category as any) || 'Gold',
-      item_type: newInwardItem.item_type || 'Ornament',
-      source: newInwardItem.source || 'Vendor Purchase Inward',
-      voucher_no: newInwardItem.voucher_no || `PUR-${Math.floor(100 + Math.random() * 900)}`,
-      inward_date: newInwardItem.inward_date || new Date().toISOString().slice(0, 10),
-      gross_wt: Number(newInwardItem.gross_wt),
-      purity: Number(newInwardItem.purity || 91.6),
-      fine_wt: fineWeight,
-      rate_per_gm: Number(newInwardItem.rate_per_gm || 6800),
-      target_tag_no: newInwardItem.target_tag_no || `TAG-${Math.floor(10000 + Math.random() * 90000)}`,
-      huid: newInwardItem.huid || 'B9K1P2',
-      making_per_gm: Number(newInwardItem.making_per_gm || 450),
-      stone_wt: Number(newInwardItem.stone_wt || 0),
-      size: newInwardItem.size || 'Standard',
-    };
-
-    setLooseInventory([newItem, ...looseInventory]);
-    setShowInwardModal(false);
-    // Reset form
-    setNewInwardItem({
-      item_name: '',
-      category: 'Gold',
-      item_type: 'Ring',
-      source: 'Vendor Purchase Inward',
-      voucher_no: `PUR-${Math.floor(100 + Math.random() * 900)}`,
-      inward_date: new Date().toISOString().slice(0, 10),
-      gross_wt: 10.0,
-      purity: 91.6,
-      rate_per_gm: 6850,
-      target_tag_no: `TAG-${Math.floor(10000 + Math.random() * 90000)}`,
-      huid: 'B7K2P1',
-      making_per_gm: 450,
-      stone_wt: 0,
-      size: 'Standard',
+    const pool = new Set<string>(allExistingTags);
+    const allGenerated: BarcodeGridRow[] = [];
+    pending.forEach((lot) => {
+      allGenerated.push(...buildUniqueRowsFromInwardLot(lot, pool));
     });
-    alert(`✓ Added new loose stock lot "${newItem.item_name}" (${newItem.gross_wt}g) to list!`);
+    setSelectedItem(pending.length === 1 ? pending[0].itemName : `All Inward Stock (${pending.length} lots)`);
+    setGridRows(allGenerated);
+    setSelectedPrintRowIds(allGenerated.map((r) => r.id));
+    setActiveRowIndex(0);
+    setSavedNotice(`Generated ${allGenerated.length} unique barcodes across ${pending.length} inward lot(s)`);
+    setTimeout(() => setSavedNotice(null), 2800);
   };
 
-  const handleUpdateLooseField = (id: string, field: keyof LooseStockLot, value: any) => {
-    setLooseInventory(
-      looseInventory.map((item) => {
-        if (item.id !== id) return item;
-        const updated = { ...item, [field]: value };
-        if (field === 'gross_wt' || field === 'purity') {
-          const gross = field === 'gross_wt' ? Number(value) : item.gross_wt;
-          const pur = field === 'purity' ? Number(value) : item.purity;
-          updated.fine_wt = Number(((gross * pur) / 100).toFixed(3));
-        }
-        return updated;
+  const handleAssignUniqueBarcodesToGrid = () => {
+    const pool = new Set<string>();
+    stockItems.forEach((s) => {
+      if (s.tag_no) pool.add(s.tag_no.toUpperCase());
+    });
+    setGridRows((prev) =>
+      prev.map((row) => {
+        const [uniqueTag] = generateUniqueBarcodes(row.item_name || selectedItem || 'Ornament', row.category || 'Gold', 1, pool);
+        pool.add(uniqueTag.toUpperCase());
+        return { ...row, tag: uniqueTag };
       })
     );
+    setSavedNotice('Assigned collision-free unique barcodes to all grid rows');
+    setTimeout(() => setSavedNotice(null), 2400);
   };
 
-  const toggleSelectLooseLot = (id: string) => {
-    setSelectedLooseIds((prev) => (prev.includes(id) ? prev.filter((i) => i !== id) : [...prev, id]));
-  };
-
-  const toggleSelectAllLoose = () => {
-    if (selectedLooseIds.length === filteredLooseInventory.length) {
-      setSelectedLooseIds([]);
-    } else {
-      setSelectedLooseIds(filteredLooseInventory.map((i) => i.id));
-    }
-  };
-
-  // Toggle single tag printed status
-  const togglePrintStatus = (id: string) => {
-    setAllBarcodeInventory((prev) =>
-      prev.map((t) => (t.id === id ? { ...t, is_printed: !t.is_printed } : t))
+  // Save tags into Stock Vault Inventory
+  const handleSaveAll = () => {
+    const validRows = gridRows.filter(
+      (r) => (Number(r.gross_wt) || 0) > 0 || (Number(r.net_wt) || 0) > 0 || r.tag
     );
-  };
+    if (validRows.length === 0) {
+      alert('Please select an inward lot or item and enter weights before saving.');
+      return;
+    }
+    const barcodedStockItems: StockItem[] = validRows.map((r, idx) => {
+      const gWt = parseFloat(String(r.gross_wt)) || 0;
+      const nWt = parseFloat(String(r.net_wt)) || gWt;
+      const pur = parseFloat(String(r.purity)) || 91.6;
+      const fWt = parseFloat(((nWt * pur) / 100).toFixed(3));
+      const q = Math.max(1, parseInt(String(r.qty), 10) || 1);
+      const baseName = r.item_name || selectedItem || 'Ornament';
+      return {
+        id: `stk-bc-${r.id}-${idx}`,
+        item_name: baseName.includes(r.tag) ? baseName : `${baseName} (${r.tag})`,
+        qty: q,
+        gross_wt: gWt,
+        net_wt: nWt,
+        fine_wt: fWt,
+        purity: pur,
+        category: (r.category as string) || 'Gold',
+        tag_no: r.tag,
+        huid: r.huid,
+        is_urd: false,
+        is_loose: false,
+        rate_per_gm: goldRate || 7250,
+        total_value: Math.round(nWt * (goldRate || 7250)),
+        image_url: r.image_url,
+        source_invoice_no: r.source_invoice_no,
+        supplier_name: r.supplier_name,
+        inward_date: new Date().toISOString().slice(0, 10),
+      };
+    });
 
-  // Mark all selected as printed
-  const handleMarkSelectedPrinted = () => {
-    if (selectedTagIds.length === 0) return;
-    setAllBarcodeInventory((prev) =>
-      prev.map((t) => (selectedTagIds.includes(t.id) ? { ...t, is_printed: true } : t))
+    const replacedLooseIds = Array.from(
+      new Set(validRows.map((r) => r.source_stock_id).filter((id): id is string => Boolean(id)))
     );
-    alert(`Marked ${selectedTagIds.length} tags as Printed!`);
-  };
 
-  // Toggle selection for bulk print
-  const toggleSelectTag = (id: string) => {
-    setSelectedTagIds((prev) => (prev.includes(id) ? prev.filter((i) => i !== id) : [...prev, id]));
-  };
-
-  const toggleSelectAll = () => {
-    if (selectedTagIds.length === filteredPrintTags.length) {
-      setSelectedTagIds([]);
-    } else {
-      setSelectedTagIds(filteredPrintTags.map((t) => t.id));
+    if (onSaveBarcodeBatch) {
+      onSaveBarcodeBatch(barcodedStockItems, replacedLooseIds);
+    } else if (onSaveStockItem) {
+      barcodedStockItems.forEach((stk) => onSaveStockItem(stk));
     }
+
+    setSavedNotice(`Saved ${barcodedStockItems.length} unique barcode(s) to Vault Stock`);
+    setTimeout(() => setSavedNotice(null), 2800);
   };
 
-  // Quick single print handler
-  const handlePrintSingle = (tag: BarcodeTagItem) => {
-    setSinglePrintTag(tag);
-    setShowPrintModal(true);
+  // Summary Totals (Safely parsed as Numbers to prevent string concatenation)
+  const totals = useMemo(() => {
+ let gross = 0;
+ let net = 0;
+ let fine = 0;
+ let qty = 0;
+
+ gridRows.forEach((r) => {
+ const g = parseFloat(String(r.gross_wt)) || 0;
+ const n = parseFloat(String(r.net_wt)) || 0;
+ const p = parseFloat(String(r.purity)) || 91.6;
+ const q = parseInt(String(r.qty), 10) || 0;
+
+ gross += g;
+ net += n;
+ fine += (n * p) / 100;
+ qty += q;
+ });
+
+ return {
+ gross: Number(gross.toFixed(3)),
+ net: Number(net.toFixed(3)),
+ attachWt: 0.000,
+ fine: Number(fine.toFixed(3)),
+ qty,
+ };
+  }, [gridRows]);
+
+  // Column management: Toggle Visibility
+  const toggleColumnVisibility = (key: string) => {
+ setColumns((prev) =>
+ prev.map((c) => (c.key === key ? { ...c, visible: !c.visible } : c))
+ );
   };
 
-  // Bulk print handler
-  const handlePrintSelected = () => {
-    setSinglePrintTag(null);
-    setShowPrintModal(true);
+  // Column management: Move Up / Down by index
+  const moveColumn = (index: number, direction: 'up' | 'down') => {
+ const newIdx = direction === 'up' ? index - 1 : index + 1;
+ if (newIdx < 0 || newIdx >= columns.length) return;
+ setColumns((prev) => {
+ const updated = [...prev];
+ const temp = updated[index];
+ updated[index] = updated[newIdx];
+ updated[newIdx] = temp;
+ return updated;
+ });
   };
 
-  // Tags to render inside Print Modal / print output
-  const tagsToPrint = useMemo(() => {
-    if (singlePrintTag) return [singlePrintTag];
-    if (selectedTagIds.length > 0) {
-      return allBarcodeInventory.filter((t) => selectedTagIds.includes(t.id));
+  // Column management: Reorder via Drag-and-Drop in Table Header
+  const handleReorderHeaderColumns = (sourceKey: string, targetKey: string) => {
+ if (sourceKey === targetKey) return;
+ setColumns((prev) => {
+ const sourceIdx = prev.findIndex((c) => c.key === sourceKey);
+ const targetIdx = prev.findIndex((c) => c.key === targetKey);
+ if (sourceIdx === -1 || targetIdx === -1) return prev;
+ const next = [...prev];
+ const [moved] = next.splice(sourceIdx, 1);
+ next.splice(targetIdx, 0, moved);
+ return next;
+ });
+  };
+
+  // Column management: Reorder via Drag-and-Drop in Modal
+  const handleReorderModalColumns = (fromIdx: number, toIdx: number) => {
+ if (fromIdx === toIdx) return;
+ setColumns((prev) => {
+ const next = [...prev];
+ const [moved] = next.splice(fromIdx, 1);
+ next.splice(toIdx, 0, moved);
+ return next;
+ });
+  };
+
+  const resetColumns = () => {
+ setColumns(DEFAULT_COLUMNS);
+ localStorage.removeItem('SWARNA_BARCODE_COLUMNS');
+  };
+
+  const visibleColumns = useMemo(() => columns.filter((c) => c.visible), [columns]);
+
+  const thermalTags = useMemo<ThermalTagRecord[]>(() => {
+    const rowTags: ThermalTagRecord[] = gridRows.map((r) => ({
+      id: r.id,
+      tagNo: r.tag || 'TAG-NEW',
+      itemName: r.item_name || selectedItem || 'Ornament',
+      itemType: r.category || 'Gold',
+      purity: r.purity || 91.6,
+      grossWt: parseFloat(String(r.gross_wt)) || 0,
+      netWt: parseFloat(String(r.net_wt)) || 0,
+      stoneWt: parseFloat(String(r.stone_wt)) || 0,
+      huid: r.huid || 'HM916X',
+      size: r.size || undefined,
+      imageUrl: r.image_url,
+    }));
+
+    const existingTagged: ThermalTagRecord[] = stockItems
+      .filter((s) => s.tag_no && !rowTags.some((r) => r.tagNo === s.tag_no))
+      .slice(0, 12)
+      .map((s) => ({
+        id: `stock-${s.id}`,
+        tagNo: s.tag_no!,
+        itemName: s.item_name,
+        itemType: s.category,
+        purity: s.purity,
+        grossWt: s.gross_wt,
+        netWt: s.net_wt,
+        huid: s.huid,
+        imageUrl: s.image_url,
+      }));
+
+    return [...rowTags, ...existingTagged];
+  }, [gridRows, selectedItem, stockItems]);
+
+  const itemAutocompleteOptions = useMemo<AutocompleteOption<any>[]>(() => {
+    const inwardOpts: AutocompleteOption<InwardStockLot>[] = inwardLots.map((lot) => ({
+      id: lot.lotId,
+      label: lot.itemName,
+      sublabel: `${lot.voucherNo} • ${lot.supplierName} • ${lot.qty} pc(s)`,
+      badge: lot.isBarcoded ? 'Inward (Tagged)' : 'Inward Stock',
+      meta: `${lot.grossWt}g`,
+      searchText: `${lot.itemName} ${lot.voucherNo} ${lot.supplierName} ${lot.category} ${lot.huid}`,
+      data: lot,
+    }));
+
+    const stockOpts: AutocompleteOption<StockItem>[] = stockItems
+      .filter((s) => !s.is_urd && s.tag_no)
+      .map((s) => ({
+        id: `stkopt-${s.id}`,
+        label: s.item_name,
+        sublabel: `Tag: ${s.tag_no} • HUID: ${s.huid || 'N/A'}`,
+        badge: 'Vault Tag',
+        meta: `${s.net_wt}g`,
+        searchText: `${s.item_name} ${s.tag_no || ''} ${s.huid || ''} ${s.category}`,
+        data: s,
+      }));
+
+    const catalogOpts: AutocompleteOption<string>[] = CATALOG_ITEMS.map((c) => ({
+      id: `cat-${c}`,
+      label: c,
+      sublabel: 'Master Preset Design Batch',
+      badge: 'Catalog',
+      meta: ITEM_BATCH_PRESETS[c] ? `${ITEM_BATCH_PRESETS[c].gross}g` : '',
+      searchText: c,
+      data: c,
+    }));
+
+    return [...inwardOpts, ...stockOpts, ...catalogOpts];
+  }, [inwardLots, stockItems]);
+
+  const handleSelectCatalogItem = (item: string) => {
+    setSelectedItem(item);
+    const pool = new Set<string>(allExistingTags);
+    const loadedRows = buildBatchRowsForItem(item).map((r) => {
+      const [uniqueTag] = generateUniqueBarcodes(item, r.category || 'Gold', 1, pool);
+      pool.add(uniqueTag.toUpperCase());
+      return { ...r, tag: uniqueTag, item_name: item };
+    });
+    setGridRows(loadedRows);
+    setSelectedPrintRowIds(loadedRows.map((r) => r.id));
+    setActiveRowIndex(0);
+    const firstColKey = visibleColumns[0]?.key || 'tag';
+    setTimeout(() => {
+      focusCell(0, firstColKey);
+    }, 60);
+  };
+
+  const handleSelectAutocompleteItem = (opt: AutocompleteOption<any>) => {
+    if (opt.badge?.startsWith('Inward')) {
+      handleLoadInwardLot(opt.data as InwardStockLot);
+      return;
     }
-    return filteredPrintTags;
-  }, [singlePrintTag, selectedTagIds, allBarcodeInventory, filteredPrintTags]);
+    if (opt.badge === 'Vault Tag') {
+      const stk = opt.data as StockItem;
+      setSelectedItem(stk.item_name);
+      const row: BarcodeGridRow = {
+        id: `row-stk-${stk.id}`,
+        tag: stk.tag_no || '',
+        item_name: stk.item_name,
+        qty: stk.qty || 1,
+        gross_wt: stk.gross_wt,
+        net_wt: stk.net_wt,
+        purity: stk.purity,
+        black_b: 0,
+        stone_wt: Math.max(0, Number((stk.gross_wt - stk.net_wt).toFixed(3))),
+        diamond_wt: 0,
+        mkg_gm: 450,
+        making_pct: 0,
+        size: 'Std',
+        hallmark_charges: 45,
+        huid: stk.huid || '',
+        manual_tag: stk.source_invoice_no || '',
+        image_url: stk.image_url,
+        category: stk.category,
+        source_invoice_no: stk.source_invoice_no,
+        supplier_name: stk.supplier_name,
+      };
+      setGridRows([row]);
+      setSelectedPrintRowIds([row.id]);
+      setActiveRowIndex(0);
+      return;
+    }
+    handleSelectCatalogItem(String(opt.data));
+  };
 
-  // Export Barcode List as CSV
-  const handleExportCSV = () => {
-    const headers = [
-      'Sr No',
-      'Tag No',
-      'Item Name',
-      'Category',
-      'Item Type',
-      'Qty',
-      'Gross Wt',
-      'Net Wt',
-      'Purity',
-      'Fine Bullion',
-      'HUID',
-      'Size',
-      'Making Per Gm',
-      'Printed Status'
-    ];
-    const rows = filteredPrintTags.map((t, idx) => [
-      idx + 1,
-      `"${t.tag_no}"`,
-      `"${t.item_name}"`,
-      `"${t.category}"`,
-      `"${t.item_type}"`,
-      t.qty,
-      t.gross_wt,
-      t.net_wt,
-      t.purity,
-      ((t.net_wt * t.purity) / 100).toFixed(3),
-      `"${t.huid}"`,
-      `"${t.size}"`,
-      t.making_per_gm,
-      t.is_printed ? 'Printed' : 'Not Printed'
-    ]);
-    const csvContent = [headers.join(','), ...rows.map((r) => r.join(','))].join('\n');
-    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.setAttribute('href', url);
-    link.setAttribute('download', `Jewellery_Barcode_List_${Date.now()}.csv`);
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
+  // Autofocus the first cell only when grid rows exist
+  useEffect(() => {
+    if (gridRows.length === 0) return;
+    const firstCol = visibleColumns[0]?.key || 'tag';
+    const timer = setTimeout(() => {
+      focusCell(0, firstCol);
+    }, 120);
+    return () => clearTimeout(timer);
+  }, []);
+
+  // Full 4-way arrow keys & Tab/Enter walking navigation
+  const handleCellKeyDown = (
+ e: React.KeyboardEvent<HTMLInputElement>,
+ rIdx: number,
+ colKey: string
+  ) => {
+ const colIdx = visibleColumns.findIndex((c) => c.key === colKey);
+ if (colIdx === -1) return;
+
+ const input = e.currentTarget;
+ const isAllSelected = input.selectionStart === 0 && input.selectionEnd === input.value.length;
+ const isAtStart = input.selectionStart === 0;
+ const isAtEnd = input.selectionStart === input.value.length;
+
+ // 1. Arrow Up: Move to row above
+ if (e.key === 'ArrowUp') {
+ e.preventDefault();
+ if (rIdx > 0) {
+ focusCell(rIdx - 1, colKey);
+ }
+ return;
+ }
+
+ // 2. Arrow Down: Move to row below
+ if (e.key === 'ArrowDown') {
+ e.preventDefault();
+ if (rIdx < gridRows.length - 1) {
+ focusCell(rIdx + 1, colKey);
+ } else {
+ // If at bottom row, ArrowDown appends a new record down
+ handleAddRow(true);
+ }
+ return;
+ }
+
+ // 3. Arrow Left: Walk to previous cell horizontally
+ if (e.key === 'ArrowLeft') {
+ if (isAllSelected || isAtStart) {
+ e.preventDefault();
+ if (colIdx > 0) {
+ focusCell(rIdx, visibleColumns[colIdx - 1].key);
+ } else if (rIdx > 0) {
+ // Wrap to last cell of previous row
+ focusCell(rIdx - 1, visibleColumns[visibleColumns.length - 1].key);
+ }
+ }
+ return;
+ }
+
+ // 4. Arrow Right: Walk to next cell horizontally
+ if (e.key === 'ArrowRight') {
+ if (isAllSelected || isAtEnd) {
+ e.preventDefault();
+ if (colIdx < visibleColumns.length - 1) {
+ focusCell(rIdx, visibleColumns[colIdx + 1].key);
+ } else if (rIdx < gridRows.length - 1) {
+ // Wrap to first cell of next row
+ focusCell(rIdx + 1, visibleColumns[0].key);
+ }
+ }
+ return;
+ }
+
+ // 5. Shift + Tab: Walk backwards
+ if (e.key === 'Tab' && e.shiftKey) {
+ e.preventDefault();
+ if (colIdx > 0) {
+ focusCell(rIdx, visibleColumns[colIdx - 1].key);
+ } else if (rIdx > 0) {
+ focusCell(rIdx - 1, visibleColumns[visibleColumns.length - 1].key);
+ }
+ return;
+ }
+
+ // 6. Enter or Tab: Walk forward; at last cell of last row, add new record down
+ if (e.key === 'Enter' || e.key === 'Tab') {
+ e.preventDefault();
+ const isLastCol = colIdx === visibleColumns.length - 1;
+ const isLastRow = rIdx === gridRows.length - 1;
+
+ if (!isLastCol) {
+ // Walk to next cell in current row
+ focusCell(rIdx, visibleColumns[colIdx + 1].key);
+ } else if (!isLastRow) {
+ // Walk to first cell of next row
+ focusCell(rIdx + 1, visibleColumns[0].key);
+ } else {
+ // At last cell of last row -> ADD NEW RECORD DOWN
+ handleAddRow(true);
+ }
+ return;
+ }
   };
 
   return (
-    <div className="space-y-4 animate-in fade-in duration-200">
-      {/* Top Studio Toolbar */}
-      <div className={`border rounded-xl p-3.5 flex flex-wrap items-center justify-between gap-3 shadow-sm no-print transition-all ${
-        'bg-white border-slate-300 text-slate-800 shadow-xs'
-      }`}>
-        <div className="flex items-center space-x-3">
-          <div className={`p-2 rounded-lg border shadow-2xs ${
-            isDark ? 'bg-amber-400/20 text-amber-300 border-amber-400/30' : 'bg-blue-50 text-blue-600 border-slate-300'
-          }`}>
-            <Barcode className="w-5 h-5" />
-          </div>
-          <div>
-            <h1 className={`text-base font-bold flex items-center space-x-2 ${'text-slate-900'}`}>
-              <span>Jewellery Barcode & RFID Tag Studio</span>
-              <span className={`text-xs px-2 py-0.5 rounded font-mono font-bold border ${
-                isDark ? 'bg-amber-400/20 text-amber-300 border-amber-400/30' : 'bg-sky-100 text-blue-800 border-slate-300'
-              }`}>
-                F3 Studio
-              </span>
-            </h1>
-            <p className={`text-xs ${'text-slate-500'}`}>
-              List format barcode manager showing item names, live stock allocation, batch division, and 1D/2D thermal printing.
-            </p>
-          </div>
-        </div>
-
-        <div className="flex items-center space-x-2 flex-wrap">
+    <div
+      className={`flex flex-col min-h-0 select-none font-sans text-xs w-full rounded-xl border p-2.5 shadow-xs ${
+        isDark
+          ? 'bg-[#0b1324] border-white/10 text-slate-100'
+          : 'bg-white border-slate-200 text-slate-900'
+      }`}
+    >
+      {/* ------------------------------------------------------------- */}
+      {/* 1. TOP TABS STRIP (Minimal Height: Tabs + Action Pills)       */}
+      {/* ------------------------------------------------------------- */}
+      <div
+        className={`flex flex-wrap items-center justify-between gap-2 border-b pb-2 mb-2 shrink-0 ${
+          isDark ? 'border-white/10' : 'border-slate-200'
+        }`}
+      >
+        <div className="flex flex-wrap items-center gap-1.5">
           <button
-            onClick={handleExportCSV}
-            className={`flex items-center space-x-1 px-3 py-1.5 rounded-lg text-xs font-semibold border cursor-pointer transition-all ${
-              'bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-300 font-semibold'
+            type="button"
+            onClick={() => setActiveTab('multiple_opening_stock')}
+            className={`px-3 py-1 text-xs font-semibold rounded-lg transition cursor-pointer flex items-center space-x-1.5 ${
+              activeTab === 'multiple_opening_stock'
+                ? 'bg-gradient-to-r from-[#97144d] to-[#831244] text-white shadow-xs font-bold'
+                : isDark
+                ? 'text-slate-300 bg-white/5 hover:bg-white/10 hover:text-white'
+                : 'text-slate-600 bg-slate-100/70 hover:bg-slate-200/80 hover:text-slate-900'
             }`}
-            title="Export Barcode List to CSV"
           >
-            <Download className={`w-3.5 h-3.5 ${isDark ? 'text-amber-400' : 'text-blue-600'}`} />
-            <span>Export CSV</span>
+            <Barcode className="w-3.5 h-3.5" />
+            <span>Multiple Barcode Opening Stock</span>
           </button>
 
           <button
-            onClick={() => setShowColumnSettings(true)}
-            className={`flex items-center space-x-1 px-2.5 py-1.5 rounded-lg text-xs font-mono font-bold border cursor-pointer transition-all ${
-              'bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-300 font-semibold'
+            type="button"
+            onClick={() => setActiveTab('transfer_loose')}
+            className={`px-3 py-1 text-xs font-semibold rounded-lg transition cursor-pointer flex items-center space-x-1.5 ${
+              activeTab === 'transfer_loose'
+                ? 'bg-gradient-to-r from-[#97144d] to-[#831244] text-white shadow-xs font-bold'
+                : isDark
+                ? 'text-slate-300 bg-white/5 hover:bg-white/10 hover:text-white'
+                : 'text-slate-600 bg-slate-100/70 hover:bg-slate-200/80 hover:text-slate-900'
             }`}
-            title="Grid Column Settings"
           >
-            <Sliders className={`w-3.5 h-3.5 ${isDark ? 'text-amber-400' : 'text-blue-600'}`} />
-            <span>GS</span>
+            <Layers className="w-3.5 h-3.5" />
+            <span>Stock Transfer Loose to Barcode</span>
           </button>
 
           <button
-            onClick={handlePrintSelected}
-            className={`flex items-center space-x-1 px-4 py-1.5 rounded-lg text-xs font-bold shadow cursor-pointer transition-all ${
-              isDark
-                ? 'bg-gradient-to-r from-amber-400 to-yellow-500 hover:from-amber-500 hover:to-yellow-600 text-slate-950 font-bold'
-                : 'bg-gradient-to-r from-blue-600 to-sky-600 hover:from-blue-700 hover:to-sky-700 text-white'
+            type="button"
+            onClick={() => setActiveTab('barcode_printing')}
+            className={`px-3 py-1 text-xs font-semibold rounded-lg transition cursor-pointer flex items-center space-x-1.5 ${
+              activeTab === 'barcode_printing'
+                ? 'bg-gradient-to-r from-[#97144d] to-[#831244] text-white shadow-xs font-bold'
+                : isDark
+                ? 'text-slate-300 bg-white/5 hover:bg-white/10 hover:text-white'
+                : 'text-slate-600 bg-slate-100/70 hover:bg-slate-200/80 hover:text-slate-900'
             }`}
           >
             <Printer className="w-3.5 h-3.5" />
-            <span>
-              {selectedTagIds.length > 0 ? `Print Selected (${selectedTagIds.length})` : 'Print Barcode Tags'}
-            </span>
+            <span>Thermal Tag View</span>
           </button>
+        </div>
 
-          <button onClick={onClose} className="p-1.5 text-slate-400 hover:text-slate-200 cursor-pointer">
-            <XCircle className="w-4 h-4" />
+        <div className="flex items-center space-x-2">
+          {savedNotice && (
+            <span className="text-[11px] font-bold text-emerald-500 bg-emerald-500/15 border border-emerald-500/30 px-2 py-0.5 rounded-md flex items-center space-x-1">
+              <CheckCircle2 className="w-3.5 h-3.5" />
+              <span>Saved!</span>
+            </span>
+          )}
+
+          {/* F6 shortcut still active silently via keyboard; single row-level Upload button kept below */}
+
+          {/* Configure Columns button */}
+          <button
+            type="button"
+            onClick={() => setShowColumnModal(true)}
+            className={`px-2.5 py-1 rounded-lg border font-semibold flex items-center space-x-1.5 cursor-pointer shadow-2xs transition text-[11px] ${
+              isDark
+                ? 'border-white/20 bg-white/5 hover:bg-white/10 text-slate-200'
+                : 'border-slate-300 bg-white hover:bg-slate-50 text-slate-800 hover:border-[#97144d]'
+            }`}
+            title="Add, remove or drag table columns"
+          >
+            <Settings2 className={`w-3.5 h-3.5 ${isDark ? 'text-rose-400' : 'text-[#97144d]'}`} />
+            <span>Configure Columns</span>
+            <span className={`px-1.5 py-0.2 rounded-full text-[10px] font-mono font-bold ${
+              isDark ? 'bg-rose-500/20 text-rose-300' : 'bg-[#97144d]/10 text-[#97144d]'
+            }`}>
+              {visibleColumns.length}
+            </span>
           </button>
         </div>
       </div>
 
-      {/* Navigation Tabs */}
-      <div className={`flex border-b rounded-t-xl px-2 pt-2 space-x-2 shadow-2xs no-print transition-all ${
-        'bg-white border-slate-300 text-slate-800 shadow-xs'
-      }`}>
-        <button
-          onClick={() => setActiveTab('print_studio')}
-          className={`px-3.5 py-2 rounded-t-lg text-xs font-bold transition-all cursor-pointer flex items-center space-x-1.5 ${
-            activeTab === 'print_studio'
-              ? isDark
-                ? 'bg-amber-400/20 text-amber-300 border-b-2 border-amber-400 shadow-2xs'
-                : 'bg-blue-50/90 text-blue-700 border-b-2 border-blue-600 shadow-2xs'
-              : isDark
-              ? 'text-slate-400 hover:text-white hover:bg-white/5'
-              : 'text-slate-500 hover:text-slate-800 hover:bg-slate-50'
-          }`}
-        >
-          <List className="w-3.5 h-3.5" />
-          <span>1. Barcode List & Print Studio ({allBarcodeInventory.length} Tags)</span>
-        </button>
-        <button
-          onClick={() => setActiveTab('multiple_opening')}
-          className={`px-3.5 py-2 rounded-t-lg text-xs font-bold transition-all cursor-pointer flex items-center space-x-1.5 ${
-            activeTab === 'multiple_opening'
-              ? isDark
-                ? 'bg-amber-400/20 text-amber-300 border-b-2 border-amber-400 shadow-2xs'
-                : 'bg-blue-50/90 text-blue-700 border-b-2 border-blue-600 shadow-2xs'
-              : isDark
-              ? 'text-slate-400 hover:text-white hover:bg-white/5'
-              : 'text-slate-500 hover:text-slate-800 hover:bg-slate-50'
-          }`}
-        >
-          <Layers className="w-3.5 h-3.5" />
-          <span>2. Multiple Opening Stock Barcode (Weight Division)</span>
-        </button>
-        <button
-          onClick={() => setActiveTab('loose_to_barcode')}
-          className={`px-3.5 py-2 rounded-t-lg text-xs font-bold transition-all cursor-pointer flex items-center space-x-1.5 ${
-            activeTab === 'loose_to_barcode'
-              ? isDark
-                ? 'bg-amber-400/20 text-amber-300 border-b-2 border-amber-400 shadow-2xs'
-                : 'bg-blue-50/90 text-blue-700 border-b-2 border-blue-600 shadow-2xs'
-              : isDark
-              ? 'text-slate-400 hover:text-white hover:bg-white/5'
-              : 'text-slate-500 hover:text-slate-800 hover:bg-slate-50'
-          }`}
-        >
-          <ArrowRightLeft className="w-3.5 h-3.5" />
-          <span>3. Stock Transfer Loose to Barcode</span>
-        </button>
+      {/* ------------------------------------------------------------- */}
+      {/* 2. FILTER & CONTROLS BAR (Clean Single Row)                   */}
+      {/* ------------------------------------------------------------- */}
+      <div
+        className={`flex flex-wrap items-center justify-between gap-2 px-2.5 py-1.5 rounded-xl border mb-2 shrink-0 text-xs ${
+          isDark
+            ? 'bg-white/[0.04] border-white/10 text-slate-200'
+            : 'bg-slate-50 border-slate-200 text-slate-700'
+        }`}
+      >
+        <div className="flex flex-wrap items-center gap-2.5">
+          {/* Dynamic Global Item / Inward Search Autocomplete */}
+          <div className="flex items-center space-x-1.5 relative">
+            <span className="font-semibold text-[11px] shrink-0">Item / Inward:</span>
+            <div className="w-64">
+              <SmartAutocompleteInput
+                value={selectedItem}
+                onChange={(val) => {
+                  setSelectedItem(val);
+                  if (!val.trim()) setGridRows([]);
+                }}
+                options={itemAutocompleteOptions}
+                onSelect={handleSelectAutocompleteItem}
+                placeholder="Search inward lot, tag, item & Enter..."
+                showSearchIcon={true}
+                clearButton={true}
+                onClear={handleClear}
+                className={`w-full h-7 px-2 text-xs border rounded-lg font-semibold focus:outline-none focus:ring-1 focus:ring-[#97144d] ${
+                  isDark
+                    ? 'border-white/20 bg-slate-800 text-white placeholder:text-slate-400'
+                    : 'border-slate-300 bg-white text-slate-900 placeholder:text-slate-400'
+                }`}
+              />
+            </div>
+
+            <button
+              type="button"
+              onClick={() => {
+                if (!selectedItem.trim()) return;
+                handleSelectCatalogItem(selectedItem.trim());
+                setSavedNotice(`Loaded batch rows for ${selectedItem.trim()}`);
+                setTimeout(() => setSavedNotice(null), 1800);
+              }}
+              className="h-7 px-2.5 bg-[#97144d] hover:bg-[#831244] text-white font-bold text-xs rounded-lg transition cursor-pointer shadow-2xs"
+            >
+              Show
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setShowInwardPanel((s) => !s)}
+              className={`h-7 px-2.5 rounded-lg border font-bold text-[11px] flex items-center space-x-1 cursor-pointer transition ${
+                isDark
+                  ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-300 hover:bg-emerald-500/25'
+                  : 'border-emerald-300 bg-emerald-50 text-emerald-800 hover:bg-emerald-100'
+              }`}
+            >
+              <PackageCheck className="w-3.5 h-3.5" />
+              <span>Inward Stock ({inwardLots.length})</span>
+            </button>
+          </div>
+
+          {/* Date Range */}
+          <div
+            className={`flex items-center space-x-1.5 text-[11px] px-2.5 h-7 rounded-lg border shadow-2xs ${
+              isDark
+                ? 'bg-slate-800 border-white/15 text-white'
+                : 'bg-white border-slate-300 text-slate-800'
+            }`}
+          >
+            <Calendar className={`w-3.5 h-3.5 shrink-0 ${isDark ? 'text-rose-400' : 'text-[#97144d]'}`} />
+            <input
+              type="date"
+              value={fromDate}
+              onChange={(e) => setFromDate(e.target.value)}
+              className="h-5 px-0.5 text-[11px] bg-transparent border-0 font-mono font-medium focus:outline-none"
+            />
+            <span className="opacity-50 font-bold text-[10px]">TO</span>
+            <input
+              type="date"
+              value={toDate}
+              onChange={(e) => setToDate(e.target.value)}
+              className="h-5 px-0.5 text-[11px] bg-transparent border-0 font-mono font-medium focus:outline-none"
+            />
+          </div>
+        </div>
+
+        {/* Right side controls: GetWt and Checkboxes */}
+        <div className="flex items-center space-x-3">
+          <button
+            type="button"
+            onClick={handleGetWeight}
+            className="h-7 px-3 rounded-lg bg-gradient-to-r from-amber-500 to-orange-600 hover:from-amber-600 hover:to-orange-700 text-white font-bold text-[11px] transition flex items-center space-x-1.5 cursor-pointer shadow-2xs active:scale-95"
+            title="Read weight from weighing machine for current row"
+          >
+            <Scale className="w-3.5 h-3.5" />
+            <span>GetWt</span>
+          </button>
+
+          <label className="flex items-center space-x-1.5 text-[11px] font-semibold cursor-pointer select-none">
+            <input
+              type="checkbox"
+              checked={useWeightMachine}
+              onChange={(e) => setUseWeightMachine(e.target.checked)}
+              className="w-3.5 h-3.5 rounded border-slate-300 accent-[#97144d] cursor-pointer"
+            />
+            <span>Weight Machine</span>
+          </label>
+
+          <label className="flex items-center space-x-1.5 text-[11px] font-semibold cursor-pointer select-none">
+            <input
+              type="checkbox"
+              checked={downloadURD}
+              onChange={(e) => setDownloadURD(e.target.checked)}
+              className="w-3.5 h-3.5 rounded border-slate-300 accent-[#97144d] cursor-pointer"
+            />
+            <span>Download URD</span>
+          </label>
+        </div>
       </div>
 
-      {/* ========================================================================= */}
-      {/* TAB 1: BARCODE LIST & PRINT STUDIO (PRIMARY LIST FORMAT AS REQUESTED)     */}
-      {/* ========================================================================= */}
-      {activeTab === 'print_studio' && (
-        <div className="space-y-4">
-          {/* Quick Metrics Bar */}
-          <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-6 gap-3 text-xs no-print">
-            <div className="p-3 rounded-xl bg-white border border-slate-200 shadow-2xs font-mono">
-              <span className="text-[10px] text-slate-500 font-bold uppercase block">Total Tags in List</span>
-              <strong className="text-base text-slate-900 font-semibold">{stats.totalTags}</strong>
-              <span className="text-[10px] text-slate-400 block font-sans">Barcodes Registered</span>
+      {/* ALL INWARDED STOCK READY FOR BARCODING (Displayed directly on Barcode screen) */}
+      {showInwardPanel && inwardLots.length > 0 && activeTab !== 'barcode_printing' && (
+        <div
+          className={`mb-2 px-3 py-2 rounded-xl border shrink-0 space-y-1.5 ${
+            isDark ? 'bg-white/[0.03] border-white/15' : 'bg-emerald-50/40 border-emerald-200'
+          }`}
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center space-x-2">
+              <PackageCheck className="w-4 h-4 text-emerald-500" />
+              <span className="font-bold text-[11.5px]">
+                Inward Stock Lots Ready for Barcoding ({inwardLots.length})
+              </span>
+              <span className="text-[10px] opacity-70">
+                Purchased & loose inward inventory appears here directly — click Generate Unique Barcodes per lot or batch all.
+              </span>
             </div>
-            <div className="p-3 rounded-xl bg-white border border-slate-200 shadow-2xs font-mono">
-              <span className="text-[10px] text-slate-500 font-bold uppercase block">Total Gross Wt</span>
-              <strong className="text-base text-blue-900 font-semibold">{formatWeight(stats.totalGross)}</strong>
-              <span className="text-[10px] text-slate-400 block font-sans">Across All Tags</span>
-            </div>
-            <div className="p-3 rounded-xl bg-white border border-slate-200 shadow-2xs font-mono">
-              <span className="text-[10px] text-slate-500 font-bold uppercase block">Total Net Wt</span>
-              <strong className="text-base text-sky-800 font-semibold">{formatWeight(stats.totalNet)}</strong>
-              <span className="text-[10px] text-slate-400 block font-sans">Pure Metal Net</span>
-            </div>
-            <div className="p-3 rounded-xl bg-white border border-slate-200 shadow-2xs font-mono">
-              <span className="text-[10px] text-slate-500 font-bold uppercase block">Fine Bullion Wt</span>
-              <strong className="text-base text-amber-700 font-semibold">{formatWeight(stats.totalFine)}</strong>
-              <span className="text-[10px] text-slate-400 block font-sans">24K / 99.9% Equivalent</span>
-            </div>
-            <div className={`p-3 rounded-xl shadow-2xs font-mono border ${
-              isDark
-                ? 'bg-[#22272C] border-[#2E363D]'
-                : 'bg-emerald-50/60 border-emerald-200'
-            }`}>
-              <span className={`text-[10px] font-bold uppercase block ${isDark ? 'text-[#6FE0B5]' : 'text-emerald-800'}`}>Printed Tags</span>
-              <strong className={`text-base font-semibold ${isDark ? 'text-[#6FE0B5]' : 'text-emerald-900'}`}>{stats.printedCount}</strong>
-              <span className={`text-[10px] block font-sans ${isDark ? 'text-slate-400' : 'text-emerald-700'}`}>Labels Generated</span>
-            </div>
-            <div className={`p-3 rounded-xl shadow-2xs font-mono border ${
-              isDark
-                ? 'bg-[#22272C] border-[#2E363D]'
-                : 'bg-amber-50/60 border-amber-200'
-            }`}>
-              <span className={`text-[10px] font-bold uppercase block ${isDark ? 'text-[#F4B183]' : 'text-amber-800'}`}>Not Printed Yet</span>
-              <strong className={`text-base font-semibold ${isDark ? 'text-[#F4B183]' : 'text-amber-900'}`}>{stats.unprintedCount}</strong>
-              <span className={`text-[10px] block font-sans ${isDark ? 'text-slate-400' : 'text-amber-700'}`}>Ready to Print</span>
+            <div className="flex items-center space-x-1.5">
+              <button
+                type="button"
+                onClick={handleGenerateAllPendingInward}
+                className="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-[10.5px] flex items-center space-x-1 cursor-pointer shadow-2xs"
+              >
+                <Sparkles className="w-3 h-3" />
+                <span>Generate All Inward Barcodes</span>
+              </button>
             </div>
           </div>
 
-          {/* Search, Filter & View Controls */}
-          <div className={`${currentTheme.cardBg} border ${currentTheme.cardBorder} rounded-xl p-4 shadow-sm space-y-3 text-xs no-print`}>
-            <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-6 gap-3 items-end">
-              {/* Search Bar */}
-              <div className="sm:col-span-2">
-                <label className="block text-[11px] font-bold text-slate-700 mb-1 flex items-center space-x-1">
-                  <Search className="w-3.5 h-3.5 text-blue-600" />
-                  <span>Search by Item Name, Tag No, or HUID</span>
-                </label>
-                <div className="relative">
-                  <input
-                    type="text"
-                    value={searchTerm}
-                    onChange={(e) => setSearchTerm(e.target.value)}
-                    placeholder="e.g. Royal Floral Ring, om ring, TAG-88201, B8K2M1..."
-                    className="w-full pl-8 pr-3 py-1.5 bg-slate-50 border border-slate-300 rounded-lg text-slate-800 text-xs font-semibold focus:bg-white focus:border-blue-500 focus:outline-none"
-                  />
-                  <Search className="w-4 h-4 text-slate-400 absolute left-2.5 top-2" />
-                  {searchTerm && (
-                    <button
-                      onClick={() => setSearchTerm('')}
-                      className="absolute right-2.5 top-2 text-slate-400 hover:text-slate-600 text-xs cursor-pointer"
-                    >
-                      ×
-                    </button>
-                  )}
-                </div>
-              </div>
-
-              {/* Print Status */}
-              <div>
-                <label className="block text-[10px] font-bold text-slate-600 mb-1">Print Status</label>
-                <select
-                  value={printFilterStatus}
-                  onChange={(e) => setPrintFilterStatus(e.target.value as any)}
-                  className="w-full px-2.5 py-1.5 bg-slate-50 border border-slate-300 rounded text-slate-800 text-xs font-medium"
-                >
-                  <option value="all">All Statuses ({allBarcodeInventory.length})</option>
-                  <option value="not_printed">Not Printed Only ({stats.unprintedCount})</option>
-                  <option value="printed">Printed Only ({stats.printedCount})</option>
-                </select>
-              </div>
-
-              {/* Category */}
-              <div>
-                <label className="block text-[10px] font-bold text-slate-600 mb-1">Category / Group</label>
-                <select
-                  value={filterCategory}
-                  onChange={(e) => setFilterCategory(e.target.value)}
-                  className="w-full px-2.5 py-1.5 bg-slate-50 border border-slate-300 rounded text-slate-800 text-xs font-medium"
-                >
-                  <option value="All">All Categories</option>
-                  <option value="Gold">Gold</option>
-                  <option value="Silver">Silver</option>
-                  <option value="1gm Imitation">1gm Imitation</option>
-                  <option value="Diamond">Diamond</option>
-                  <option value="URD Gold">URD Gold</option>
-                  <option value="URD Silver">URD Silver</option>
-                </select>
-              </div>
-
-              {/* Item Type */}
-              <div>
-                <label className="block text-[10px] font-bold text-slate-600 mb-1">Item Type</label>
-                <select
-                  value={filterType}
-                  onChange={(e) => setFilterType(e.target.value)}
-                  className="w-full px-2.5 py-1.5 bg-slate-50 border border-slate-300 rounded text-slate-800 text-xs font-medium"
-                >
-                  <option value="All">All Types</option>
-                  <option value="Ring">Ring</option>
-                  <option value="Bangle">Bangle</option>
-                  <option value="Necklace">Necklace</option>
-                  <option value="Mangalsutra">Mangalsutra</option>
-                  <option value="Chain">Chain</option>
-                  <option value="Payal">Payal / Anklet</option>
-                  <option value="Ornament">General Ornament</option>
-                </select>
-              </div>
-
-              {/* View Mode Toggle */}
-              <div>
-                <label className="block text-[10px] font-bold text-slate-600 mb-1">View Format</label>
-                <div className="flex rounded-lg border border-slate-300 p-0.5 bg-slate-50">
-                  <button
-                    type="button"
-                    onClick={() => setViewMode('list')}
-                    className={`flex-1 py-1 px-2 rounded-md font-bold text-xs flex items-center justify-center space-x-1 cursor-pointer transition-all ${
-                      viewMode === 'list'
-                        ? 'bg-blue-600 text-white shadow-2xs'
-                        : 'text-slate-600 hover:text-slate-900'
+          <div className="flex gap-2 overflow-x-auto pb-1">
+            {inwardLots.map((lot) => (
+              <div
+                key={lot.lotId}
+                className={`min-w-[235px] max-w-[265px] shrink-0 rounded-lg border p-2 flex flex-col justify-between gap-1.5 ${
+                  isDark ? 'bg-slate-900/90 border-white/15' : 'bg-white border-slate-200 shadow-2xs'
+                }`}
+              >
+                <div className="flex items-start justify-between gap-1.5">
+                  <div className="min-w-0">
+                    <div className="font-bold text-[11px] truncate">{lot.itemName}</div>
+                    <div className="text-[10px] opacity-70 truncate">
+                      {lot.voucherNo} • {lot.supplierName}
+                    </div>
+                  </div>
+                  <span
+                    className={`px-1.5 py-0.2 rounded text-[9px] font-bold shrink-0 ${
+                      lot.isBarcoded
+                        ? 'bg-emerald-500/20 text-emerald-500'
+                        : 'bg-amber-500/20 text-amber-500'
                     }`}
                   >
-                    <List className="w-3.5 h-3.5" />
-                    <span>List</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setViewMode('grid')}
-                    className={`flex-1 py-1 px-2 rounded-md font-bold text-xs flex items-center justify-center space-x-1 cursor-pointer transition-all ${
-                      viewMode === 'grid'
-                        ? 'bg-blue-600 text-white shadow-2xs'
-                        : 'text-slate-600 hover:text-slate-900'
-                    }`}
-                  >
-                    <LayoutGrid className="w-3.5 h-3.5" />
-                    <span>Cards</span>
-                  </button>
+                    {lot.isBarcoded ? `${lot.linkedTags.length} Tagged` : 'Pending Tag'}
+                  </span>
                 </div>
-              </div>
-            </div>
 
-            {/* Selection & Batch Action Ribbon */}
-            <div className="pt-2 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center space-x-2">
+                <div className="flex items-center justify-between text-[10px] font-mono opacity-85">
+                  <span>Qty: <strong>{lot.qty}</strong></span>
+                  <span>Gr: <strong>{lot.grossWt}g</strong></span>
+                  <span>Net: <strong>{lot.netWt}g</strong></span>
+                  <span>{lot.purity}%</span>
+                </div>
+
                 <button
                   type="button"
-                  onClick={toggleSelectAll}
-                  className="px-2.5 py-1 bg-slate-100 hover:bg-slate-200 border border-slate-300 text-slate-700 font-bold rounded-lg text-xs flex items-center space-x-1.5 cursor-pointer"
+                  onClick={() => handleLoadInwardLot(lot)}
+                  className="w-full py-1 px-2 rounded bg-[#97144d] hover:bg-[#831244] text-white font-bold text-[10.5px] flex items-center justify-center space-x-1 cursor-pointer transition"
                 >
-                  {selectedTagIds.length === filteredPrintTags.length && filteredPrintTags.length > 0 ? (
-                    <CheckSquare className="w-3.5 h-3.5 text-blue-600" />
-                  ) : (
-                    <Square className="w-3.5 h-3.5 text-slate-400" />
-                  )}
-                  <span>
-                    {selectedTagIds.length === filteredPrintTags.length && filteredPrintTags.length > 0
-                      ? 'Deselect All'
-                      : `Select All (${filteredPrintTags.length})`}
-                  </span>
+                  <Barcode className="w-3 h-3" />
+                  <span>Generate Unique Barcodes ({lot.qty})</span>
                 </button>
-
-                {selectedTagIds.length > 0 && (
-                  <span className="text-xs px-2.5 py-0.5 rounded-full bg-blue-100 text-blue-900 font-bold border border-slate-300 font-mono">
-                    ✓ {selectedTagIds.length} item(s) selected
-                  </span>
-                )}
               </div>
-
-              {selectedTagIds.length > 0 && (
-                <div className="flex items-center space-x-2">
-                  <button
-                    type="button"
-                    onClick={handleMarkSelectedPrinted}
-                    className="px-3 py-1 bg-emerald-50 hover:bg-emerald-100 border border-emerald-300 text-emerald-800 font-bold rounded-lg text-xs flex items-center space-x-1 cursor-pointer"
-                  >
-                    <Check className="w-3.5 h-3.5" />
-                    <span>Mark as Printed</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setSelectedTagIds([])}
-                    className="px-2.5 py-1 text-slate-500 hover:text-slate-700 text-xs font-semibold cursor-pointer"
-                  >
-                    Clear Selection
-                  </button>
-                </div>
-              )}
-            </div>
+            ))}
           </div>
+        </div>
+      )}
 
-          {/* ================================================================= */}
-          {/* BARCODE IN LIST / TABULAR FORMAT (SHOWS ITEM NAME PROMINENTLY)    */}
-          {/* ================================================================= */}
-          {viewMode === 'list' && (
-            <div className={`${currentTheme.cardBg} border ${currentTheme.cardBorder} rounded-xl p-4 shadow-sm space-y-3`}>
-              <div className="flex justify-between items-center border-b border-slate-100 pb-2">
-                <span className="font-bold text-slate-800 text-xs uppercase tracking-wider flex items-center space-x-2">
-                  <List className="w-4 h-4 text-blue-600" />
-                  <span>Jewellery Barcode Inventory List ({filteredPrintTags.length} Records)</span>
-                </span>
-                <span className="text-[11px] text-slate-500 font-mono">
-                  Showing {filteredPrintTags.length} of {allBarcodeInventory.length} total barcodes
-                </span>
-              </div>
+      {/* Mode Banner for Transfer tab */}
+      {activeTab === 'transfer_loose' && (
+        <div
+          className={`mb-2 px-3 py-1.5 rounded-lg border text-[11px] font-medium flex items-center justify-between shrink-0 ${
+            isDark
+              ? 'bg-amber-500/10 border-amber-500/30 text-amber-200'
+              : 'bg-amber-50 border-amber-200 text-amber-900'
+          }`}
+        >
+          <span><strong>Stock Transfer (Loose → Tagged Barcode):</strong> Assign gross & net weights from bulk loose inventory of <strong>{selectedItem}</strong> to generate individual trackable HUID tags.</span>
+          <span className="font-mono font-bold text-amber-500">Available Loose: 285.400 g</span>
+        </div>
+      )}
 
-              {filteredPrintTags.length === 0 ? (
-                <div className="p-8 text-center text-slate-400 bg-slate-50 border border-dashed border-slate-200 rounded-xl text-xs space-y-2">
-                  <Barcode className="w-8 h-8 text-slate-300 mx-auto" />
-                  <p>No barcode records match the active search or filters.</p>
-                  <button
-                    onClick={() => {
-                      setSearchTerm('');
-                      setPrintFilterStatus('all');
-                      setFilterCategory('All');
-                      setFilterType('All');
-                    }}
-                    className="text-blue-600 underline font-bold cursor-pointer"
+      {/* THERMAL TAG VIEW TAB OR SPREADSHEET DATA GRID */}
+      {activeTab === 'barcode_printing' ? (
+        <div className="py-1">
+          {gridRows.length === 0 && !selectedItem.trim() ? (
+            <div
+              className={`border rounded-xl p-6 text-center space-y-2 ${
+                isDark
+                  ? 'bg-white/5 border-white/15 text-slate-300'
+                  : 'bg-slate-50 border-slate-200 text-slate-600'
+              }`}
+            >
+              <Printer className={`w-7 h-7 mx-auto ${isDark ? 'text-rose-400' : 'text-[#97144d]'}`} />
+              <p className="text-xs font-semibold">
+                Select an Item Name above to load & preview its Thermal Barcode Tags
+              </p>
+              <p className="text-[11px] opacity-75">
+                Pick from the Item dropdown above to display generated tags, HUID, and dumbbell label preview.
+              </p>
+            </div>
+          ) : (
+            <ThermalTagPreviewPanel
+              tags={thermalTags}
+              selectedTagId={gridRows[activeRowIndex]?.id || thermalTags[0]?.id}
+              onSelectTag={(tag) => {
+                const idx = gridRows.findIndex((r) => r.id === tag.id);
+                if (idx !== -1) setActiveRowIndex(idx);
+              }}
+              title="Thermal Dumbbell Label & Barcode View"
+              listTitle="Batch & Stock Tags"
+              compact={true}
+            />
+          )}
+        </div>
+      ) : (
+      <div
+        className={`flex-1 border rounded-xl overflow-hidden flex flex-col min-h-0 shadow-2xs ${
+          isDark ? 'border-white/15 bg-slate-900/70' : 'border-slate-300 bg-white'
+        }`}
+      >
+        <div className="flex-1 overflow-x-auto overflow-y-auto">
+          <table className="w-full border-collapse text-xs select-none whitespace-nowrap">
+            {/* Table Header with Drag and Drop Support */}
+            <thead className="sticky top-0 z-20 bg-gradient-to-r from-[#97144d] via-[#831244] to-[#7a0e3d] text-white border-b border-[#600b30] text-[11px] font-bold shadow-xs">
+              <tr>
+                <th className="w-8 px-1 py-2 text-center border-r border-white/15">
+                  <input
+                    type="checkbox"
+                    checked={gridRows.length > 0 && selectedPrintRowIds.length === gridRows.length}
+                    onChange={(e) =>
+                      setSelectedPrintRowIds(e.target.checked ? gridRows.map((r) => r.id) : [])
+                    }
+                    className="rounded accent-amber-400 cursor-pointer"
+                    title="Select all for Bulk Print"
+                  />
+                </th>
+                <th className="w-9 px-1.5 py-2 text-center border-r border-white/15 text-rose-200">
+                  #
+                </th>
+                {visibleColumns.map((col) => {
+                  const isBeingDragged = draggedHeaderKey === col.key;
+                  const isDragTarget = dragOverHeaderKey === col.key;
+
+                  return (
+                    <th
+                      key={col.key}
+                      draggable={true}
+                      onDragStart={(e) => {
+                        e.dataTransfer.setData('text/plain', col.key);
+                        e.dataTransfer.effectAllowed = 'move';
+                        setDraggedHeaderKey(col.key);
+                      }}
+                      onDragOver={(e) => {
+                        e.preventDefault();
+                        e.dataTransfer.dropEffect = 'move';
+                        if (dragOverHeaderKey !== col.key) {
+                          setDragOverHeaderKey(col.key);
+                        }
+                      }}
+                      onDragLeave={() => {
+                        if (dragOverHeaderKey === col.key) setDragOverHeaderKey(null);
+                      }}
+                      onDrop={(e) => {
+                        e.preventDefault();
+                        const sourceKey = e.dataTransfer.getData('text/plain') || draggedHeaderKey;
+                        if (sourceKey && sourceKey !== col.key) {
+                          handleReorderHeaderColumns(sourceKey, col.key);
+                        }
+                        setDraggedHeaderKey(null);
+                        setDragOverHeaderKey(null);
+                      }}
+                      onDragEnd={() => {
+                        setDraggedHeaderKey(null);
+                        setDragOverHeaderKey(null);
+                      }}
+                      style={{ minWidth: `${Math.max(58, (col.width || 70) - 8)}px` }}
+                      className={`px-2 py-2 border-r border-white/15 select-none cursor-grab active:cursor-grabbing transition-all ${
+                        col.align === 'right' ? 'text-right' : col.align === 'center' ? 'text-center' : 'text-left'
+                      } ${
+                        isBeingDragged
+                          ? 'opacity-40 bg-black/20'
+                          : isDragTarget
+                          ? 'bg-amber-400 text-slate-950 ring-2 ring-inset ring-white'
+                          : 'hover:bg-white/10'
+                      }`}
+                      title="Drag to change column position"
+                    >
+                      <div className={`flex items-center gap-1 ${
+                        col.align === 'right' ? 'justify-end' : col.align === 'center' ? 'justify-center' : 'justify-between'
+                      }`}>
+                        <span className="truncate">{col.label}</span>
+                        <GripVertical className="w-3 h-3 text-rose-200 opacity-75 hover:opacity-100 shrink-0" />
+                      </div>
+                    </th>
+                  );
+                })}
+                <th className="w-8 px-1 py-2 text-center text-rose-200 border-l border-white/15">✕</th>
+              </tr>
+            </thead>
+
+            {/* Table Body */}
+            <tbody>
+              {gridRows.length === 0 ? (
+                <tr>
+                  <td
+                    colSpan={visibleColumns.length + 3}
+                    className={`py-6 text-center text-xs ${isDark ? 'text-slate-400' : 'text-slate-500'}`}
                   >
-                    Reset all filters
-                  </button>
-                </div>
+                    Select an <strong>Inward Stock Lot</strong> above or search an <strong>Item</strong> to generate unique barcode tags (or click <strong>+ Add Row</strong>).
+                  </td>
+                </tr>
               ) : (
-                <div className="overflow-x-auto border border-slate-200 rounded-xl">
-                  <table className="w-full text-left text-xs border-collapse">
-                    <thead className="bg-slate-100 text-slate-700 font-bold border-b border-slate-300 text-[11px] uppercase tracking-wider">
-                      <tr>
-                        <th className="p-2.5 border-r border-slate-200 text-center w-10">
-                          <input
-                            type="checkbox"
-                            checked={selectedTagIds.length === filteredPrintTags.length && filteredPrintTags.length > 0}
-                            onChange={toggleSelectAll}
-                            className="rounded border-slate-300 text-blue-600 focus:ring-blue-500 cursor-pointer"
-                          />
-                        </th>
-                        <th className="p-2.5 border-r border-slate-200 text-center w-12">#</th>
-                        <th className="p-2.5 border-r border-slate-200 min-w-[220px]">
-                          Item Name & Specifications
-                        </th>
-                        <th className="p-2.5 border-r border-slate-200 font-mono w-28">Tag No</th>
-                        <th className="p-2.5 border-r border-slate-200 text-center min-w-[130px]">
-                          Barcode Graphic
-                        </th>
-                        <th className="p-2.5 border-r border-slate-200 text-center w-24">Group / Type</th>
-                        <th className="p-2.5 border-r border-slate-200 text-center w-12">Qty</th>
-                        <th className="p-2.5 border-r border-slate-200 text-right w-20">Gross Wt</th>
-                        <th className="p-2.5 border-r border-slate-200 text-right w-20 font-bold text-blue-900">
-                          Net Wt
-                        </th>
-                        <th className="p-2.5 border-r border-slate-200 text-center w-18">Purity</th>
-                        <th className="p-2.5 border-r border-slate-200 text-right w-24 font-bold text-amber-800">
-                          Fine Bullion
-                        </th>
-                        <th className="p-2.5 border-r border-slate-200 text-center font-mono w-20">HUID</th>
-                        <th className="p-2.5 border-r border-slate-200 text-center w-16">Size</th>
-                        <th className="p-2.5 border-r border-slate-200 text-right w-20">Mkg/Gm</th>
-                        <th className="p-2.5 border-r border-slate-200 text-center w-24">Print Status</th>
-                        <th className="p-2.5 text-center min-w-[110px]">Actions</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-200 bg-white font-mono text-[11px]">
-                      {filteredPrintTags.map((tag, idx) => {
-                        const isSelected = selectedTagIds.includes(tag.id);
-                        const fineWeight = Number(((tag.net_wt * (tag.purity || 0)) / 100).toFixed(3));
+                gridRows.map((row, rIdx) => {
+                const isRowSelected = rIdx === activeRowIndex;
+                const isCheckedForPrint = selectedPrintRowIds.includes(row.id);
+                const isEven = rIdx % 2 === 0;
 
+                return (
+                  <tr
+                    key={row.id}
+                    onClick={() => setActiveRowIndex(rIdx)}
+                    className={`border-b transition-colors group ${
+                      isDark ? 'border-white/10' : 'border-slate-200'
+                    } ${
+                      isRowSelected
+                        ? isDark
+                          ? 'bg-sky-500/20'
+                          : 'bg-sky-50/70'
+                        : isEven
+                        ? isDark
+                          ? 'bg-slate-900 hover:bg-slate-800/70'
+                          : 'bg-white hover:bg-slate-50'
+                        : isDark
+                        ? 'bg-slate-800/40 hover:bg-slate-800/80'
+                        : 'bg-slate-50/60 hover:bg-slate-100/80'
+                    }`}
+                  >
+                    {/* Bulk Print Selection Checkbox */}
+                    <td
+                      className={`px-1 py-0.5 text-center border-r select-none ${
+                        isDark ? 'border-white/10' : 'border-slate-200'
+                      }`}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={isCheckedForPrint}
+                        onChange={() =>
+                          setSelectedPrintRowIds((prev) =>
+                            prev.includes(row.id) ? prev.filter((x) => x !== row.id) : [...prev, row.id]
+                          )
+                        }
+                        onClick={(e) => e.stopPropagation()}
+                        className="rounded accent-[#97144d] cursor-pointer"
+                        title="Select for bulk print"
+                      />
+                    </td>
+
+                    {/* Row Index */}
+                    <td
+                      className={`px-1 py-0.5 text-center text-[10px] border-r font-mono select-none ${
+                        isDark ? 'border-white/10' : 'border-slate-200'
+                      } ${
+                        isRowSelected
+                          ? isDark
+                            ? 'bg-sky-600/40 text-white font-bold border-l-2 border-l-sky-400'
+                            : 'bg-sky-100 text-sky-900 font-bold border-l-2 border-l-[#0284c7]'
+                          : isDark
+                          ? 'text-slate-400'
+                          : 'text-slate-500'
+                      }`}
+                    >
+                      {rIdx + 1}
+                    </td>
+
+                    {/* Dynamic Columns */}
+                    {visibleColumns.map((col) => {
+                      const isCellActive = isRowSelected && activeCellKey === col.key;
+                      const val = (row as any)[col.key] ?? '';
+
+                      if (col.key === 'photo') {
                         return (
-                          <tr
-                            key={tag.id}
-                            className={`transition-colors ${
-                              isSelected
-                                ? 'bg-blue-50/70 hover:bg-blue-50'
-                                : idx % 2 === 0
-                                ? 'bg-white hover:bg-sky-50/30'
-                                : 'bg-slate-50/40 hover:bg-sky-50/30'
+                          <td
+                            key={col.key}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setActiveRowIndex(rIdx);
+                            }}
+                            className={`px-1.5 py-0.5 border-r text-center ${
+                              isDark ? 'border-white/10' : 'border-slate-200'
                             }`}
                           >
-                            {/* Checkbox */}
-                            <td className="p-2.5 border-r border-slate-200 text-center">
-                              <input
-                                type="checkbox"
-                                checked={isSelected}
-                                onChange={() => toggleSelectTag(tag.id)}
-                                className="rounded border-slate-300 text-blue-600 focus:ring-blue-500 cursor-pointer"
-                              />
-                            </td>
-
-                            {/* Sr No */}
-                            <td className="p-2.5 border-r border-slate-200 text-center text-slate-400 font-sans">
-                              {idx + 1}
-                            </td>
-
-                            {/* Item Name (Prominently Rendered) */}
-                            <td className="p-2.5 border-r border-slate-200 font-sans">
-                              <div className="flex items-start space-x-2">
-                                <div className="p-1.5 rounded-lg bg-amber-50 text-amber-700 border border-amber-200 shrink-0 mt-0.5">
-                                  <Tag className="w-3.5 h-3.5" />
-                                </div>
-                                <div>
-                                  <span className="font-bold text-slate-900 text-xs block leading-snug">
-                                    {tag.item_name}
-                                  </span>
-                                  <div className="flex items-center space-x-1.5 mt-0.5 text-[10px] text-slate-500">
-                                    <span className="px-1.5 py-0.2 rounded bg-slate-100 font-medium text-slate-700">
-                                      {tag.category}
-                                    </span>
-                                    <span>•</span>
-                                    <span>{tag.item_type || 'Ornament'}</span>
-                                    {tag.manual_tag && (
-                                      <>
-                                        <span>•</span>
-                                        <span className="text-blue-700 font-mono">{tag.manual_tag}</span>
-                                      </>
-                                    )}
-                                  </div>
-                                </div>
-                              </div>
-                            </td>
-
-                            {/* Tag / Barcode No */}
-                            <td className="p-2.5 border-r border-slate-200 font-bold text-blue-900 font-mono">
-                              <span className="px-2 py-0.5 rounded bg-blue-50 border border-slate-300 text-blue-900 inline-block">
-                                {tag.tag_no}
-                              </span>
-                            </td>
-
-                            {/* Barcode Graphic Preview */}
-                            <td className="p-2.5 border-r border-slate-200 text-center">
-                              <div className="flex flex-col items-center justify-center p-1 bg-white rounded border border-slate-200 shadow-2xs">
-                                <BarcodeSvg value={tag.tag_no} width={100} height={20} />
-                                <span className="text-[9px] text-slate-500 font-mono tracking-tight mt-0.5">
-                                  {tag.tag_no}
-                                </span>
-                              </div>
-                            </td>
-
-                            {/* Category & Type */}
-                            <td className="p-2.5 border-r border-slate-200 text-center font-sans text-slate-700">
-                              <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-100 text-slate-800">
-                                {tag.item_type || tag.category}
-                              </span>
-                            </td>
-
-                            {/* Qty */}
-                            <td className="p-2.5 border-r border-slate-200 text-center font-bold text-slate-800">
-                              {tag.qty}
-                            </td>
-
-                            {/* Gross Wt */}
-                            <td className="p-2.5 border-r border-slate-200 text-right font-bold text-slate-900">
-                              {formatWeight(tag.gross_wt)}
-                            </td>
-
-                            {/* Net Wt */}
-                            <td className="p-2.5 border-r border-slate-200 text-right font-bold text-blue-800">
-                              {formatWeight(tag.net_wt)}
-                            </td>
-
-                            {/* Purity */}
-                            <td className="p-2.5 border-r border-slate-200 text-center font-semibold text-slate-700">
-                              {tag.purity}%
-                            </td>
-
-                            {/* Fine Bullion Wt */}
-                            <td className="p-2.5 border-r border-slate-200 text-right font-bold text-amber-800">
-                              {formatWeight(fineWeight)}
-                            </td>
-
-                            {/* HUID */}
-                            <td className="p-2.5 border-r border-slate-200 text-center font-bold text-blue-950 font-mono">
-                              {tag.huid || '—'}
-                            </td>
-
-                            {/* Size */}
-                            <td className="p-2.5 border-r border-slate-200 text-center text-slate-700">
-                              {tag.size || '—'}
-                            </td>
-
-                            {/* Mkg/Gm */}
-                            <td className="p-2.5 border-r border-slate-200 text-right text-slate-800">
-                              ₹{tag.making_per_gm}
-                            </td>
-
-                            {/* Print Status */}
-                            <td className="p-2.5 border-r border-slate-200 text-center font-sans">
-                              <button
-                                type="button"
-                                onClick={() => togglePrintStatus(tag.id)}
-                                className={`px-2 py-0.5 rounded-full text-[10px] font-bold cursor-pointer transition-all border ${
-                                  tag.is_printed
-                                    ? 'bg-emerald-50 text-emerald-800 border-emerald-300 hover:bg-emerald-100'
-                                    : 'bg-amber-50 text-amber-800 border-amber-300 hover:bg-amber-100'
-                                }`}
-                                title="Click to toggle printed status"
-                              >
-                                {tag.is_printed ? '✓ Printed' : '● Not Printed'}
-                              </button>
-                            </td>
-
-                            {/* Actions */}
-                            <td className="p-2.5 text-center font-sans">
+                            {row.image_url ? (
                               <div className="flex items-center justify-center space-x-1.5">
                                 <button
                                   type="button"
-                                  onClick={() => handlePrintSingle(tag)}
-                                  className="p-1 rounded bg-blue-50 text-blue-700 hover:bg-blue-100 border border-slate-300 cursor-pointer"
-                                  title="Print this single barcode tag"
+                                  onClick={() =>
+                                    setImageModalState({ isOpen: true, rowIndex: rIdx, mode: 'preview' })
+                                  }
+                                  className="relative group w-8 h-8 rounded-lg overflow-hidden border border-amber-500/40 cursor-pointer shrink-0 shadow-2xs"
+                                  title="Click thumbnail to view full-size image"
                                 >
-                                  <Printer className="w-3.5 h-3.5" />
+                                  <img
+                                    src={row.image_url}
+                                    alt={row.tag}
+                                    className="w-full h-full object-cover"
+                                  />
                                 </button>
                                 <button
                                   type="button"
-                                  onClick={() => handleBarcodeToLoose(tag)}
-                                  className="p-1 rounded bg-rose-50 text-rose-700 hover:bg-rose-100 border border-rose-200 cursor-pointer"
-                                  title="Untag barcode to loose stock"
+                                  onClick={() => {
+                                    setGridRows((prev) =>
+                                      prev.map((gr, i) => (i === rIdx ? { ...gr, image_url: undefined } : gr))
+                                    );
+                                    if (row.tag) onUpdateStockItemImage?.(row.tag, undefined);
+                                  }}
+                                  className="p-1 rounded text-rose-500 hover:bg-rose-500/15 cursor-pointer"
+                                  title="Delete Picture"
                                 >
-                                  <ArrowRightLeft className="w-3.5 h-3.5" />
+                                  <Trash2 className="w-3 h-3" />
                                 </button>
                               </div>
-                            </td>
-                          </tr>
-                        );
-                      })}
-                    </tbody>
-                    <tfoot className="bg-slate-100 font-semibold font-mono border-t-2 border-slate-300 text-xs">
-                      <tr>
-                        <td colSpan={3} className="p-2.5 font-sans uppercase text-right">
-                          List Totals ({filteredPrintTags.length} Tags):
-                        </td>
-                        <td className="p-2.5"></td>
-                        <td className="p-2.5"></td>
-                        <td className="p-2.5"></td>
-                        <td className="p-2.5 text-center text-slate-900 font-semibold">
-                          {filteredPrintTags.reduce((s, t) => s + (t.qty || 1), 0)}
-                        </td>
-                        <td className="p-2.5 text-right text-slate-900 font-semibold">
-                          {formatWeight(stats.totalGross)}
-                        </td>
-                        <td className="p-2.5 text-right text-blue-900 font-semibold">
-                          {formatWeight(stats.totalNet)}
-                        </td>
-                        <td className="p-2.5"></td>
-                        <td className="p-2.5 text-right text-amber-900 font-semibold">
-                          {formatWeight(stats.totalFine)}
-                        </td>
-                        <td colSpan={5} className="p-2.5"></td>
-                      </tr>
-                    </tfoot>
-                  </table>
-                </div>
-              )}
-            </div>
-          )}
-
-          {/* ================================================================= */}
-          {/* BARCODE IN CARD GRID VIEW (SHOWS ITEM NAME AT TOP OF EVERY TAG)   */}
-          {/* ================================================================= */}
-          {viewMode === 'grid' && (
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-              {filteredPrintTags.map((tag) => (
-                <div
-                  key={tag.id}
-                  className={`p-4 rounded-xl border transition-all ${
-                    selectedTagIds.includes(tag.id)
-                      ? 'bg-blue-50/70 border-blue-400 shadow-md ring-1 ring-blue-300'
-                      : 'bg-white border-slate-200 hover:border-blue-300 shadow-2xs'
-                  }`}
-                >
-                  <div className="flex justify-between items-start">
-                    <div className="flex items-center space-x-2">
-                      <button
-                        type="button"
-                        onClick={() => toggleSelectTag(tag.id)}
-                        className="text-blue-600 cursor-pointer"
-                      >
-                        {selectedTagIds.includes(tag.id) ? (
-                          <CheckSquare className="w-4 h-4" />
-                        ) : (
-                          <Square className="w-4 h-4 text-slate-400" />
-                        )}
-                      </button>
-                      <div>
-                        <span className="font-bold text-slate-900 text-xs block">{tag.tag_no}</span>
-                        <span className="text-[10px] text-slate-500 font-mono">{tag.category} • {tag.item_type}</span>
-                      </div>
-                    </div>
-                    <span className={`text-[10px] px-2 py-0.5 rounded font-bold border ${
-                      tag.is_printed
-                        ? 'bg-emerald-50 text-emerald-800 border-emerald-300'
-                        : 'bg-amber-50 text-amber-800 border-amber-300'
-                    }`}>
-                      {tag.is_printed ? 'Printed' : 'Not Printed'}
-                    </span>
-                  </div>
-
-                  {/* Physical Tag Label Preview with ITEM NAME PROMINENTLY DISPLAYED */}
-                  <div className="my-3 p-3 bg-slate-50 border border-dashed border-slate-300 rounded-xl space-y-2">
-                    {/* Item Name prominently at the top */}
-                    <div className="text-center pb-1.5 border-b border-slate-200">
-                      <span className="text-xs font-semibold uppercase text-slate-900 tracking-wide block">
-                        {tag.item_name}
-                      </span>
-                    </div>
-
-                    {printFormat === 'qr_label' ? (
-                      <div className="flex items-center justify-center space-x-3 py-1">
-                        <QrCode className="w-12 h-12 text-slate-900 shrink-0" />
-                        <div className="text-left text-[11px] leading-tight space-y-0.5 font-mono">
-                          <div className="font-bold text-slate-900">{tag.tag_no}</div>
-                          <div className="text-slate-700">Gr: {tag.gross_wt}g | Nt: {tag.net_wt}g</div>
-                          <div className="text-amber-800 font-bold">Purity: {tag.purity}% | Sz: {tag.size}</div>
-                          <div className="text-blue-800 font-bold">HUID: {tag.huid}</div>
-                        </div>
-                      </div>
-                    ) : (
-                      <div className="text-center space-y-1">
-                        <div className="flex justify-center py-1">
-                          <BarcodeSvg value={tag.tag_no} width={160} height={28} />
-                        </div>
-                        <div className="text-[11px] font-mono text-slate-800 flex justify-between px-1">
-                          <span><strong>{tag.tag_no}</strong></span>
-                          <span>HUID: <strong className="text-blue-900">{tag.huid}</strong></span>
-                        </div>
-                        <div className="text-[10px] font-mono text-slate-600 bg-white p-1 rounded border border-slate-200 flex justify-between">
-                          <span>Gr: <strong>{tag.gross_wt}g</strong></span>
-                          <span>Nt: <strong>{tag.net_wt}g</strong></span>
-                          <span>Pur: <strong>{tag.purity}%</strong></span>
-                          <span>Sz: <strong>{tag.size}</strong></span>
-                        </div>
-                      </div>
-                    )}
-                  </div>
-
-                  <div className="flex justify-between items-center text-xs pt-1 border-t border-slate-100">
-                    <button
-                      type="button"
-                      onClick={() => handlePrintSingle(tag)}
-                      className="text-xs text-blue-700 hover:text-blue-900 font-bold flex items-center space-x-1 cursor-pointer"
-                    >
-                      <Printer className="w-3.5 h-3.5" />
-                      <span>Print Label</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => handleBarcodeToLoose(tag)}
-                      className="text-[11px] text-rose-700 hover:text-rose-900 font-semibold underline cursor-pointer"
-                    >
-                      Barcode to Loose
-                    </button>
-                  </div>
-                </div>
-              ))}
-            </div>
-          )}
-        </div>
-      )}
-
-      {/* ========================================================================= */}
-      {/* TAB 2: MULTIPLE OPENING STOCK BARCODE (WEIGHT RECONCILIATION & DIVISION) */}
-      {/* ========================================================================= */}
-      {activeTab === 'multiple_opening' && (
-        <div className="space-y-4">
-          {/* Master Item Selector & Batch Weight Reconciliation Banner */}
-          <div className={`${currentTheme.cardBg} border ${currentTheme.cardBorder} rounded-xl p-4 shadow-sm grid grid-cols-1 md:grid-cols-4 gap-4 text-xs items-center`}>
-            <div>
-              <label className="block text-[11px] font-bold text-slate-700 mb-1">Select Master Created Item</label>
-              <select
-                value={selectedMasterItem}
-                onChange={(e) => {
-                  setSelectedMasterItem(e.target.value);
-                  setOpeningTags([]);
-                }}
-                className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-lg text-slate-900 font-bold"
-              >
-                {masterItems.map((m) => (
-                  <option key={m.id} value={m.item_name}>
-                    {m.item_name} ({m.total_stock_weight}g Total)
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            <div className="bg-slate-50 border border-slate-200 p-3 rounded-xl text-center font-mono">
-              <span className="text-[10px] text-slate-500 font-bold uppercase block">Total Batch Weight</span>
-              <strong className="text-base text-slate-900">{formatWeight(initialBatchWeight)}</strong>
-            </div>
-
-            <div className="bg-sky-50 border border-slate-300 p-3 rounded-xl text-center font-mono">
-              <span className="text-[10px] text-blue-700 font-bold uppercase block">Allocated to Tags</span>
-              <strong className="text-base text-blue-900">{formatWeight(totalAllocatedGrossWt)}</strong>
-            </div>
-
-            <div className={`p-3 rounded-xl text-center font-mono border ${
-              isWeightReconciled ? 'bg-emerald-50 border-emerald-300 text-emerald-800' : 'bg-rose-50 border-rose-300 text-rose-800'
-            }`}>
-              <span className="text-[10px] font-bold uppercase block">
-                {isWeightReconciled ? '✓ Fully Reconciled' : 'Remaining to Tag'}
-              </span>
-              <strong className="text-base font-semibold">{formatWeight(remainingWeightToReconcile)}</strong>
-            </div>
-          </div>
-
-          {/* Add Multiple Pieces Entry Form */}
-          {!isWeightReconciled && (
-            <div className={`${currentTheme.cardBg} border ${currentTheme.cardBorder} rounded-xl p-4 shadow-sm space-y-3`}>
-              <span className="font-bold text-blue-900 text-xs uppercase tracking-wider block">
-                Add Piece Entry (Auto Deducts from Total Weight)
-              </span>
-
-              <div className="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-7 gap-3 text-xs">
-                <div>
-                  <label className="block text-[10px] font-bold text-slate-600 mb-1">Gross Wt (g) *</label>
-                  <input
-                    type="number"
-                    step={0.001}
-                    value={newGrossWt}
-                    onChange={(e) => setNewGrossWt(parseFloat(e.target.value) || 0)}
-                    className="w-full px-2 py-1.5 bg-slate-50 border border-slate-300 rounded font-mono text-right font-bold text-blue-900"
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-[10px] font-bold text-slate-600 mb-1">Stone Wt (g)</label>
-                  <input
-                    type="number"
-                    step={0.001}
-                    value={newStoneWt}
-                    onChange={(e) => setNewStoneWt(parseFloat(e.target.value) || 0)}
-                    className="w-full px-2 py-1.5 bg-slate-50 border border-slate-300 rounded font-mono text-right text-slate-800"
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-[10px] font-bold text-slate-600 mb-1">Purity (%)</label>
-                  <input
-                    type="number"
-                    step={0.1}
-                    value={newPurity}
-                    onChange={(e) => setNewPurity(parseFloat(e.target.value) || 0)}
-                    className="w-full px-2 py-1.5 bg-slate-50 border border-slate-300 rounded font-mono text-right text-slate-800"
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-[10px] font-bold text-slate-600 mb-1">Mkg/Gm (₹)</label>
-                  <input
-                    type="number"
-                    value={newMkgGm}
-                    onChange={(e) => setNewMkgGm(parseFloat(e.target.value) || 0)}
-                    className="w-full px-2 py-1.5 bg-slate-50 border border-slate-300 rounded font-mono text-right text-slate-800"
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-[10px] font-bold text-slate-600 mb-1">Size</label>
-                  <input
-                    type="text"
-                    value={newSize}
-                    onChange={(e) => setNewSize(e.target.value)}
-                    className="w-full px-2 py-1.5 bg-slate-50 border border-slate-300 rounded text-center text-slate-800 font-mono"
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-[10px] font-bold text-slate-600 mb-1">HUID (6-Char)</label>
-                  <input
-                    type="text"
-                    maxLength={6}
-                    value={newHuid}
-                    onChange={(e) => setNewHuid(e.target.value.toUpperCase())}
-                    className="w-full px-2 py-1.5 bg-slate-50 border border-slate-300 rounded font-mono text-center font-bold text-blue-900 uppercase"
-                  />
-                </div>
-
-                <div className="flex items-end">
-                  <button
-                    type="button"
-                    onClick={handleAddOpeningTag}
-                    className="w-full py-1.5 px-3 bg-blue-700 hover:bg-blue-800 text-white font-semibold shadow-xs font-bold rounded-lg text-xs shadow flex items-center justify-center space-x-1 cursor-pointer"
-                  >
-                    <Plus className="w-3.5 h-3.5" />
-                    <span>Add Piece</span>
-                  </button>
-                </div>
-              </div>
-            </div>
-          )}
-
-          {/* Tags Table with all Mandated Fields showing Item Name */}
-          <div className={`${currentTheme.cardBg} border ${currentTheme.cardBorder} rounded-xl p-4 shadow-sm space-y-3`}>
-            <div className="flex justify-between items-center border-b border-slate-100 pb-2">
-              <span className="font-bold text-slate-800 text-xs uppercase tracking-wider">
-                Generated Barcode Tags for {selectedMasterItem} ({openingTags.length} Pieces)
-              </span>
-              <span className="text-[11px] font-mono text-slate-500">
-                {isWeightReconciled ? '✓ Total batch weight 100% matched' : `Remaining: ${remainingWeightToReconcile}g`}
-              </span>
-            </div>
-
-            <div className="overflow-x-auto border border-slate-200 rounded-lg">
-              <table className="w-full text-left text-xs border-collapse">
-                <thead className="bg-slate-50 text-slate-700 font-bold border-b border-slate-200">
-                  <tr>
-                    <th className="p-2 border-r border-slate-200 text-center w-12">Sr No</th>
-                    <th className="p-2 border-r border-slate-200">Item Name</th>
-                    <th className="p-2 border-r border-slate-200 font-mono">Tag No</th>
-                    <th className="p-2 border-r border-slate-200 text-center w-10">Qty</th>
-                    <th className="p-2 border-r border-slate-200 text-right">Gross Wt</th>
-                    <th className="p-2 border-r border-slate-200 text-right font-bold text-blue-800">Net Wt</th>
-                    <th className="p-2 border-r border-slate-200 text-center">Purity</th>
-                    <th className="p-2 border-r border-slate-200 text-right">Black B</th>
-                    <th className="p-2 border-r border-slate-200 text-right">Stone Wt</th>
-                    <th className="p-2 border-r border-slate-200 text-right">Mkg/Gm</th>
-                    <th className="p-2 border-r border-slate-200 text-center">Size</th>
-                    <th className="p-2 border-r border-slate-200 text-center">Hallmark</th>
-                    <th className="p-2 border-r border-slate-200 text-center font-mono">HUID</th>
-                    <th className="p-2 border-r border-slate-200">Manual Tag</th>
-                    <th className="p-2 text-center w-12">Action</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-200 bg-white font-mono text-[11px]">
-                  {openingTags.map((t, idx) => (
-                    <tr key={t.id} className="hover:bg-sky-50/30">
-                      <td className="p-2 border-r border-slate-200 text-center text-slate-400">{idx + 1}</td>
-                      <td className="p-2 border-r border-slate-200 font-sans font-bold text-slate-900">{t.item_name}</td>
-                      <td className="p-2 border-r border-slate-200 font-bold text-blue-900">{t.tag_no}</td>
-                      <td className="p-2 border-r border-slate-200 text-center">{t.qty}</td>
-                      <td className="p-2 border-r border-slate-200 text-right">{formatWeight(t.gross_wt)}</td>
-                      <td className="p-2 border-r border-slate-200 text-right font-bold text-blue-800">{formatWeight(t.net_wt)}</td>
-                      <td className="p-2 border-r border-slate-200 text-center">{t.purity}%</td>
-                      <td className="p-2 border-r border-slate-200 text-right">{t.black_b}g</td>
-                      <td className="p-2 border-r border-slate-200 text-right">{t.stone_wt}g</td>
-                      <td className="p-2 border-r border-slate-200 text-right">₹{t.making_per_gm}</td>
-                      <td className="p-2 border-r border-slate-200 text-center">{t.size}</td>
-                      <td className="p-2 border-r border-slate-200 text-center">₹{t.hallmark_charges}</td>
-                      <td className="p-2 border-r border-slate-200 text-center font-bold text-blue-900">{t.huid}</td>
-                      <td className="p-2 border-r border-slate-200">{t.manual_tag}</td>
-                      <td className="p-2 text-center">
-                        <button
-                          onClick={() => setOpeningTags(openingTags.filter((x) => x.id !== t.id))}
-                          className="text-rose-600 hover:text-rose-800 p-1 cursor-pointer"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* ========================================================================= */}
-      {/* TAB 3: STOCK TRANSFER LOOSE TO BARCODE (LIST / TABLE FORMAT)             */}
-      {/* ========================================================================= */}
-      {activeTab === 'loose_to_barcode' && (
-        <div className="space-y-4">
-          {/* Quick Metrics Bar for Loose Stock */}
-          <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-3 text-xs no-print">
-            <div className="p-3 rounded-xl bg-white border border-slate-200 shadow-2xs font-mono">
-              <span className="text-[10px] text-slate-500 font-bold uppercase block">Loose Lots</span>
-              <strong className="text-base text-slate-900 font-semibold">{looseStats.totalLots}</strong>
-              <span className="text-[10px] text-slate-400 block font-sans">Ready for Tagging</span>
-            </div>
-            <div className="p-3 rounded-xl bg-white border border-slate-200 shadow-2xs font-mono">
-              <span className="text-[10px] text-slate-500 font-bold uppercase block">Total Gross Wt</span>
-              <strong className="text-base text-blue-900 font-semibold">{formatWeight(looseStats.totalGross)}</strong>
-              <span className="text-[10px] text-slate-400 block font-sans">Untagged Inventory</span>
-            </div>
-            <div className="p-3 rounded-xl bg-white border border-slate-200 shadow-2xs font-mono">
-              <span className="text-[10px] text-slate-500 font-bold uppercase block">Fine Bullion Wt</span>
-              <strong className="text-base text-amber-700 font-semibold">{formatWeight(looseStats.totalFine)}</strong>
-              <span className="text-[10px] text-slate-400 block font-sans">24K / 99.9% Equivalent</span>
-            </div>
-            <div className={`p-3 rounded-xl shadow-2xs font-mono border ${
-              isDark
-                ? 'bg-[#13171A] border-[#23282D]'
-                : 'bg-blue-50/70 border-slate-300'
-            }`}>
-              <span className={`text-[10px] font-bold uppercase block ${isDark ? 'text-[#E879F9]' : 'text-blue-800'}`}>Selected Lots</span>
-              <strong className={`text-base font-semibold ${isDark ? 'text-[#E879F9]' : 'text-blue-900'}`}>{selectedLooseIds.length}</strong>
-              <span className={`text-[10px] block font-sans ${isDark ? 'text-slate-400' : 'text-blue-700'}`}>For Batch Transfer</span>
-            </div>
-            <div className={`p-3 rounded-xl shadow-2xs font-mono border ${
-              isDark
-                ? 'bg-[#13171A] border-[#23282D]'
-                : 'bg-emerald-50/70 border-emerald-200'
-            }`}>
-              <span className={`text-[10px] font-bold uppercase block ${isDark ? 'text-[#E879F9]' : 'text-emerald-800'}`}>Transfer History</span>
-              <strong className={`text-base font-semibold ${isDark ? 'text-[#E879F9]' : 'text-emerald-900'}`}>{transferHistory.length}</strong>
-              <span className={`text-[10px] block font-sans ${isDark ? 'text-slate-400' : 'text-emerald-700'}`}>Completed Transfers</span>
-            </div>
-          </div>
-
-          {/* Search, Filters & Inward Actions Toolbar */}
-          <div className={`${currentTheme.cardBg} border ${currentTheme.cardBorder} rounded-xl p-4 shadow-sm space-y-3 text-xs no-print`}>
-            <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-6 gap-3 items-end">
-              {/* Search Bar */}
-              <div className="sm:col-span-2">
-                <label className="block text-[11px] font-bold text-slate-700 mb-1 flex items-center space-x-1">
-                  <Search className="w-3.5 h-3.5 text-blue-600" />
-                  <span>Search Loose Stock Lots</span>
-                </label>
-                <div className="relative">
-                  <input
-                    type="text"
-                    value={looseSearchTerm}
-                    onChange={(e) => setLooseSearchTerm(e.target.value)}
-                    placeholder="Search by lot name, voucher #, source, tag no, HUID..."
-                    className="w-full pl-8 pr-3 py-1.5 bg-slate-50 border border-slate-300 rounded-lg text-slate-800 text-xs font-semibold focus:bg-white focus:border-blue-500 focus:outline-none"
-                  />
-                  <Search className="w-4 h-4 text-slate-400 absolute left-2.5 top-2" />
-                  {looseSearchTerm && (
-                    <button
-                      onClick={() => setLooseSearchTerm('')}
-                      className="absolute right-2.5 top-2 text-slate-400 hover:text-slate-600 text-xs cursor-pointer"
-                    >
-                      ×
-                    </button>
-                  )}
-                </div>
-              </div>
-
-              {/* Category Filter */}
-              <div>
-                <label className="block text-[10px] font-bold text-slate-600 mb-1">Metal Category</label>
-                <select
-                  value={looseFilterCategory}
-                  onChange={(e) => setLooseFilterCategory(e.target.value)}
-                  className="w-full px-2.5 py-1.5 bg-slate-50 border border-slate-300 rounded text-slate-800 text-xs font-medium"
-                >
-                  <option value="All">All Categories</option>
-                  <option value="Gold">Gold</option>
-                  <option value="Silver">Silver</option>
-                  <option value="Diamond">Diamond</option>
-                  <option value="1gm Imitation">1gm Imitation</option>
-                  <option value="URD Gold">URD Gold</option>
-                  <option value="URD Silver">URD Silver</option>
-                </select>
-              </div>
-
-              {/* Source Filter */}
-              <div>
-                <label className="block text-[10px] font-bold text-slate-600 mb-1">Stock Inward Source</label>
-                <select
-                  value={looseFilterSource}
-                  onChange={(e) => setLooseFilterSource(e.target.value)}
-                  className="w-full px-2.5 py-1.5 bg-slate-50 border border-slate-300 rounded text-slate-800 text-xs font-medium"
-                >
-                  <option value="All">All Inward Sources</option>
-                  <option value="MMTC Bullion Purchase">MMTC Bullion</option>
-                  <option value="Karagir Workshop Return">Karagir Return</option>
-                  <option value="Opening Vault Batch">Opening Vault</option>
-                  <option value="Silver Supplier Inward">Silver Supplier</option>
-                  <option value="Surat Diamond Exchange">Diamond Exchange</option>
-                  <option value="Counter Exchange Melting">Melting Scrap</option>
-                  <option value="Barcode to Loose Untagging">Untagged Barcode</option>
-                </select>
-              </div>
-
-              {/* Reset Filters */}
-              <div>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setLooseSearchTerm('');
-                    setLooseFilterCategory('All');
-                    setLooseFilterSource('All');
-                  }}
-                  className="w-full py-1.5 px-3 bg-slate-100 hover:bg-slate-200 border border-slate-300 text-slate-700 font-bold rounded-lg text-xs flex items-center justify-center space-x-1 cursor-pointer"
-                >
-                  <RotateCcw className="w-3.5 h-3.5" />
-                  <span>Reset</span>
-                </button>
-              </div>
-
-              {/* Inward New Lot Button */}
-              <div>
-                <button
-                  type="button"
-                  onClick={() => setShowInwardModal(true)}
-                  className="w-full py-1.5 px-3 bg-blue-700 hover:bg-blue-800 text-white font-semibold shadow-xs font-bold rounded-lg text-xs flex items-center justify-center space-x-1.5 shadow-xs cursor-pointer transition-all"
-                >
-                  <Plus className="w-3.5 h-3.5" />
-                  <span>+ Inward New Lot</span>
-                </button>
-              </div>
-            </div>
-
-            {/* Selection & Batch Transfer Ribbon */}
-            <div className="pt-2 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center space-x-2">
-                <button
-                  type="button"
-                  onClick={toggleSelectAllLoose}
-                  className="px-2.5 py-1 bg-slate-100 hover:bg-slate-200 border border-slate-300 text-slate-700 font-bold rounded-lg text-xs flex items-center space-x-1.5 cursor-pointer"
-                >
-                  {selectedLooseIds.length === filteredLooseInventory.length && filteredLooseInventory.length > 0 ? (
-                    <CheckSquare className="w-3.5 h-3.5 text-blue-600" />
-                  ) : (
-                    <Square className="w-3.5 h-3.5 text-slate-400" />
-                  )}
-                  <span>
-                    {selectedLooseIds.length === filteredLooseInventory.length && filteredLooseInventory.length > 0
-                      ? 'Deselect All'
-                      : `Select All (${filteredLooseInventory.length})`}
-                  </span>
-                </button>
-
-                {selectedLooseIds.length > 0 && (
-                  <span className="text-xs px-2.5 py-0.5 rounded-full bg-blue-100 text-blue-900 font-bold border border-slate-300 font-mono">
-                    ✓ {selectedLooseIds.length} lot(s) selected
-                  </span>
-                )}
-              </div>
-
-              {selectedLooseIds.length > 0 && (
-                <div className="flex items-center space-x-2">
-                  <button
-                    type="button"
-                    onClick={handleBatchTransferSelected}
-                    className="px-3 py-1 bg-gradient-to-r from-blue-600 to-sky-600 hover:from-blue-700 hover:to-sky-700 text-white font-bold rounded-lg text-xs flex items-center space-x-1.5 shadow-sm cursor-pointer"
-                  >
-                    <Tag className="w-3.5 h-3.5" />
-                    <span>Transfer Selected ({selectedLooseIds.length}) Lots to Barcodes</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setSelectedLooseIds([])}
-                    className="px-2.5 py-1 text-slate-500 hover:text-slate-700 text-xs font-semibold cursor-pointer"
-                  >
-                    Clear Selection
-                  </button>
-                </div>
-              )}
-            </div>
-          </div>
-
-          {/* ========================================================================= */}
-          {/* LOOSE STOCK INVENTORY DATA GRID (LIST FORMAT)                             */}
-          {/* ========================================================================= */}
-          <div className={`${currentTheme.cardBg} border ${currentTheme.cardBorder} rounded-xl p-4 shadow-sm space-y-3`}>
-            <div className="flex justify-between items-center border-b border-slate-100 pb-2">
-              <span className="font-bold text-slate-800 text-xs uppercase tracking-wider flex items-center space-x-2">
-                <List className="w-4 h-4 text-blue-600" />
-                <span>Loose Inventory & Inward Lots List ({filteredLooseInventory.length} Lots Available)</span>
-              </span>
-              <span className="text-[11px] text-slate-500 font-mono">
-                Showing {filteredLooseInventory.length} of {looseInventory.length} total loose lots
-              </span>
-            </div>
-
-            {filteredLooseInventory.length === 0 ? (
-              <div className="p-8 text-center text-slate-400 bg-slate-50 border border-dashed border-slate-200 rounded-xl text-xs space-y-2">
-                <ArrowRightLeft className="w-8 h-8 text-slate-300 mx-auto" />
-                <p>No loose inventory records match the active search or filters.</p>
-                <button
-                  onClick={() => {
-                    setLooseSearchTerm('');
-                    setLooseFilterCategory('All');
-                    setLooseFilterSource('All');
-                  }}
-                  className="text-blue-600 underline font-bold cursor-pointer"
-                >
-                  Reset all filters
-                </button>
-              </div>
-            ) : (
-              <div className="overflow-x-auto border border-slate-200 rounded-xl">
-                <table className="w-full text-left text-xs border-collapse">
-                  <thead className="bg-slate-100 text-slate-700 font-bold border-b border-slate-300 text-[11px] uppercase tracking-wider">
-                    <tr>
-                      <th className="p-2.5 border-r border-slate-200 text-center w-10">
-                        <input
-                          type="checkbox"
-                          checked={selectedLooseIds.length === filteredLooseInventory.length && filteredLooseInventory.length > 0}
-                          onChange={toggleSelectAllLoose}
-                          className="rounded border-slate-300 text-blue-600 focus:ring-blue-500 cursor-pointer"
-                        />
-                      </th>
-                      <th className="p-2.5 border-r border-slate-200 text-center w-12">#</th>
-                      <th className="p-2.5 border-r border-slate-200 min-w-[240px]">
-                        Loose Lot Name & Inward Details
-                      </th>
-                      <th className="p-2.5 border-r border-slate-200 text-center w-28">Category & Source</th>
-                      <th className="p-2.5 border-r border-slate-200 text-right w-24">Gross Wt (g)</th>
-                      <th className="p-2.5 border-r border-slate-200 text-center w-20">Purity (%)</th>
-                      <th className="p-2.5 border-r border-slate-200 text-right w-24 font-bold text-amber-800">
-                        Fine Bullion (g)
-                      </th>
-                      <th className="p-2.5 border-r border-slate-200 min-w-[130px]">Target Item Type</th>
-                      <th className="p-2.5 border-r border-slate-200 min-w-[130px] font-mono">Target Tag No</th>
-                      <th className="p-2.5 border-r border-slate-200 min-w-[100px] font-mono">HUID</th>
-                      <th className="p-2.5 border-r border-slate-200 w-24 text-right">Making (₹/g)</th>
-                      <th className="p-2.5 border-r border-slate-200 w-20 text-center">Size</th>
-                      <th className="p-2.5 text-center min-w-[160px]">Transfer Actions</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-200 bg-white font-mono text-[11px]">
-                    {filteredLooseInventory.map((lot, idx) => {
-                      const isSelected = selectedLooseIds.includes(lot.id);
-                      return (
-                        <tr
-                          key={lot.id}
-                          className={`transition-colors ${
-                            isSelected
-                              ? 'bg-blue-50/70 hover:bg-blue-50'
-                              : idx % 2 === 0
-                              ? 'bg-white hover:bg-sky-50/30'
-                              : 'bg-slate-50/40 hover:bg-sky-50/30'
-                          }`}
-                        >
-                          {/* Checkbox */}
-                          <td className="p-2.5 border-r border-slate-200 text-center">
-                            <input
-                              type="checkbox"
-                              checked={isSelected}
-                              onChange={() => toggleSelectLooseLot(lot.id)}
-                              className="rounded border-slate-300 text-blue-600 focus:ring-blue-500 cursor-pointer"
-                            />
-                          </td>
-
-                          {/* Sr No */}
-                          <td className="p-2.5 border-r border-slate-200 text-center text-slate-400 font-sans">
-                            {idx + 1}
-                          </td>
-
-                          {/* Lot Name & Inward Details */}
-                          <td className="p-2.5 border-r border-slate-200 font-sans">
-                            <div className="flex items-start space-x-2">
-                              <div className="p-1.5 rounded-lg bg-amber-50 text-amber-700 border border-amber-200 shrink-0 mt-0.5">
-                                <ArrowRightLeft className="w-3.5 h-3.5" />
-                              </div>
-                              <div>
-                                <span className="font-bold text-slate-900 text-xs block leading-snug">
-                                  {lot.item_name}
-                                </span>
-                                <div className="flex items-center space-x-1.5 mt-0.5 text-[10px] text-slate-500 font-mono">
-                                  <span className="px-1.5 py-0.2 rounded bg-slate-100 text-slate-700 font-medium">
-                                    Vch: {lot.voucher_no}
-                                  </span>
-                                  <span>•</span>
-                                  <span>Inward: {lot.inward_date}</span>
-                                </div>
-                              </div>
-                            </div>
-                          </td>
-
-                          {/* Category & Source */}
-                          <td className="p-2.5 border-r border-slate-200 text-center font-sans">
-                            <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-900 block truncate">
-                              {lot.category}
-                            </span>
-                            <span className="text-[9px] text-slate-500 block truncate mt-0.5" title={lot.source}>
-                              {lot.source}
-                            </span>
-                          </td>
-
-                          {/* Gross Wt (Inline Editable) */}
-                          <td className="p-2.5 border-r border-slate-200 text-right font-bold text-slate-900">
-                            <input
-                              type="number"
-                              step="0.001"
-                              value={lot.gross_wt}
-                              onChange={(e) => handleUpdateLooseField(lot.id, 'gross_wt', parseFloat(e.target.value) || 0)}
-                              className="w-20 px-1.5 py-0.5 bg-slate-50 hover:bg-white focus:bg-white border border-slate-200 focus:border-blue-500 rounded text-right font-bold font-mono text-xs focus:outline-none"
-                            />
-                          </td>
-
-                          {/* Purity (Inline Editable) */}
-                          <td className="p-2.5 border-r border-slate-200 text-center font-semibold text-slate-700">
-                            <input
-                              type="number"
-                              step="0.1"
-                              value={lot.purity}
-                              onChange={(e) => handleUpdateLooseField(lot.id, 'purity', parseFloat(e.target.value) || 0)}
-                              className="w-14 px-1 py-0.5 bg-slate-50 hover:bg-white focus:bg-white border border-slate-200 focus:border-blue-500 rounded text-center font-semibold font-mono text-xs focus:outline-none"
-                            />
-                          </td>
-
-                          {/* Fine Bullion Wt */}
-                          <td className="p-2.5 border-r border-slate-200 text-right font-bold text-amber-800">
-                            {formatWeight(lot.fine_wt || (lot.gross_wt * lot.purity) / 100)}
-                          </td>
-
-                          {/* Target Item Type (Select Dropdown) */}
-                          <td className="p-2.5 border-r border-slate-200 font-sans">
-                            <select
-                              value={lot.item_type}
-                              onChange={(e) => handleUpdateLooseField(lot.id, 'item_type', e.target.value)}
-                              className="w-full px-2 py-1 bg-slate-50 border border-slate-200 rounded text-slate-800 text-[11px] font-medium focus:bg-white focus:border-blue-500 focus:outline-none"
-                            >
-                              <option value="Ring">Ring</option>
-                              <option value="Bangle">Bangle</option>
-                              <option value="Necklace">Necklace</option>
-                              <option value="Chain">Chain</option>
-                              <option value="Earring">Earring</option>
-                              <option value="Mangalsutra">Mangalsutra</option>
-                              <option value="Payal">Payal</option>
-                              <option value="Bullion">Bullion</option>
-                              <option value="Ornament">Ornament</option>
-                            </select>
-                          </td>
-
-                          {/* Target Tag No (Editable Input) */}
-                          <td className="p-2.5 border-r border-slate-200 font-bold text-blue-900 font-mono">
-                            <input
-                              type="text"
-                              value={lot.target_tag_no}
-                              onChange={(e) => handleUpdateLooseField(lot.id, 'target_tag_no', e.target.value)}
-                              className="w-full px-1.5 py-0.5 bg-blue-50/50 hover:bg-white focus:bg-white border border-slate-300 focus:border-blue-500 rounded font-bold font-mono text-xs text-blue-900 focus:outline-none"
-                            />
-                          </td>
-
-                          {/* HUID (Editable Input) */}
-                          <td className="p-2.5 border-r border-slate-200 text-center font-bold text-blue-950 font-mono">
-                            <input
-                              type="text"
-                              value={lot.huid}
-                              onChange={(e) => handleUpdateLooseField(lot.id, 'huid', e.target.value)}
-                              placeholder="HUID"
-                              className="w-full px-1.5 py-0.5 bg-slate-50 hover:bg-white focus:bg-white border border-slate-200 focus:border-blue-500 rounded text-center font-bold font-mono text-xs focus:outline-none"
-                            />
-                          </td>
-
-                          {/* Making / Gm (Editable Input) */}
-                          <td className="p-2.5 border-r border-slate-200 text-right text-slate-800 font-mono">
-                            <input
-                              type="number"
-                              value={lot.making_per_gm}
-                              onChange={(e) => handleUpdateLooseField(lot.id, 'making_per_gm', parseFloat(e.target.value) || 0)}
-                              className="w-18 px-1.5 py-0.5 bg-slate-50 hover:bg-white focus:bg-white border border-slate-200 focus:border-blue-500 rounded text-right font-mono text-xs focus:outline-none"
-                            />
-                          </td>
-
-                          {/* Size (Editable Input) */}
-                          <td className="p-2.5 border-r border-slate-200 text-center text-slate-700 font-sans">
-                            <input
-                              type="text"
-                              value={lot.size}
-                              onChange={(e) => handleUpdateLooseField(lot.id, 'size', e.target.value)}
-                              className="w-14 px-1 py-0.5 bg-slate-50 hover:bg-white focus:bg-white border border-slate-200 focus:border-blue-500 rounded text-center text-xs focus:outline-none"
-                            />
-                          </td>
-
-                          {/* Actions (Single Transfer & Split Lot) */}
-                          <td className="p-2.5 text-center font-sans">
-                            <div className="flex items-center justify-center space-x-1.5">
-                              <button
-                                type="button"
-                                onClick={() => handleSingleTransfer(lot)}
-                                className="px-2.5 py-1 rounded bg-blue-700 hover:bg-blue-800 text-white font-semibold shadow-xs font-bold text-[11px] shadow-2xs flex items-center space-x-1 cursor-pointer transition-all"
-                                title="Transfer 1:1 to Single Barcode Tag"
-                              >
-                                <Tag className="w-3 h-3" />
-                                <span>To Tag</span>
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => handleOpenSplitModal(lot)}
-                                className="px-2.5 py-1 rounded bg-purple-50 hover:bg-purple-100 text-purple-700 border border-purple-200 font-bold text-[11px] flex items-center space-x-1 cursor-pointer transition-all"
-                                title="Split lot weight across multiple individual barcode tags"
-                              >
-                                <Scissors className="w-3 h-3 text-purple-600" />
-                                <span>Split Lot</span>
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  if (confirm(`Remove loose lot "${lot.item_name}" from active list?`)) {
-                                    setLooseInventory(looseInventory.filter((x) => x.id !== lot.id));
+                            ) : (
+                              <div className="flex items-center justify-center">
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setImageModalState({ isOpen: true, rowIndex: rIdx, mode: 'choose' })
                                   }
-                                }}
-                                className="p-1 rounded text-slate-400 hover:text-rose-600 hover:bg-rose-50 cursor-pointer"
-                                title="Delete lot"
-                              >
-                                <Trash2 className="w-3.5 h-3.5" />
-                              </button>
-                            </div>
+                                  className="px-2.5 py-1 rounded-lg bg-[#97144d] hover:bg-[#831244] text-white text-[10.5px] font-bold flex items-center space-x-1 cursor-pointer shadow-2xs"
+                                  title="Upload or Capture Item Photo"
+                                >
+                                  <Upload className="w-3 h-3" />
+                                  <span>Upload</span>
+                                </button>
+                              </div>
+                            )}
                           </td>
-                        </tr>
+                        );
+                      }
+
+                      return (
+                        <td
+                          key={col.key}
+                          onClick={() => {
+                            setActiveRowIndex(rIdx);
+                            setActiveCellKey(col.key);
+                          }}
+                          className={`relative p-0 h-8 border-r ${
+                            isDark ? 'border-white/10' : 'border-slate-200'
+                          } ${isCellActive ? 'z-20 cell-active-td bg-[#0284c7]' : ''}`}
+                        >
+                          <input
+                            ref={(el) => {
+                              cellRefs.current[`${rIdx}_${col.key}`] = el;
+                            }}
+                            type="text"
+                            inputMode={col.isNumeric ? 'decimal' : 'text'}
+                            value={val}
+                            onChange={(e) => handleCellChange(rIdx, col.key, e.target.value)}
+                            onFocus={() => {
+                              setActiveRowIndex(rIdx);
+                              setActiveCellKey(col.key);
+                            }}
+                            onKeyDown={(e) => handleCellKeyDown(e, rIdx, col.key)}
+                            className={`erp-grid-cell-input ${
+                              isCellActive ? 'cell-active' : ''
+                            } absolute inset-0 w-full h-full block border-0 focus:outline-none font-mono text-xs transition-none px-2 box-border ${
+                              isCellActive
+                                ? 'bg-[#0284c7] text-white font-bold placeholder-white/70'
+                                : isDark
+                                ? 'bg-transparent text-slate-100 hover:bg-white/10'
+                                : 'bg-transparent text-slate-900 hover:bg-slate-200/40'
+                            } ${
+                              col.align === 'right' ? 'text-right' : col.align === 'center' ? 'text-center' : 'text-left'
+                            } ${
+                              !isCellActive && col.key === 'net_wt'
+                                ? isDark
+                                  ? 'font-bold text-emerald-400'
+                                  : 'font-bold text-emerald-700'
+                                : ''
+                            }`}
+                          />
+                        </td>
                       );
                     })}
-                  </tbody>
-                </table>
-              </div>
-            )}
-          </div>
 
-          {/* ========================================================================= */}
-          {/* TRANSFER AUDIT HISTORY LOG TABLE                                          */}
-          {/* ========================================================================= */}
-          <div className={`${currentTheme.cardBg} border ${currentTheme.cardBorder} rounded-xl p-4 shadow-sm space-y-3`}>
-            <div className="flex justify-between items-center border-b border-slate-100 pb-2">
-              <span className="font-bold text-slate-800 text-xs uppercase tracking-wider flex items-center space-x-2">
-                <History className="w-4 h-4 text-emerald-600" />
-                <span>Stock Transfer Audit Log ({transferHistory.length} Past Transfers)</span>
-              </span>
-              <span className="text-[11px] text-slate-500 font-mono">
-                Real-time tracking of Loose to Barcode conversions
-              </span>
-            </div>
-
-            {transferHistory.length === 0 ? (
-              <p className="text-xs text-slate-400 italic py-2">No stock transfer history recorded in this session.</p>
-            ) : (
-              <div className="overflow-x-auto border border-slate-200 rounded-lg">
-                <table className="w-full text-left text-xs border-collapse">
-                  <thead className="bg-slate-50 text-slate-700 font-bold border-b border-slate-200 text-[10px] uppercase">
-                    <tr>
-                      <th className="p-2 border-r border-slate-200 text-center w-12">#</th>
-                      <th className="p-2 border-r border-slate-200">Date & Time</th>
-                      <th className="p-2 border-r border-slate-200">From (Source Lot)</th>
-                      <th className="p-2 border-r border-slate-200 font-mono">To (Barcode Tag)</th>
-                      <th className="p-2 border-r border-slate-200">Item Specification</th>
-                      <th className="p-2 border-r border-slate-200 text-right">Gross Wt</th>
-                      <th className="p-2 border-r border-slate-200 text-center">Purity</th>
-                      <th className="p-2 border-r border-slate-200 text-center">Action Type</th>
-                      <th className="p-2 text-center">Operator</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-200 bg-white font-mono text-[11px]">
-                    {transferHistory.map((h, idx) => (
-                      <tr key={h.id} className="hover:bg-sky-50/20">
-                        <td className="p-2 border-r border-slate-200 text-center text-slate-400 font-sans">{idx + 1}</td>
-                        <td className="p-2 border-r border-slate-200 text-slate-600">{h.date}</td>
-                        <td className="p-2 border-r border-slate-200 font-sans text-slate-900">{h.from_lot}</td>
-                        <td className="p-2 border-r border-slate-200 font-bold text-blue-900">
-                          <span className="px-1.5 py-0.5 rounded bg-blue-50 border border-slate-300 text-blue-900">
-                            {h.to_tag}
-                          </span>
-                        </td>
-                        <td className="p-2 border-r border-slate-200 font-sans font-medium text-slate-800">{h.item_name}</td>
-                        <td className="p-2 border-r border-slate-200 text-right font-bold text-slate-900">{formatWeight(h.gross_wt)}</td>
-                        <td className="p-2 border-r border-slate-200 text-center">{h.purity}%</td>
-                        <td className="p-2 border-r border-slate-200 text-center font-sans">
-                          <span
-                            className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
-                              h.action_type === 'Split to Multi-Tags'
-                                ? 'bg-purple-50 text-purple-800 border border-purple-200'
-                                : h.action_type === 'Untagged to Loose'
-                                ? 'bg-rose-50 text-rose-800 border border-rose-200'
-                                : 'bg-emerald-50 text-emerald-800 border border-emerald-200'
-                            }`}
-                          >
-                            {h.action_type}
-                          </span>
-                        </td>
-                        <td className="p-2 text-center text-slate-600 font-sans">{h.operator}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            )}
-          </div>
-        </div>
-      )}
-
-      {/* ========================================================================= */}
-      {/* SPLIT LOT MODAL (DIVIDE 1 LOOSE LOT INTO N BARCODE TAGS)                   */}
-      {/* ========================================================================= */}
-      {showSplitModal && splitTargetLot && (
-        <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs z-50 flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl max-w-4xl w-full max-h-[90vh] flex flex-col shadow-xl border border-slate-200/90 overflow-hidden animate-in zoom-in-95 duration-150">
-            {/* Modal Header */}
-            <div className="p-4 border-b border-slate-200 bg-slate-50 flex justify-between items-center">
-              <div className="flex items-center space-x-2">
-                <div className="p-1.5 rounded-lg bg-purple-100 text-purple-800">
-                  <Scissors className="w-4 h-4" />
-                </div>
-                <div>
-                  <h2 className="text-sm font-bold text-slate-800 flex items-center space-x-2">
-                    <span>Split Loose Lot into Multiple Barcode Tags</span>
-                    <span className="text-xs px-2 py-0.5 rounded bg-purple-100 text-purple-800 font-mono font-bold border border-purple-200">
-                      {splitTargetLot.voucher_no}
-                    </span>
-                  </h2>
-                  <p className="text-[11px] text-slate-500 font-sans">
-                    Lot: <strong>{splitTargetLot.item_name}</strong> • Total Gross Wt: <strong>{formatWeight(splitTargetLot.gross_wt)}</strong> ({splitTargetLot.purity}%)
-                  </p>
-                </div>
-              </div>
-
-              <button
-                onClick={() => {
-                  setShowSplitModal(false);
-                  setSplitTargetLot(null);
-                  setSplitPieces([]);
-                }}
-                className="p-1.5 text-slate-400 hover:text-slate-600 cursor-pointer"
-              >
-                <XCircle className="w-5 h-5" />
-              </button>
-            </div>
-
-            {/* Modal Body */}
-            <div className="p-4 overflow-y-auto max-h-[calc(90vh-140px)] space-y-4">
-              {/* Weight Reconciliation Balance Card */}
-              {(() => {
-                const totalAllocated = splitPieces.reduce((acc, p) => acc + (p.gross_wt || 0), 0);
-                const diff = Number((splitTargetLot.gross_wt - totalAllocated).toFixed(3));
-                const isMatched = Math.abs(diff) < 0.005;
-
-                return (
-                  <div
-                    className={`p-3 rounded-xl border flex flex-wrap items-center justify-between gap-3 text-xs font-mono ${
-                      isMatched
-                        ? 'bg-emerald-50 border-emerald-300 text-emerald-900'
-                        : 'bg-amber-50 border-amber-300 text-amber-900'
-                    }`}
-                  >
-                    <div className="flex items-center space-x-2 font-sans font-bold">
-                      {isMatched ? (
-                        <CheckCircle2 className="w-5 h-5 text-emerald-600" />
-                      ) : (
-                        <AlertTriangle className="w-5 h-5 text-amber-600" />
-                      )}
-                      <div>
-                        <div>
-                          Total Lot Weight: <strong>{formatWeight(splitTargetLot.gross_wt)}</strong> | Allocated: <strong>{formatWeight(totalAllocated)}</strong>
-                        </div>
-                        <div className="text-[11px] font-normal">
-                          {isMatched
-                            ? '✓ 100% Weight Reconciled! Ready to generate tags.'
-                            : `Difference to reconcile: ${diff > 0 ? `+${formatWeight(diff)} remaining` : `${formatWeight(diff)} excess`}`}
-                        </div>
-                      </div>
-                    </div>
-
-                    {/* Quick Split Buttons */}
-                    <div className="flex items-center space-x-1.5 font-sans">
-                      <span className="text-[10px] text-slate-500 font-bold mr-1">Quick Auto-Divide:</span>
-                      {[2, 3, 4, 5].map((num) => (
-                        <button
-                          key={num}
-                          type="button"
-                          onClick={() => {
-                            const pieceWt = Number((splitTargetLot.gross_wt / num).toFixed(3));
-                            const pieces: SplitPieceDraft[] = [];
-                            let accumulated = 0;
-                            for (let i = 1; i <= num; i++) {
-                              const wt = i === num ? Number((splitTargetLot.gross_wt - accumulated).toFixed(3)) : pieceWt;
-                              accumulated += wt;
-                              pieces.push({
-                                id: `sp-${Date.now()}-${i}`,
-                                tag_no: `${splitTargetLot.target_tag_no || 'TAG-SPL'}-${i}`,
-                                gross_wt: wt,
-                                net_wt: wt,
-                                stone_wt: 0,
-                                purity: splitTargetLot.purity,
-                                huid: `B${Math.floor(10 + Math.random() * 89)}K${Math.floor(10 + Math.random() * 89)}`,
-                                size: splitTargetLot.size || 'Standard',
-                                making_per_gm: splitTargetLot.making_per_gm || 450,
-                              });
-                            }
-                            setSplitPieces(pieces);
-                          }}
-                          className="px-2 py-0.5 rounded bg-white hover:bg-slate-100 border border-slate-300 text-slate-800 text-[10px] font-bold cursor-pointer"
-                        >
-                          {num} Pcs
-                        </button>
-                      ))}
-                    </div>
-                  </div>
+                    {/* Delete Row Action */}
+                    <td className="px-1 py-0.5 text-center">
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          handleDeleteRow(rIdx);
+                        }}
+                        className="text-slate-400 hover:text-rose-600 transition cursor-pointer p-1 rounded"
+                        title="Delete row"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </td>
+                  </tr>
                 );
-              })()}
+              }))}
+            </tbody>
+          </table>
+        </div>
 
-              {/* Split Pieces Table */}
-              <div className="border border-slate-200 rounded-xl overflow-x-auto">
-                <table className="w-full text-left text-xs border-collapse">
-                  <thead className="bg-slate-100 text-slate-700 font-bold border-b border-slate-300 text-[10px] uppercase">
-                    <tr>
-                      <th className="p-2 border-r border-slate-200 text-center w-10">#</th>
-                      <th className="p-2 border-r border-slate-200 min-w-[130px] font-mono">Tag No</th>
-                      <th className="p-2 border-r border-slate-200 w-24 text-right">Gross Wt (g)</th>
-                      <th className="p-2 border-r border-slate-200 w-20 text-right">Stone Wt (g)</th>
-                      <th className="p-2 border-r border-slate-200 w-24 text-right font-bold text-blue-900">Net Wt</th>
-                      <th className="p-2 border-r border-slate-200 w-16 text-center">Purity</th>
-                      <th className="p-2 border-r border-slate-200 min-w-[100px] font-mono text-center">HUID</th>
-                      <th className="p-2 border-r border-slate-200 w-20 text-center">Size</th>
-                      <th className="p-2 border-r border-slate-200 w-24 text-right">Making (₹/g)</th>
-                      <th className="p-2 text-center w-12">Action</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-200 bg-white font-mono text-[11px]">
-                    {splitPieces.map((p, idx) => (
-                      <tr key={p.id} className="hover:bg-sky-50/20">
-                        <td className="p-2 border-r border-slate-200 text-center text-slate-400 font-sans">{idx + 1}</td>
-                        <td className="p-2 border-r border-slate-200">
-                          <input
-                            type="text"
-                            value={p.tag_no}
-                            onChange={(e) => handleUpdateSplitPiece(p.id, 'tag_no', e.target.value)}
-                            className="w-full px-1.5 py-0.5 bg-blue-50/40 border border-slate-300 rounded font-mono font-bold text-blue-900 text-xs focus:bg-white focus:outline-none"
-                          />
-                        </td>
-                        <td className="p-2 border-r border-slate-200 text-right">
-                          <input
-                            type="number"
-                            step="0.001"
-                            value={p.gross_wt}
-                            onChange={(e) => handleUpdateSplitPiece(p.id, 'gross_wt', parseFloat(e.target.value) || 0)}
-                            className="w-20 px-1.5 py-0.5 bg-slate-50 border border-slate-200 rounded text-right font-bold text-xs focus:bg-white focus:outline-none"
-                          />
-                        </td>
-                        <td className="p-2 border-r border-slate-200 text-right">
-                          <input
-                            type="number"
-                            step="0.001"
-                            value={p.stone_wt}
-                            onChange={(e) => handleUpdateSplitPiece(p.id, 'stone_wt', parseFloat(e.target.value) || 0)}
-                            className="w-16 px-1.5 py-0.5 bg-slate-50 border border-slate-200 rounded text-right text-xs focus:bg-white focus:outline-none"
-                          />
-                        </td>
-                        <td className="p-2 border-r border-slate-200 text-right font-bold text-blue-900">
-                          {formatWeight(p.net_wt)}
-                        </td>
-                        <td className="p-2 border-r border-slate-200 text-center text-slate-700">
-                          {p.purity}%
-                        </td>
-                        <td className="p-2 border-r border-slate-200 text-center">
-                          <input
-                            type="text"
-                            value={p.huid}
-                            onChange={(e) => handleUpdateSplitPiece(p.id, 'huid', e.target.value)}
-                            className="w-full px-1.5 py-0.5 bg-slate-50 border border-slate-200 rounded text-center font-bold text-blue-950 text-xs focus:bg-white focus:outline-none"
-                          />
-                        </td>
-                        <td className="p-2 border-r border-slate-200 text-center">
-                          <input
-                            type="text"
-                            value={p.size}
-                            onChange={(e) => handleUpdateSplitPiece(p.id, 'size', e.target.value)}
-                            className="w-14 px-1 py-0.5 bg-slate-50 border border-slate-200 rounded text-center text-xs focus:bg-white focus:outline-none"
-                          />
-                        </td>
-                        <td className="p-2 border-r border-slate-200 text-right">
-                          <input
-                            type="number"
-                            value={p.making_per_gm}
-                            onChange={(e) => handleUpdateSplitPiece(p.id, 'making_per_gm', parseFloat(e.target.value) || 0)}
-                            className="w-18 px-1.5 py-0.5 bg-slate-50 border border-slate-200 rounded text-right text-xs focus:bg-white focus:outline-none"
-                          />
-                        </td>
-                        <td className="p-2 text-center">
-                          <button
-                            type="button"
-                            onClick={() => handleRemoveSplitPiece(p.id)}
-                            disabled={splitPieces.length <= 1}
-                            className="text-slate-400 hover:text-rose-600 disabled:opacity-30 cursor-pointer p-1"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
+        {/* ------------------------------------------------------------- */}
+        {/* 4. SUMMARY FOOTER ROW (Gross, Net, Attach, Fine, Qty)         */}
+        {/* ------------------------------------------------------------- */}
+        <div
+          className={`border-t px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-xs font-mono font-semibold shrink-0 tabular-nums ${
+            isDark
+              ? 'bg-white/[0.04] border-white/10 text-slate-200'
+              : 'bg-slate-50 border-slate-200 text-slate-800'
+          }`}
+        >
+          <div className="flex flex-wrap items-center gap-2 sm:gap-3">
+            <span className={`px-2.5 py-1 rounded-lg border shadow-2xs ${isDark ? 'bg-slate-900 border-white/15' : 'bg-white border-slate-300'}`}>
+              Gross Wt.{' '}
+              <span className={`font-bold ml-1 ${isDark ? 'text-white' : 'text-slate-950'}`}>{totals.gross.toFixed(3)}</span>
+            </span>
+            <span className={`px-2.5 py-1 rounded-lg border shadow-2xs ${isDark ? 'bg-emerald-950/50 border-emerald-500/30' : 'bg-emerald-50 border-emerald-200'}`}>
+              Net. Wt{' '}
+              <span className={`font-bold ml-1 ${isDark ? 'text-emerald-300' : 'text-emerald-800'}`}>{totals.net.toFixed(3)}</span>
+            </span>
+            <span className={`px-2.5 py-1 rounded-lg border shadow-2xs ${isDark ? 'bg-slate-900 border-white/15' : 'bg-white border-slate-300'}`}>
+              Attach Wt{' '}
+              <span className={`font-bold ml-1 ${isDark ? 'text-slate-300' : 'text-slate-700'}`}>{totals.attachWt.toFixed(3)}</span>
+            </span>
+            <span className={`px-2.5 py-1 rounded-lg border shadow-2xs ${isDark ? 'bg-amber-950/40 border-amber-500/30' : 'bg-amber-50 border-amber-200'}`}>
+              Fine{' '}
+              <span className={`font-bold ml-1 ${isDark ? 'text-amber-300' : 'text-amber-800'}`}>{totals.fine.toFixed(3)}</span>
+            </span>
+            <span className={`px-2.5 py-1 rounded-lg border shadow-2xs ${isDark ? 'bg-indigo-950/40 border-indigo-500/30' : 'bg-indigo-50 border-indigo-200'}`}>
+              Qty <span className={`font-bold ml-1 ${isDark ? 'text-indigo-300' : 'text-indigo-800'}`}>{totals.qty}</span>
+            </span>
+          </div>
 
-              {/* Add Split Piece Button */}
-              <div className="flex justify-start">
-                <button
-                  type="button"
-                  onClick={handleAddSplitPiece}
-                  className="px-3 py-1.5 bg-slate-100 hover:bg-slate-200 border border-slate-300 text-slate-800 font-bold rounded-lg text-xs flex items-center space-x-1 cursor-pointer"
-                >
-                  <Plus className="w-3.5 h-3.5 text-blue-600" />
-                  <span>+ Add Another Split Piece</span>
-                </button>
-              </div>
-            </div>
-
-            {/* Modal Footer */}
-            <div className="p-3 border-t border-slate-200 bg-slate-50 flex justify-between items-center text-xs font-sans">
-              <span className="text-slate-500 font-mono">
-                {splitPieces.length} tags configured • Total: {formatWeight(splitPieces.reduce((s, p) => s + (p.gross_wt || 0), 0))}
-              </span>
-              <div className="flex space-x-2">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setShowSplitModal(false);
-                    setSplitTargetLot(null);
-                    setSplitPieces([]);
-                  }}
-                  className="px-4 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold rounded-lg cursor-pointer"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="button"
-                  onClick={handleConfirmSplit}
-                  className="px-5 py-1.5 bg-purple-600 hover:bg-purple-700 text-white font-bold rounded-lg shadow flex items-center space-x-1.5 cursor-pointer transition-all"
-                >
-                  <Scissors className="w-3.5 h-3.5" />
-                  <span>Confirm Split & Create {splitPieces.length} Barcode Tags</span>
-                </button>
-              </div>
-            </div>
+          <div className="flex items-center space-x-2">
+            <button
+              type="button"
+              onClick={() => handleAddRow(true)}
+              className="px-3 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs flex items-center space-x-1 cursor-pointer shadow-xs active:scale-95 transition"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              <span>Add Row</span>
+            </button>
           </div>
         </div>
+      </div>
       )}
 
-      {/* ========================================================================= */}
-      {/* INWARD NEW LOOSE LOT MODAL                                                */}
-      {/* ========================================================================= */}
-      {showInwardModal && (
-        <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs z-50 flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl max-w-2xl w-full max-h-[90vh] flex flex-col shadow-xl border border-slate-200/90 overflow-hidden animate-in zoom-in-95 duration-150">
-            {/* Modal Header */}
-            <div className="p-4 border-b border-slate-200 bg-slate-50 flex justify-between items-center">
-              <div className="flex items-center space-x-2">
-                <div className="p-1.5 rounded-lg bg-blue-100 text-blue-800">
-                  <Plus className="w-4 h-4" />
-                </div>
-                <div>
-                  <h2 className="text-sm font-bold text-slate-800">Inward New Loose Stock / Purchase Lot</h2>
-                  <p className="text-[11px] text-slate-500">
-                    Register loose gold/silver lots or workshop inwards ready for barcode tagging
-                  </p>
-                </div>
-              </div>
+      {/* ------------------------------------------------------------- */}
+      {/* 5. BOTTOM ACTION BUTTONS                                      */}
+      {/* ------------------------------------------------------------- */}
+      <div className="pt-2.5 flex flex-wrap items-center justify-between gap-2 shrink-0">
+        <div className="flex flex-wrap items-center gap-1.5">
+          <button
+            type="button"
+            onClick={handleSaveAll}
+            className="px-4 py-1.5 rounded-lg text-xs font-bold bg-[#97144d] hover:bg-[#831244] text-white shadow-xs transition cursor-pointer flex items-center space-x-1.5 active:scale-95"
+          >
+            <Check className="w-3.5 h-3.5" />
+            <span>Save</span>
+          </button>
 
-              <button onClick={() => setShowInwardModal(false)} className="p-1.5 text-slate-400 hover:text-slate-600 cursor-pointer">
-                <XCircle className="w-5 h-5" />
-              </button>
-            </div>
+          <button
+            type="button"
+            onClick={() => handleDeleteRow()}
+            className={`px-3 py-1.5 rounded-lg text-xs font-semibold border shadow-2xs transition cursor-pointer flex items-center space-x-1 ${
+              isDark
+                ? 'bg-white/5 text-rose-300 border-rose-500/30 hover:bg-rose-500/20'
+                : 'bg-white text-rose-700 border-rose-200 hover:bg-rose-50'
+            }`}
+          >
+            <Trash2 className="w-3.5 h-3.5" />
+            <span>Delete</span>
+          </button>
 
-            {/* Modal Form */}
-            <div className="p-5 overflow-y-auto max-h-[calc(90vh-130px)] space-y-4 text-xs font-sans">
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div className="sm:col-span-2">
-                  <label className="block text-[11px] font-bold text-slate-700 mb-1">
-                    Lot / Item Name <span className="text-rose-600">*</span>
-                  </label>
-                  <input
-                    type="text"
-                    value={newInwardItem.item_name}
-                    onChange={(e) => setNewInwardItem({ ...newInwardItem, item_name: e.target.value })}
-                    placeholder="e.g. 22K Plain Casted Ladies Rings Lot #88"
-                    className="w-full px-3 py-1.5 bg-slate-50 border border-slate-300 rounded-lg text-slate-800 font-semibold focus:bg-white focus:border-blue-500 focus:outline-none"
-                  />
-                </div>
+          <button
+            type="button"
+            onClick={handleClear}
+            className={`px-3 py-1.5 rounded-lg text-xs font-semibold border shadow-2xs transition cursor-pointer flex items-center space-x-1 ${
+              isDark
+                ? 'bg-white/5 text-slate-200 border-white/20 hover:bg-white/10'
+                : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-100'
+            }`}
+          >
+            <RotateCcw className="w-3.5 h-3.5" />
+            <span>Clear</span>
+          </button>
 
-                <div>
-                  <label className="block text-[10px] font-bold text-slate-600 mb-1">Metal Category</label>
-                  <select
-                    value={newInwardItem.category}
-                    onChange={(e) => setNewInwardItem({ ...newInwardItem, category: e.target.value as any })}
-                    className="w-full px-2.5 py-1.5 bg-slate-50 border border-slate-300 rounded text-slate-800 font-medium"
-                  >
-                    <option value="Gold">Gold</option>
-                    <option value="Silver">Silver</option>
-                    <option value="Diamond">Diamond</option>
-                    <option value="1gm Imitation">1gm Imitation</option>
-                    <option value="URD Gold">URD Gold</option>
-                    <option value="URD Silver">URD Silver</option>
-                  </select>
-                </div>
+          <button
+            type="button"
+            onClick={onClose}
+            className={`px-3 py-1.5 rounded-lg text-xs font-semibold border shadow-2xs transition cursor-pointer flex items-center space-x-1 ${
+              isDark
+                ? 'bg-white/5 text-slate-200 border-white/20 hover:bg-white/10'
+                : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-100'
+            }`}
+          >
+            <X className="w-3.5 h-3.5" />
+            <span>Close</span>
+          </button>
 
-                <div>
-                  <label className="block text-[10px] font-bold text-slate-600 mb-1">Target Item Type</label>
-                  <select
-                    value={newInwardItem.item_type}
-                    onChange={(e) => setNewInwardItem({ ...newInwardItem, item_type: e.target.value })}
-                    className="w-full px-2.5 py-1.5 bg-slate-50 border border-slate-300 rounded text-slate-800 font-medium"
-                  >
-                    <option value="Ring">Ring</option>
-                    <option value="Bangle">Bangle</option>
-                    <option value="Necklace">Necklace</option>
-                    <option value="Chain">Chain</option>
-                    <option value="Earring">Earring</option>
-                    <option value="Mangalsutra">Mangalsutra</option>
-                    <option value="Payal">Payal</option>
-                    <option value="Bullion">Bullion</option>
-                    <option value="Ornament">Ornament</option>
-                  </select>
-                </div>
+          <button
+            type="button"
+            onClick={handleAssignUniqueBarcodesToGrid}
+            disabled={gridRows.length === 0}
+            className="px-3 py-1.5 rounded-lg text-xs font-bold bg-emerald-600 hover:bg-emerald-700 disabled:opacity-40 text-white shadow-xs transition cursor-pointer flex items-center space-x-1.5 active:scale-95"
+            title="Assign unique non-colliding barcodes to every row"
+          >
+            <RefreshCw className="w-3.5 h-3.5" />
+            <span>Unique Barcodes</span>
+          </button>
 
-                <div>
-                  <label className="block text-[10px] font-bold text-slate-600 mb-1">Gross Weight (g) *</label>
-                  <input
-                    type="number"
-                    step="0.001"
-                    value={newInwardItem.gross_wt}
-                    onChange={(e) => setNewInwardItem({ ...newInwardItem, gross_wt: parseFloat(e.target.value) || 0 })}
-                    className="w-full px-3 py-1.5 bg-slate-50 border border-slate-300 rounded-lg text-slate-900 font-mono font-bold focus:bg-white focus:border-blue-500 focus:outline-none"
-                  />
-                </div>
+          <button
+            type="button"
+            onClick={() => {
+              if (gridRows.length > 0 && selectedPrintRowIds.length > 0) {
+                setShowBulkPrintModal(true);
+              } else {
+                setActiveTab('barcode_printing');
+              }
+            }}
+            className="px-3.5 py-1.5 rounded-lg text-xs font-bold bg-indigo-700 hover:bg-indigo-800 text-white shadow-xs transition cursor-pointer flex items-center space-x-1.5 active:scale-95"
+          >
+            <Printer className="w-3.5 h-3.5" />
+            <span>
+              {gridRows.length > 0 && selectedPrintRowIds.length > 0
+                ? `Bulk Print (${selectedPrintRowIds.length})`
+                : activeTab === 'barcode_printing'
+                ? 'Thermal Preview Active'
+                : 'Print Barcode'}
+            </span>
+          </button>
 
-                <div>
-                  <label className="block text-[10px] font-bold text-slate-600 mb-1">Purity (%) *</label>
-                  <input
-                    type="number"
-                    step="0.1"
-                    value={newInwardItem.purity}
-                    onChange={(e) => setNewInwardItem({ ...newInwardItem, purity: parseFloat(e.target.value) || 0 })}
-                    className="w-full px-3 py-1.5 bg-slate-50 border border-slate-300 rounded-lg text-slate-900 font-mono font-bold focus:bg-white focus:border-blue-500 focus:outline-none"
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-[10px] font-bold text-slate-600 mb-1">Source / Supplier</label>
-                  <input
-                    type="text"
-                    value={newInwardItem.source}
-                    onChange={(e) => setNewInwardItem({ ...newInwardItem, source: e.target.value })}
-                    placeholder="e.g. Vendor Inward, Karagir Return..."
-                    className="w-full px-3 py-1.5 bg-slate-50 border border-slate-300 rounded-lg text-slate-800 focus:bg-white focus:border-blue-500 focus:outline-none"
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-[10px] font-bold text-slate-600 mb-1">Voucher / Bill No</label>
-                  <input
-                    type="text"
-                    value={newInwardItem.voucher_no}
-                    onChange={(e) => setNewInwardItem({ ...newInwardItem, voucher_no: e.target.value })}
-                    className="w-full px-3 py-1.5 bg-slate-50 border border-slate-300 rounded-lg text-slate-800 font-mono focus:bg-white focus:border-blue-500 focus:outline-none"
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-[10px] font-bold text-slate-600 mb-1">Target Tag No (Default)</label>
-                  <input
-                    type="text"
-                    value={newInwardItem.target_tag_no}
-                    onChange={(e) => setNewInwardItem({ ...newInwardItem, target_tag_no: e.target.value })}
-                    className="w-full px-3 py-1.5 bg-blue-50 border border-slate-300 rounded-lg text-blue-900 font-mono font-bold focus:bg-white focus:border-blue-500 focus:outline-none"
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-[10px] font-bold text-slate-600 mb-1">HUID Code</label>
-                  <input
-                    type="text"
-                    value={newInwardItem.huid}
-                    onChange={(e) => setNewInwardItem({ ...newInwardItem, huid: e.target.value })}
-                    placeholder="e.g. B8K9L2"
-                    className="w-full px-3 py-1.5 bg-slate-50 border border-slate-300 rounded-lg text-slate-800 font-mono font-bold focus:bg-white focus:border-blue-500 focus:outline-none"
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-[10px] font-bold text-slate-600 mb-1">Making Charges (₹/g)</label>
-                  <input
-                    type="number"
-                    value={newInwardItem.making_per_gm}
-                    onChange={(e) => setNewInwardItem({ ...newInwardItem, making_per_gm: parseFloat(e.target.value) || 0 })}
-                    className="w-full px-3 py-1.5 bg-slate-50 border border-slate-300 rounded-lg text-slate-800 font-mono focus:bg-white focus:border-blue-500 focus:outline-none"
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-[10px] font-bold text-slate-600 mb-1">Size / Dimension</label>
-                  <input
-                    type="text"
-                    value={newInwardItem.size}
-                    onChange={(e) => setNewInwardItem({ ...newInwardItem, size: e.target.value })}
-                    placeholder="e.g. 14, 2.4, Standard"
-                    className="w-full px-3 py-1.5 bg-slate-50 border border-slate-300 rounded-lg text-slate-800 focus:bg-white focus:border-blue-500 focus:outline-none"
-                  />
-                </div>
-              </div>
-            </div>
-
-            {/* Modal Footer */}
-            <div className="p-3 border-t border-slate-200 bg-slate-50 flex justify-end space-x-2 text-xs font-sans">
-              <button
-                type="button"
-                onClick={() => setShowInwardModal(false)}
-                className="px-4 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold rounded-lg cursor-pointer"
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                onClick={handleSaveNewInward}
-                className="px-5 py-1.5 bg-blue-700 hover:bg-blue-800 text-white font-semibold shadow-xs font-bold rounded-lg shadow flex items-center space-x-1.5 cursor-pointer"
-              >
-                <Plus className="w-3.5 h-3.5" />
-                <span>Save to Loose Inventory List</span>
-              </button>
-            </div>
-          </div>
+          <button
+            type="button"
+            onClick={() => alert(`📊 GS (Gold Scheme Summary):\nGross Wt: ${totals.gross}g\nFine Gold: ${totals.fine}g\nActive Rate: ₹${goldRate}/g`)}
+            className={`px-3 py-1.5 rounded-lg text-xs font-bold border shadow-2xs transition cursor-pointer flex items-center space-x-1 ${
+              isDark
+                ? 'bg-amber-500/15 text-amber-300 border-amber-500/30 hover:bg-amber-500/25'
+                : 'bg-amber-50 text-amber-900 border-amber-300 hover:bg-amber-100'
+            }`}
+            title="Gold Scheme Summary"
+          >
+            <Sparkles className="w-3.5 h-3.5 text-amber-500" />
+            <span>GS</span>
+          </button>
         </div>
-      )}
 
-      {/* ========================================================================= */}
-      {/* PRINT PREVIEW MODAL (RENDERED WITH ITEM NAME ON EVERY PRINTABLE TAG)       */}
-      {/* ========================================================================= */}
-      {showPrintModal && (
-        <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs z-50 flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl max-w-4xl w-full max-h-[90vh] flex flex-col shadow-xl border border-slate-200/90 overflow-hidden animate-in zoom-in-95 duration-150">
-            {/* Modal Header */}
-            <div className="p-4 border-b border-slate-200 bg-slate-50 flex justify-between items-center no-print">
-              <div className="flex items-center space-x-2">
-                <div className="p-1.5 rounded-lg bg-blue-100 text-blue-800">
-                  <Printer className="w-4 h-4" />
-                </div>
-                <div>
-                  <h2 className="text-sm font-bold text-slate-800">
-                    Jewellery Barcode Tag Print Preview ({tagsToPrint.length} Tags)
-                  </h2>
-                  <p className="text-[11px] text-slate-500">
-                    Format: {printFormat.toUpperCase()} • All tags display complete Item Name & metal purity
-                  </p>
-                </div>
-              </div>
-
-              <div className="flex items-center space-x-3">
-                {/* Print Format Selector inside Modal */}
-                <select
-                  value={printFormat}
-                  onChange={(e) => setPrintFormat(e.target.value as any)}
-                  className="px-2.5 py-1 bg-white border border-slate-300 rounded text-slate-800 text-xs font-semibold"
-                >
-                  <option value="dumbbell">Dumbbell Butterfly Tag (50x12mm)</option>
-                  <option value="two_up">2-Up Barcode Label (A4 Sheet)</option>
-                  <option value="qr_label">2D QR Code + Tag</option>
-                  <option value="sheet">Tabular Barcode Stock Sheet</option>
-                </select>
-
-                <button
-                  type="button"
-                  onClick={() => window.print()}
-                  className="px-4 py-1.5 bg-blue-700 hover:bg-blue-800 text-white font-semibold shadow-xs rounded-lg text-xs font-semibold shadow flex items-center space-x-1.5 cursor-pointer"
-                >
-                  <Printer className="w-3.5 h-3.5" />
-                  <span>Send to Printer</span>
-                </button>
-
-                <button
-                  onClick={() => setShowPrintModal(false)}
-                  className="p-1.5 text-slate-400 hover:text-slate-600 cursor-pointer"
-                >
-                  <XCircle className="w-5 h-5" />
-                </button>
-              </div>
-            </div>
-
-            {/* Modal Printable Body */}
-            <div className="p-6 overflow-y-auto max-h-[calc(90vh-140px)] bg-slate-100/60 print:p-0 print:bg-white">
-              {/* Dumbbell Tag Format */}
-              {printFormat === 'dumbbell' && (
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                  {tagsToPrint.map((tag) => (
-                    <div
-                      key={tag.id}
-                      className="p-3 bg-white border-2 border-slate-900 rounded-lg shadow-sm flex items-center justify-between font-mono text-slate-900"
-                      style={{ minHeight: '80px' }}
-                    >
-                      {/* Left Flap: Item Name & Barcode */}
-                      <div className="w-[45%] text-left space-y-0.5">
-                        <div className="font-semibold text-[11px] leading-tight text-slate-950 uppercase line-clamp-1">
-                          {tag.item_name}
-                        </div>
-                        <div className="py-0.5">
-                          <BarcodeSvg value={tag.tag_no} width={110} height={20} />
-                        </div>
-                        <div className="text-[10px] font-semibold text-slate-900 tracking-wider">
-                          {tag.tag_no}
-                        </div>
-                      </div>
-
-                      {/* Center String Bridge */}
-                      <div className="w-[8%] border-t-2 border-dashed border-slate-400 flex items-center justify-center">
-                        <span className="text-[8px] text-slate-400 font-sans">•••</span>
-                      </div>
-
-                      {/* Right Flap: Gross Wt, Net Wt, Purity, HUID, Size */}
-                      <div className="w-[45%] text-right text-[10px] leading-tight space-y-0.5">
-                        <div className="font-semibold text-slate-900">
-                          Gr: <strong>{tag.gross_wt}g</strong> | Nt: <strong>{tag.net_wt}g</strong>
-                        </div>
-                        <div className="font-medium text-slate-800">
-                          Pur: <strong>{tag.purity}%</strong> • Sz: <strong>{tag.size}</strong>
-                        </div>
-                        <div className="font-semibold text-blue-900 text-[11px]">
-                          HUID: {tag.huid}
-                        </div>
-                        <div className="text-[9px] text-slate-600">
-                          Mkg: ₹{tag.making_per_gm}/g
-                        </div>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              )}
-
-              {/* 2-Up Barcode Label Format */}
-              {printFormat === 'two_up' && (
-                <div className="grid grid-cols-2 gap-3">
-                  {tagsToPrint.map((tag) => (
-                    <div
-                      key={tag.id}
-                      className="p-3 bg-white border-2 border-slate-800 rounded-lg text-center space-y-1 font-mono text-slate-900"
-                    >
-                      {/* Item Name Prominently at Top */}
-                      <div className="font-semibold text-xs uppercase tracking-wide border-b border-slate-200 pb-1">
-                        {tag.item_name}
-                      </div>
-                      <div className="flex justify-center py-1">
-                        <BarcodeSvg value={tag.tag_no} width={150} height={26} />
-                      </div>
-                      <div className="flex justify-between text-[10px] font-semibold px-1">
-                        <span>{tag.tag_no}</span>
-                        <span>HUID: {tag.huid}</span>
-                      </div>
-                      <div className="flex justify-between text-[9px] bg-slate-50 p-1 rounded border border-slate-200">
-                        <span>Gr: {tag.gross_wt}g</span>
-                        <span>Nt: {tag.net_wt}g</span>
-                        <span>{tag.purity}%</span>
-                        <span>Sz: {tag.size}</span>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              )}
-
-              {/* QR Label Format */}
-              {printFormat === 'qr_label' && (
-                <div className="grid grid-cols-2 gap-3">
-                  {tagsToPrint.map((tag) => (
-                    <div
-                      key={tag.id}
-                      className="p-3 bg-white border-2 border-slate-800 rounded-lg flex items-center space-x-3 font-mono text-slate-900"
-                    >
-                      <QrCode className="w-14 h-14 text-slate-950 shrink-0" />
-                      <div className="text-left text-[10px] leading-tight space-y-0.5">
-                        <div className="font-semibold text-[11px] uppercase text-slate-950 line-clamp-1">
-                          {tag.item_name}
-                        </div>
-                        <div className="font-semibold text-blue-900">{tag.tag_no}</div>
-                        <div>Gr: {tag.gross_wt}g | Nt: {tag.net_wt}g</div>
-                        <div>Purity: {tag.purity}% | Size: {tag.size}</div>
-                        <div className="font-semibold text-blue-900">HUID: {tag.huid}</div>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              )}
-
-              {/* Tabular Stock Sheet Format */}
-              {printFormat === 'sheet' && (
-                <div className="bg-white p-4 border border-slate-300 rounded-xl">
-                  <div className="text-center pb-3 border-b-2 border-slate-800 mb-3">
-                    <h3 className="text-sm font-semibold uppercase text-slate-900">
-                      Jewellery Barcode Inventory Sheet
-                    </h3>
-                    <p className="text-[10px] text-slate-500 font-mono">
-                      Generated: {new Date().toLocaleDateString()} • {tagsToPrint.length} Items Listed
-                    </p>
-                  </div>
-                  <table className="w-full text-left text-[10px] border-collapse font-mono">
-                    <thead>
-                      <tr className="border-b border-slate-300 bg-slate-50 text-slate-700 font-bold">
-                        <th className="p-1.5">#</th>
-                        <th className="p-1.5">Item Name</th>
-                        <th className="p-1.5">Tag No</th>
-                        <th className="p-1.5 text-right">Gross Wt</th>
-                        <th className="p-1.5 text-right">Net Wt</th>
-                        <th className="p-1.5 text-center">Purity</th>
-                        <th className="p-1.5 text-center">HUID</th>
-                        <th className="p-1.5 text-center">Size</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-200">
-                      {tagsToPrint.map((t, idx) => (
-                        <tr key={t.id}>
-                          <td className="p-1.5 text-slate-400">{idx + 1}</td>
-                          <td className="p-1.5 font-bold font-sans text-slate-900">{t.item_name}</td>
-                          <td className="p-1.5 font-bold text-blue-900">{t.tag_no}</td>
-                          <td className="p-1.5 text-right">{t.gross_wt}g</td>
-                          <td className="p-1.5 text-right font-bold">{t.net_wt}g</td>
-                          <td className="p-1.5 text-center">{t.purity}%</td>
-                          <td className="p-1.5 text-center font-bold">{t.huid}</td>
-                          <td className="p-1.5 text-center">{t.size}</td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              )}
-            </div>
-
-            {/* Modal Footer */}
-            <div className="p-3 border-t border-slate-200 bg-slate-50 flex justify-between items-center text-xs font-sans no-print">
-              <span className="text-slate-500">
-                Ready to print {tagsToPrint.length} tag labels with thermal barcodes and item names.
-              </span>
-              <div className="flex space-x-2">
-                <button
-                  type="button"
-                  onClick={() => setShowPrintModal(false)}
-                  className="px-4 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold rounded-lg cursor-pointer"
-                >
-                  Close Preview
-                </button>
-                <button
-                  type="button"
-                  onClick={() => window.print()}
-                  className="px-5 py-1.5 bg-blue-700 hover:bg-blue-800 text-white font-semibold shadow-xs font-bold rounded-lg shadow flex items-center space-x-1 cursor-pointer"
-                >
-                  <Printer className="w-3.5 h-3.5" />
-                  <span>Print Now</span>
-                </button>
-              </div>
-            </div>
-          </div>
+        <div className="flex items-center space-x-2">
+          <button
+            type="button"
+            onClick={() => {
+              if (onNavigateToSingleBarcode) onNavigateToSingleBarcode();
+              else alert('Navigating to Single Item Master barcode screen.');
+            }}
+            className="px-4 py-1.5 rounded-lg text-xs font-bold bg-gradient-to-r from-[#97144d] to-[#831244] hover:from-[#831244] hover:to-[#600b30] text-white shadow-xs transition cursor-pointer flex items-center space-x-1.5 active:scale-95"
+          >
+            <span>Create Single Barcode</span>
+            <ArrowRight className="w-3.5 h-3.5" />
+          </button>
         </div>
-      )}
+      </div>
 
-      {/* Grid Settings Modal */}
-      <ColumnSettingsModal
-        isOpen={showColumnSettings}
-        onClose={() => setShowColumnSettings(false)}
-        columns={columns}
-        onSave={(c) => setColumns(c)}
+ {/* ------------------------------------------------------------- */}
+ {/* MODAL: CONFIGURE COLUMNS (Drag and Drop List + Up/Down) */}
+ {/* ------------------------------------------------------------- */}
+ {showColumnModal && (
+ <div className="fixed inset-0 z-[100] flex items-center justify-center p-3 bg-black/60 animate-in fade-in duration-150">
+ <div className={`w-full max-w-lg border rounded-xl shadow-2xl overflow-hidden flex flex-col max-h-[85vh] ${
+   isDark ? 'bg-[#0b1324] border-white/20 text-white' : 'bg-white border-slate-300 text-slate-900'
+ }`}>
+ {/* Modal Header */}
+ <div className="px-4 py-2.5 bg-gradient-to-r from-[#97144d] via-[#831244] to-[#600b30] text-white flex items-center justify-between shrink-0">
+ <div className="flex items-center space-x-2">
+ <Settings2 className="w-4 h-4 text-amber-300" />
+ <span className="text-xs font-bold text-white tracking-wide">
+ Configure Table Columns & Grid Layout
+ </span>
+ <span className="px-2 py-0.5 rounded-full bg-white/20 text-[10px] font-mono font-bold text-amber-200">
+ {columns.filter((c) => c.visible).length}/{columns.length} Active
+ </span>
+ </div>
+ <button
+ type="button"
+ onClick={() => setShowColumnModal(false)}
+ className="p-1 rounded-lg text-rose-200 hover:text-white hover:bg-white/15 transition cursor-pointer"
+ >
+ <X className="w-4 h-4" />
+ </button>
+ </div>
+
+ {/* Modal Body */}
+ <div className="p-3 space-y-2.5 overflow-y-auto flex-1">
+ <div className={`text-[11px] ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
+ <span>Check/uncheck fields to show or hide. <strong>Drag items up/down</strong> or click arrows to change column order.</span>
+ </div>
+
+ {/* Quick Presets */}
+ <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+ <span className={`font-semibold ${isDark ? 'text-slate-300' : 'text-slate-700'}`}>Quick Presets:</span>
+ <button
+ type="button"
+ onClick={resetColumns}
+ className={`px-2.5 py-0.5 rounded border cursor-pointer font-medium ${
+   isDark ? 'border-white/20 hover:bg-white/10 text-slate-200' : 'border-slate-200 hover:bg-slate-100 text-slate-700'
+ }`}
+ >
+ Standard (Photo Match)
+ </button>
+ <button
+ type="button"
+ onClick={() => setColumns((prev) => prev.map((c) => ({ ...c, visible: true })))}
+ className={`px-2.5 py-0.5 rounded border cursor-pointer font-medium ${
+   isDark ? 'border-white/20 hover:bg-white/10 text-slate-200' : 'border-slate-200 hover:bg-slate-100 text-slate-700'
+ }`}
+ >
+ Show All Columns
+ </button>
+ <button
+ type="button"
+ onClick={() =>
+ setColumns((prev) =>
+ prev.map((c) => ({
+ ...c,
+ visible: ['tag', 'gross_wt', 'net_wt', 'purity', 'qty', 'mkg_gm'].includes(c.key),
+ }))
+ )
+ }
+ className={`px-2.5 py-0.5 rounded border cursor-pointer font-medium ${
+   isDark ? 'border-white/20 hover:bg-white/10 text-slate-200' : 'border-slate-200 hover:bg-slate-100 text-slate-700'
+ }`}
+ >
+ Compact
+ </button>
+ </div>
+
+ {/* Draggable Column Items List */}
+ <div className={`space-y-1 max-h-64 overflow-y-auto pr-1 border rounded-lg p-2 ${
+   isDark ? 'border-white/15 bg-white/[0.03]' : 'border-slate-200 bg-slate-50'
+ }`}>
+ {columns.map((col, idx) => {
+ const isBeingDragged = draggedModalIdx === idx;
+ const isDragTarget = dragOverModalIdx === idx;
+
+ return (
+ <div
+ key={col.key}
+ draggable={true}
+ onDragStart={(e) => {
+ setDraggedModalIdx(idx);
+ e.dataTransfer.setData('text/plain', String(idx));
+ e.dataTransfer.effectAllowed = 'move';
+ }}
+ onDragOver={(e) => {
+ e.preventDefault();
+ e.dataTransfer.dropEffect = 'move';
+ if (dragOverModalIdx !== idx) setDragOverModalIdx(idx);
+ }}
+ onDragLeave={() => {
+ if (dragOverModalIdx === idx) setDragOverModalIdx(null);
+ }}
+ onDrop={(e) => {
+ e.preventDefault();
+ if (draggedModalIdx !== null && draggedModalIdx !== idx) {
+ handleReorderModalColumns(draggedModalIdx, idx);
+ }
+ setDraggedModalIdx(null);
+ setDragOverModalIdx(null);
+ }}
+ onDragEnd={() => {
+ setDraggedModalIdx(null);
+ setDragOverModalIdx(null);
+ }}
+ className={`flex items-center justify-between px-2.5 py-1.5 rounded-lg text-xs transition cursor-grab active:cursor-grabbing border ${
+ isBeingDragged
+ ? 'opacity-40 border-dashed border-amber-500 bg-amber-500/10'
+ : isDragTarget
+ ? 'border-amber-500 bg-amber-500/20 ring-2 ring-amber-500'
+ : col.visible
+ ? isDark
+   ? 'bg-slate-800 border-white/15 shadow-2xs font-semibold text-white'
+   : 'bg-white border-slate-200 shadow-2xs font-semibold text-slate-900'
+ : isDark
+ ? 'opacity-50 hover:opacity-80 border-transparent bg-white/5'
+ : 'opacity-50 hover:opacity-80 border-transparent bg-slate-100/50'
+ }`}
+ >
+ <div className="flex items-center space-x-2.5 flex-1 min-w-0">
+ <GripVertical className="w-3.5 h-3.5 text-slate-400 shrink-0 cursor-grab" />
+ <input
+ type="checkbox"
+ checked={col.visible}
+ onChange={() => toggleColumnVisibility(col.key)}
+ className="rounded border-slate-300 accent-[#97144d] cursor-pointer"
+ />
+ <span className="truncate">
+ {col.label}
+ </span>
+ {col.isNumeric && (
+ <span className="text-[10px] font-mono text-slate-400 ml-1">123</span>
+ )}
+ </div>
+
+ {/* Reorder Buttons (Move Up / Move Down) */}
+ <div className="flex items-center space-x-1 shrink-0">
+ <button
+ type="button"
+ disabled={idx === 0}
+ onClick={() => moveColumn(idx, 'up')}
+ className={`p-1 rounded disabled:opacity-20 cursor-pointer ${isDark ? 'hover:bg-white/10' : 'hover:bg-slate-200'}`}
+ title="Move Column Up"
+ >
+ <ArrowUp className="w-3.5 h-3.5" />
+ </button>
+ <button
+ type="button"
+ disabled={idx === columns.length - 1}
+ onClick={() => moveColumn(idx, 'down')}
+ className={`p-1 rounded disabled:opacity-20 cursor-pointer ${isDark ? 'hover:bg-white/10' : 'hover:bg-slate-200'}`}
+ title="Move Column Down"
+ >
+ <ArrowDown className="w-3.5 h-3.5" />
+ </button>
+ </div>
+ </div>
+ );
+ })}
+ </div>
+ </div>
+
+ {/* Modal Footer */}
+ <div className={`px-4 py-2.5 border-t flex items-center justify-between shrink-0 ${
+   isDark ? 'bg-[#080f1d] border-white/10' : 'bg-slate-50 border-slate-200'
+ }`}>
+ <button
+ type="button"
+ onClick={resetColumns}
+ className={`px-3 py-1 text-xs flex items-center space-x-1 cursor-pointer ${
+   isDark ? 'text-slate-300 hover:text-white' : 'text-slate-600 hover:text-slate-900'
+ }`}
+ >
+ <RotateCcw className="w-3 h-3" />
+ <span>Reset to Default</span>
+ </button>
+
+ <button
+ type="button"
+ onClick={() => setShowColumnModal(false)}
+ className="px-4 py-1.5 rounded-lg text-xs font-bold bg-[#97144d] text-white hover:bg-[#831244] shadow-xs transition cursor-pointer flex items-center space-x-1"
+ >
+ <Check className="w-3.5 h-3.5" />
+ <span>Apply & Save Layout</span>
+ </button>
+ </div>
+ </div>
+ </div>
+ )}
+
+      {/* MODAL: BARCODE ITEM PHOTO UPLOAD / CAPTURE / PREVIEW */}
+      <BarcodeImageCaptureModal
+        isOpen={imageModalState.isOpen}
+        onClose={() => setImageModalState((s) => ({ ...s, isOpen: false }))}
+        itemLabel={gridRows[imageModalState.rowIndex]?.item_name || selectedItem || 'Ornament'}
+        tagNo={gridRows[imageModalState.rowIndex]?.tag || ''}
+        currentImageUrl={gridRows[imageModalState.rowIndex]?.image_url}
+        initialMode={imageModalState.mode}
+        onSaveImage={(dataUrl) => {
+          const idx = imageModalState.rowIndex;
+          const targetRow = gridRows[idx];
+          setGridRows((prev) =>
+            prev.map((r, i) => (i === idx ? { ...r, image_url: dataUrl } : r))
+          );
+          if (targetRow?.tag) {
+            onUpdateStockItemImage?.(targetRow.tag, dataUrl);
+          }
+        }}
+        onDeleteImage={() => {
+          const idx = imageModalState.rowIndex;
+          const targetRow = gridRows[idx];
+          setGridRows((prev) =>
+            prev.map((r, i) => (i === idx ? { ...r, image_url: undefined } : r))
+          );
+          if (targetRow?.tag) {
+            onUpdateStockItemImage?.(targetRow.tag, undefined);
+          }
+        }}
+      />
+
+      {/* MODAL: BULK THERMAL BARCODE PRINT SHEET */}
+      <BulkBarcodePrintSheetModal
+        isOpen={showBulkPrintModal}
+        onClose={() => setShowBulkPrintModal(false)}
+        tags={thermalTags.filter((t) => selectedPrintRowIds.includes(t.id))}
       />
     </div>
   );

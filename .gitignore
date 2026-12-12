@@ -1,6 +1,8 @@
 node_modules
 dist
 dist-ssr
+.vite
+.tmp-test-build
 *.local
 .vscode/*
 !.vscode/extensions.json

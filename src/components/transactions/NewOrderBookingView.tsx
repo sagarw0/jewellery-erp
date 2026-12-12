@@ -1,496 +1,491 @@
-import React, { useState, useEffect } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
-  NewOrderBookingRecord,
-  NewOrderHeader,
-  NewOrderItem,
-  NewOrderPayment,
-  NewOrderTab,
-  ColumnSetting,
-  KaragirAssignment,
-  Karagir
-} from '../../types/erp';
-import { INITIAL_KARAGIRS } from '../../utils/mockData';
-import {
-  Save,
-  Printer,
-  XCircle,
+  X,
   Plus,
-  HelpCircle,
-  MessageCircle,
-  Youtube,
-  Sliders,
-  Calculator,
+  Search,
   Hammer,
-  ArrowRightLeft,
-  Receipt,
-  FileSpreadsheet,
-  Coins,
+  PackageCheck,
+  ShoppingBag,
   CheckCircle2,
+  AlertCircle,
   ChevronDown,
   ChevronUp,
-  User,
-  CreditCard,
-  Sparkles,
-  Search,
-  Filter,
-  ArrowUpRight,
-  FileText,
-  Calendar,
-  Scale,
-  Download,
-  AlertCircle,
-  Image,
+  UserPlus,
+  Building2,
+  Send,
   Upload,
+  Image as ImageIcon,
   Eye,
-  X,
-  Send
+  Trash2,
+  ZoomIn,
 } from 'lucide-react';
+import { compressImageFileToDataUrl } from '../../utils/imageUtils';
 import {
-  calculateNetWeight,
-  calculateFineWeight,
-  calculateMakingAmount,
-  calculateOrderItemTotal,
+  CustomerRecord,
+  Karagir,
+  KaragirAssignment,
+  NewOrderBookingRecord,
+  StockItem,
+  Vendor,
+} from '../../types/erp';
+import { useTheme } from '../../context/ThemeContext';
+import {
+  SHOWROOM_STATE,
   calculateTaxes,
   formatCurrency,
   formatWeight,
-  roundTo
+  isInterStateSupply,
+  roundTo,
 } from '../../utils/calculations';
-import { ColumnSettingsModal } from '../common/ColumnSettingsModal';
-import { FieldHelpModal } from '../common/FieldHelpModal';
-import { PrintVoucherModal } from '../common/PrintVoucherModal';
-import { WhatsAppShareModal } from '../common/WhatsAppShareModal';
-import { AssignKaragirModal, DEFAULT_KARAGIRS, JEWELLERY_SAMPLE_PRESETS } from '../common/AssignKaragirModal';
-import { KaragirJobCardModal } from '../common/KaragirJobCardModal';
+import {
+  buildKaragirOrderWhatsAppUrl,
+  buildPartnerPortalLink,
+} from '../../utils/partnerLinks';
+import { AssignKaragirModal } from '../common/AssignKaragirModal';
 import { ReceiveKaragirModal } from '../common/ReceiveKaragirModal';
-import { useTheme } from '../../context/ThemeContext';
+import { QuickAddCustomerModal } from '../common/QuickAddCustomerModal';
+import { SmartAutocompleteInput } from '../common/SmartAutocompleteInput';
+import { buildCustomerOptions, buildGlobalItemOptions } from '../../utils/autocompleteHelpers';
+import { allocateNextDocNumber } from '../../utils/sequenceEngine';
+import { resolveActiveTenantId } from '../../utils/tenantEngine';
+import { BranchInfo } from '../../types/erp';
 
-interface NewOrderBookingViewProps {
+export interface NewOrderBookingViewProps {
   orders: NewOrderBookingRecord[];
   onSaveOrder: (order: NewOrderBookingRecord) => void;
-  onDeleteOrder: (id: string) => void;
+  onDeleteOrder?: (id: string) => void;
+  karagirs: Karagir[];
+  onSaveKaragir: (k: Karagir) => void;
+  vendors?: Vendor[];
+  customers?: CustomerRecord[];
+  stockItems?: StockItem[];
+  onSaveCustomer?: (c: CustomerRecord) => void;
+  preselectedCustomer?: CustomerRecord | null;
+  onReceiveFinishedOrder?: (order: NewOrderBookingRecord, addToStock: boolean) => void;
+  onConvertOrderToSale?: (order: NewOrderBookingRecord) => void;
   onClose: () => void;
   goldRate: number;
-  karagirs?: Karagir[];
-  onSaveKaragir?: (karagir: Karagir) => void;
+  branches?: BranchInfo[];
+  activeBranchId?: string;
+  tenantId?: string;
 }
 
-const DEFAULT_ORDER_COLUMNS: ColumnSetting[] = [
-  { id: 'trans_type', label: 'TransType', visible: true, width: 100, order: 0 },
-  { id: 'item_name', label: 'Item Name', visible: true, width: 220, order: 1 },
-  { id: 'qty', label: 'QTY', visible: true, width: 60, order: 2 },
-  { id: 'gross_wt', label: 'GrossWt', visible: true, width: 90, order: 3 },
-  { id: 'black_beats', label: 'Black.Beats', visible: true, width: 90, order: 4 },
-  { id: 'stone_wt', label: 'StoneWt', visible: true, width: 85, order: 5 },
-  { id: 'net_wt', label: 'NetWt', visible: true, width: 90, order: 6 },
-  { id: 'purity', label: 'Purity', visible: true, width: 75, order: 7 },
-  { id: 'mkg_per_gm', label: 'Mkg/Gm', visible: true, width: 85, order: 8 },
-  { id: 'mkg_amt', label: 'MkgAmt', visible: true, width: 95, order: 9 },
-  { id: 'hallm_charges', label: 'HallM.Charges', visible: true, width: 95, order: 10 },
-  { id: 'item_amt', label: 'Total.Amt', visible: true, width: 110, order: 11 },
+const INDIAN_STATES = [
+  'Maharashtra (27)',
+  'Gujarat (24)',
+  'Karnataka (29)',
+  'Delhi (07)',
+  'Rajasthan (08)',
+  'Tamil Nadu (33)',
+  'Telangana (36)',
+  'West Bengal (19)',
+];
+
+const METAL_PRESETS = [
+  { label: '22K Gold (916)', category: 'Gold', purity: 91.6 },
+  { label: '18K Gold (750)', category: 'Gold', purity: 75.0 },
+  { label: '24K Pure Gold', category: 'Bullion', purity: 99.9 },
+  { label: '999 Silver', category: 'Silver', purity: 99.9 },
 ];
 
 export const NewOrderBookingView: React.FC<NewOrderBookingViewProps> = ({
   orders,
   onSaveOrder,
-  onDeleteOrder,
-  onClose,
-  goldRate,
-  karagirs = INITIAL_KARAGIRS,
+  karagirs,
   onSaveKaragir,
+  vendors = [],
+  customers = [],
+  stockItems = [],
+  onSaveCustomer,
+  preselectedCustomer = null,
+  onReceiveFinishedOrder,
+  onConvertOrderToSale,
+  goldRate,
+  branches = [],
+  activeBranchId,
+  tenantId,
 }) => {
-  const { currentTheme, isDark, computedTokens } = useTheme();
-  const [activeTab, setActiveTab] = useState<NewOrderTab>('new_order_booking');
-  const [selectedOrderId, setSelectedOrderId] = useState<string | null>(orders[0]?.id || null);
-  const [orderColumns, setOrderColumns] = useState<ColumnSetting[]>(DEFAULT_ORDER_COLUMNS);
-  const [showAdvancedKyc, setShowAdvancedKyc] = useState(false);
+  const { isDark } = useTheme();
+  const effectiveTenantId = tenantId || resolveActiveTenantId();
+  const effectiveBranchId =
+    activeBranchId && activeBranchId !== 'all'
+      ? activeBranchId
+      : branches[0]?.id
+        ? String(branches[0].id)
+        : 'mumbai';
+  const base22kRate = goldRate > 0 ? (goldRate > 11200 ? Math.round(goldRate * 0.916) : goldRate) : 10736;
+
+  const customerSearchOptions = useMemo(() => buildCustomerOptions(customers), [customers]);
+  const itemSearchOptions = useMemo(() => buildGlobalItemOptions(stockItems, base22kRate), [stockItems, base22kRate]);
+  const [customerSearchText, setCustomerSearchText] = useState(
+    preselectedCustomer ? `${preselectedCustomer.customer_name} (${preselectedCustomer.phone})` : ''
+  );
+
+  const [activeTab, setActiveTab] = useState<'book' | 'queue' | 'ready' | 'history'>('book');
+  const [searchQuery, setSearchQuery] = useState('');
+
+  // Required order booking fields
+  const [selectedCustomerId, setSelectedCustomerId] = useState<string>(preselectedCustomer?.id || '');
+  const [customerName, setCustomerName] = useState(preselectedCustomer?.customer_name || '');
+  const [customerPhone, setCustomerPhone] = useState(preselectedCustomer?.phone || '');
+  const [supplyState, setSupplyState] = useState(preselectedCustomer?.state || SHOWROOM_STATE);
+  const [deliveryDate, setDeliveryDate] = useState(() => {
+    const d = new Date();
+    d.setDate(d.getDate() + 14);
+    return d.toISOString().split('T')[0];
+  });
+  const [itemDescription, setItemDescription] = useState('');
+  const [presetLabel, setPresetLabel] = useState('22K Gold (916)');
+  const [orderQty, setOrderQty] = useState(1);
+  const [estWeightG, setEstWeightG] = useState('');
+  const [makingCharges, setMakingCharges] = useState('');
+  const [advanceCash, setAdvanceCash] = useState('');
+  const [advanceBank, setAdvanceBank] = useState('');
+
+  // Optional collapsed block
+  const [showOptional, setShowOptional] = useState(false);
+  const [oldGoldWt, setOldGoldWt] = useState('');
+  const [oldGoldVal, setOldGoldVal] = useState('');
+  const [stoneCharges, setStoneCharges] = useState('');
+  const [designNotes, setDesignNotes] = useState('');
+  const [orderDesignPhotos, setOrderDesignPhotos] = useState<string[]>([]);
+  const [isTaxExempt, setIsTaxExempt] = useState(false);
 
   // Modals
-  const [showColumnSettings, setShowColumnSettings] = useState(false);
-  const [showHelp, setShowHelp] = useState(false);
-  const [showPrint, setShowPrint] = useState(false);
-  const [showWhatsApp, setShowWhatsApp] = useState(false);
+  const [assignModalOrder, setAssignModalOrder] = useState<NewOrderBookingRecord | null>(null);
+  const [receiveModalOrder, setReceiveModalOrder] = useState<NewOrderBookingRecord | null>(null);
+  const [detailsModalOrderId, setDetailsModalOrderId] = useState<string | null>(null);
+  const [enlargedImageUrl, setEnlargedImageUrl] = useState<string | null>(null);
+  const [showQuickCustomer, setShowQuickCustomer] = useState(false);
 
-  // Karagir Modals & State
-  const [showAssignModal, setShowAssignModal] = useState(false);
-  const [showJobCardModal, setShowJobCardModal] = useState(false);
-  const [showReceiveModal, setShowReceiveModal] = useState(false);
-  const [modalTargetOrder, setModalTargetOrder] = useState<NewOrderBookingRecord | null>(null);
-  const [activeJobAssignment, setActiveJobAssignment] = useState<KaragirAssignment | undefined>(undefined);
-
-  // Design Photo State & Enlarged Preview
-  const [designPhoto, setDesignPhoto] = useState<string>(
-    orders[0]?.design_photo ||
-    orders[0]?.header?.design_photo ||
-    orders[0]?.items[0]?.image_url ||
-    JEWELLERY_SAMPLE_PRESETS[0].url
+  const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; text: string } | null>(
+    null
   );
-  const [enlargedPhotoUrl, setEnlargedPhotoUrl] = useState<string | null>(null);
 
-  // Sub-tabs Filter & Search
-  const [filterKaragir, setFilterKaragir] = useState<string>('all');
-  const [searchOrderQuery, setSearchOrderQuery] = useState<string>('');
-  const [filterStatus, setFilterStatus] = useState<string>('all');
+  useEffect(() => {
+    if (preselectedCustomer) {
+      setSelectedCustomerId(preselectedCustomer.id);
+      setCustomerName(preselectedCustomer.customer_name);
+      setCustomerPhone(preselectedCustomer.phone);
+      setSupplyState(preselectedCustomer.state || SHOWROOM_STATE);
+      setCustomerSearchText(`${preselectedCustomer.customer_name} (${preselectedCustomer.phone})`);
+      setActiveTab('book');
+    }
+  }, [preselectedCustomer]);
 
-  // Quick Issue Metal Drawer (Tab 3)
-  const [showQuickIssueModal, setShowQuickIssueModal] = useState(false);
-  const [quickIssueMetalType, setQuickIssueMetalType] = useState('24K Pure Gold Granules (999)');
-  const [quickIssueKaragir, setQuickIssueKaragir] = useState(DEFAULT_KARAGIRS[0].name);
-  const [quickIssueGrossWt, setQuickIssueGrossWt] = useState<number>(50.0);
-  const [quickIssuePurity, setQuickIssuePurity] = useState<number>(99.9);
+  const activePreset = useMemo(
+    () => METAL_PRESETS.find((m) => m.label === presetLabel) || METAL_PRESETS[0],
+    [presetLabel]
+  );
 
-  // Header State (Spec #21)
-  const [header, setHeader] = useState<NewOrderHeader>({
-    customer_n: '',
-    address: '',
-    ph_no: '',
-    remark: '',
-    area: '',
-    aadhar_no: '',
-    pan_card: '',
-    bill_type: 'Order',
-    n5: 'N5',
-    bill_date: new Date().toISOString().split('T')[0],
-    delivery_date: new Date(Date.now() + 14 * 86400000).toISOString().split('T')[0],
-    manual_no: '',
-    state: 'Maharashtra (27)',
-    salesman: 'Sanjay Verma',
-    gst_not_required: false,
-    close_order: false,
-    design_photo: orders[0]?.design_photo || JEWELLERY_SAMPLE_PRESETS[0].url,
-  });
+  const activeRatePerGm = useMemo(() => {
+    if (activePreset.category === 'Silver') return 138;
+    if (activePreset.purity >= 99) return Math.round(base22kRate / 0.916);
+    if (activePreset.purity === 75) return Math.round(base22kRate * 0.82);
+    return base22kRate;
+  }, [activePreset, base22kRate]);
 
-  // Items State (Spec #22)
-  const [items, setItems] = useState<NewOrderItem[]>([
-    {
-      id: 'it-1',
-      trans_type: 'Order',
-      item_name: '22K Gold Traditional Mangalsutra',
-      description: 'Floral Vati with 2-line black beads and CZ stones',
-      qty: 1,
-      gross_wt: 28.500,
-      black_beats: 3.200,
-      stone_wt: 0.800,
-      stone_amt: 2500,
-      net_wt: 24.500,
-      purity: 91.6,
-      mkg_per_gm: 450,
-      mkg_amt: 11025,
-      hallm_charges: 45,
-      making_pct: 0,
-      item_amt: 184545,
-      image_url: orders[0]?.design_photo || JEWELLERY_SAMPLE_PRESETS[0].url,
-    },
+  const isInterState = useMemo(
+    () => isInterStateSupply(supplyState, SHOWROOM_STATE),
+    [supplyState]
+  );
+
+  const estimateSummary = useMemo(() => {
+    const wt = Math.max(0, parseFloat(estWeightG) || 0);
+    const making = Math.max(0, parseFloat(makingCharges) || 0);
+    const stone = Math.max(0, parseFloat(stoneCharges) || 0);
+    const metalVal = roundTo(wt * activeRatePerGm, 2);
+    const taxable = roundTo(metalVal + making + stone, 2);
+    const taxes = calculateTaxes(
+      taxable,
+      isTaxExempt,
+      isTaxExempt ? 0 : 3.0,
+      0,
+      0,
+      isInterState
+    );
+    const grandTotal = Math.round(taxable + taxes.gstAmt);
+    const cashAdv = Math.max(0, parseFloat(advanceCash) || 0);
+    const bankAdv = Math.max(0, parseFloat(advanceBank) || 0);
+    const urdAdv = Math.max(0, parseFloat(oldGoldVal) || 0);
+    const totalAdvance = roundTo(cashAdv + bankAdv + urdAdv, 2);
+    const balanceDue = roundTo(Math.max(0, grandTotal - totalAdvance), 2);
+    return {
+      wt,
+      metalVal,
+      making,
+      stone,
+      taxable,
+      taxes,
+      grandTotal,
+      cashAdv,
+      bankAdv,
+      urdAdv,
+      totalAdvance,
+      balanceDue,
+    };
+  }, [
+    estWeightG,
+    makingCharges,
+    stoneCharges,
+    activeRatePerGm,
+    isTaxExempt,
+    isInterState,
+    advanceCash,
+    advanceBank,
+    oldGoldVal,
   ]);
 
-  // Payment State (Spec #23)
-  const [payment, setPayment] = useState<NewOrderPayment>({
-    left_payment_type: 'UPI Transfer',
-    left_amount: 30000,
-    left_bank_name: 'HDFC Current Account',
-    left_voucher_no: 'UPI-9821033',
-    left_cheque_date: new Date().toISOString().split('T')[0],
-
-    cash_received: 20000,
-    cash_payment_type: 'Cash Deposit',
-    cash_amount: 20000,
-    cash_bank_name: 'Cash Drawer',
-    cash_cheque_no: '',
-    cash_cheque_date: '',
-
-    gst_pct: 3.0,
-    hgst_pct: 1.5,
-    mgst_pct: 1.5,
-    gst_amt: 5536.35,
-    hgst_amt: 2768.18,
-    mgst_amt: 2768.18,
-
-    advance_amt: 50000,
-    other_amt: 0,
-    urd_bill_no: 'URD-2026-012',
-    bank_amt: 30000,
-
-    amount: 184545,
-    bill_discount: 1045,
-    total_discount: 1045,
-    purchase_amt: 25000,
-    cash_final_amount: 20000,
-    balance_amount: 114000,
-    manual_urd_amt: 25000,
-  });
-
-  // Load selected order
-  useEffect(() => {
-    if (selectedOrderId) {
-      const ord = orders.find((o) => o.id === selectedOrderId);
-      if (ord) {
-        setHeader({ ...ord.header });
-        setItems([...ord.items]);
-        setPayment({ ...ord.payment });
-        setDesignPhoto(
-          ord.design_photo ||
-          ord.header?.design_photo ||
-          ord.karagir_assignment?.design_photo ||
-          ord.items[0]?.image_url ||
-          ''
-        );
-      }
-    }
-  }, [selectedOrderId, orders]);
-
-  // Photo upload handler
-  const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (file) {
-      const reader = new FileReader();
-      reader.onloadend = () => {
-        if (typeof reader.result === 'string') {
-          const photoUrl = reader.result;
-          setDesignPhoto(photoUrl);
-          setHeader((prev) => ({ ...prev, design_photo: photoUrl }));
-          if (items.length > 0) {
-            const updatedItems = [...items];
-            updatedItems[0] = { ...updatedItems[0], image_url: photoUrl };
-            setItems(updatedItems);
-          }
-        }
-      };
-      reader.readAsDataURL(file);
-    }
+  const handleQuickCustomerSaved = (cust: CustomerRecord) => {
+    onSaveCustomer?.(cust);
+    setSelectedCustomerId(cust.id);
+    setCustomerName(cust.customer_name);
+    setCustomerPhone(cust.phone);
+    setSupplyState(cust.state || SHOWROOM_STATE);
+    setCustomerSearchText(`${cust.customer_name} (${cust.phone})`);
+    setFeedback({
+      type: 'success',
+      text: `Customer "${cust.customer_name}" (${cust.customer_code}) saved to Customer Master DB & selected.`,
+    });
   };
 
-  // Recalculate line items
-  const updateItem = (index: number, field: keyof NewOrderItem, value: any) => {
-    const updated = [...items];
-    const item = { ...updated[index], [field]: value };
-
-    // Net Wt = GrossWt - Black.Beats - StoneWt
-    const net = calculateNetWeight(item.gross_wt, item.black_beats, item.stone_wt);
-    item.net_wt = net;
-
-    // Making Amt
-    const mkg = calculateMakingAmount(item.net_wt, item.mkg_per_gm, goldRate, item.making_pct);
-    item.mkg_amt = mkg;
-
-    // Line amount
-    item.item_amt = calculateOrderItemTotal(
-      item.net_wt,
-      goldRate,
-      item.stone_amt,
-      item.mkg_amt,
-      item.hallm_charges
-    );
-
-    updated[index] = item;
-    setItems(updated);
-  };
-
-  const addItemRow = () => {
-    const newItem: NewOrderItem = {
-      id: `it-${Date.now()}`,
-      trans_type: 'Order',
-      item_name: '22K Gold Custom Ornament',
-      description: '',
-      qty: 1,
-      gross_wt: 10.000,
-      black_beats: 0,
-      stone_wt: 0,
-      stone_amt: 0,
-      net_wt: 10.000,
-      purity: 91.6,
-      mkg_per_gm: 400,
-      mkg_amt: 4000,
-      hallm_charges: 45,
-      making_pct: 0,
-      item_amt: calculateOrderItemTotal(10.0, goldRate, 0, 4000, 45),
-      image_url: designPhoto,
-    };
-    setItems([...items, newItem]);
-  };
-
-  const removeItemRow = (index: number) => {
-    if (items.length <= 1) return;
-    setItems(items.filter((_, idx) => idx !== index));
-  };
-
-  // Recalculate totals automatically
-  useEffect(() => {
-    const totalItemAmt = items.reduce((sum, it) => sum + (it.item_amt || 0), 0);
-    const taxes = calculateTaxes(totalItemAmt, header.gst_not_required, payment.gst_pct);
-
-    const totalDisc = payment.bill_discount || 0;
-    const effectiveAdvances = (payment.advance_amt || 0) + (payment.purchase_amt || 0);
-    const netBill = totalItemAmt + taxes.gstAmt + (payment.other_amt || 0) - totalDisc;
-    const balance = Math.max(0, roundTo(netBill - effectiveAdvances, 2));
-
-    setPayment((prev) => ({
-      ...prev,
-      amount: roundTo(totalItemAmt, 2),
-      gst_amt: taxes.gstAmt,
-      hgst_amt: taxes.hgstAmt,
-      mgst_amt: taxes.mgstAmt,
-      total_discount: totalDisc,
-      balance_amount: balance,
-    }));
-  }, [items, header.gst_not_required, payment.bill_discount, payment.advance_amt, payment.purchase_amt, payment.other_amt]);
-
-  const handleSave = () => {
-    if (!header.customer_n.trim()) {
-      alert('Please enter Customer Name');
+  const handleBookOrder = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (
+      !customerName.trim() ||
+      !customerPhone.trim() ||
+      !itemDescription.trim() ||
+      estimateSummary.wt <= 0
+    ) {
+      setFeedback({
+        type: 'error',
+        text: 'Customer Name, Phone, Ornament Description & Est. Weight > 0 are required.',
+      });
       return;
     }
-    const updatedItems = items.map((it, idx) =>
-      idx === 0 && !it.image_url && designPhoto ? { ...it, image_url: designPhoto } : it
-    );
-    const updatedHeader = {
-      ...header,
-      design_photo: designPhoto || header.design_photo,
-    };
 
-    const existingOrd = selectedOrderId ? orders.find((o) => o.id === selectedOrderId) : null;
-    const orderRecord: NewOrderBookingRecord = {
-      id: selectedOrderId || `ord-${Date.now()}`,
-      order_no: selectedOrderId
-        ? existingOrd?.order_no || `ORD-${Date.now()}`
-        : `ORD-2026-${String(orders.length + 1).padStart(3, '0')}`,
-      header: updatedHeader,
-      items: updatedItems,
-      payment,
-      status: existingOrd?.status || 'Booked',
-      assigned_karagir: existingOrd?.assigned_karagir,
-      karagir_issue_date: existingOrd?.karagir_issue_date,
-      karagir_delivery_date: existingOrd?.karagir_delivery_date,
-      karagir_assignment: existingOrd?.karagir_assignment
-        ? {
-            ...existingOrd.karagir_assignment,
-            design_photo: designPhoto || existingOrd.karagir_assignment.design_photo,
-          }
-        : undefined,
-      design_photo: designPhoto || undefined,
-      created_at: existingOrd?.created_at || new Date().toISOString(),
-    };
-    onSaveOrder(orderRecord);
-    setSelectedOrderId(orderRecord.id);
-    alert(`Order ${orderRecord.order_no} booked successfully!`);
-  };
-
-  const handleNewOrder = () => {
-    setSelectedOrderId(null);
-    setDesignPhoto('');
-    setHeader({
-      customer_n: '',
-      address: '',
-      ph_no: '',
-      remark: '',
-      area: '',
-      aadhar_no: '',
-      pan_card: '',
-      bill_type: 'Order',
-      n5: 'N5',
-      bill_date: new Date().toISOString().split('T')[0],
-      delivery_date: new Date(Date.now() + 14 * 86400000).toISOString().split('T')[0],
-      manual_no: '',
-      state: 'Maharashtra (27)',
-      salesman: 'Sanjay Verma',
-      gst_not_required: false,
-      close_order: false,
-      design_photo: '',
+    const today = new Date().toISOString().split('T')[0];
+    const mkgPerGm = estimateSummary.wt > 0 ? roundTo(estimateSummary.making / estimateSummary.wt, 2) : 0;
+    const allocatedOrder = allocateNextDocNumber({
+      tenantId: effectiveTenantId,
+      branchId: effectiveBranchId,
+      branches,
+      docType: 'ORDER',
+      dateStr: today,
+      existingNumbers: orders.map((o) => o.order_no),
     });
-    setItems([
-      {
-        id: `it-${Date.now()}`,
-        trans_type: 'Order',
-        item_name: '',
-        description: '',
-        qty: 1,
-        gross_wt: 0,
-        black_beats: 0,
-        stone_wt: 0,
-        stone_amt: 0,
-        net_wt: 0,
-        purity: 91.6,
-        mkg_per_gm: 400,
-        mkg_amt: 0,
-        hallm_charges: 45,
-        making_pct: 0,
-        item_amt: 0,
-        image_url: '',
+
+    const order: NewOrderBookingRecord = {
+      id: `ord-${Date.now()}`,
+      order_no: allocatedOrder.formattedNo,
+      branch_id: effectiveBranchId,
+      header: {
+        customer_n: customerName.trim(),
+        address: '',
+        ph_no: customerPhone.trim(),
+        remark: designNotes.trim(),
+        area: '',
+        aadhar_no: '',
+        pan_card: '',
+        bill_type: isTaxExempt ? 'Estimate' : 'Order',
+        n5: activePreset.category,
+        bill_date: today,
+        delivery_date: deliveryDate,
+        manual_no: '',
+        state: supplyState,
+        salesman: 'Sagar Wadkar (Owner)',
+        gst_not_required: isTaxExempt,
+        close_order: false,
+        design_photo: orderDesignPhotos[0] || undefined,
       },
-    ]);
+      items: [
+        {
+          id: `ord-it-${Date.now()}`,
+          trans_type: 'Custom Order',
+          item_name: itemDescription.trim(),
+          description: `${activePreset.label} custom order`,
+          qty: Math.max(1, orderQty || 1),
+          gross_wt: estimateSummary.wt,
+          black_beats: 0,
+          stone_wt: 0,
+          stone_amt: estimateSummary.stone,
+          net_wt: estimateSummary.wt,
+          purity: activePreset.purity,
+          mkg_per_gm: mkgPerGm,
+          mkg_amt: estimateSummary.making,
+          hallm_charges: 45,
+          making_pct: 0,
+          item_amt: estimateSummary.taxable,
+          image_url: orderDesignPhotos[0] || undefined,
+        },
+      ],
+      design_photo: orderDesignPhotos[0] || undefined,
+      design_photos: orderDesignPhotos.length > 0 ? orderDesignPhotos : undefined,
+      payment: {
+        left_payment_type:
+          estimateSummary.bankAdv > 0
+            ? 'Bank / UPI'
+            : estimateSummary.cashAdv > 0
+              ? 'Cash'
+              : 'None',
+        left_amount: estimateSummary.cashAdv + estimateSummary.bankAdv,
+        cash_received: estimateSummary.cashAdv,
+        cash_amount: estimateSummary.cashAdv,
+        bank_amt: estimateSummary.bankAdv,
+        old_gold_net_wt: parseFloat(oldGoldWt) || 0,
+        old_gold_amt: estimateSummary.urdAdv,
+        total_amount: estimateSummary.grandTotal,
+        discount: 0,
+        balance_due: estimateSummary.balanceDue,
+        gst_pct: isInterState ? 0 : estimateSummary.taxes.cgstPct,
+        hgst_pct: isInterState ? 0 : estimateSummary.taxes.sgstPct,
+        mgst_pct: isInterState ? estimateSummary.taxes.igstPct : 0,
+        gst_amt: estimateSummary.taxes.gstAmt,
+        hgst_amt: estimateSummary.taxes.sgstAmt,
+        mgst_amt: estimateSummary.taxes.igstAmt,
+        advance_amt: estimateSummary.cashAdv + estimateSummary.bankAdv,
+        other_amt: 0,
+        amount: estimateSummary.taxable,
+        bill_discount: 0,
+        purchase_amt: estimateSummary.urdAdv,
+        balance_amount: estimateSummary.balanceDue,
+      },
+      status: 'Pending',
+      created_at: new Date().toISOString(),
+    };
+
+    onSaveOrder(order);
+    setFeedback({
+      type: 'success',
+      text: `Order ${order.order_no} booked (Est. ${formatCurrency(
+        estimateSummary.grandTotal
+      )}, Advance ${formatCurrency(estimateSummary.totalAdvance)}). Now assign it to a Vendor or Karagir!`,
+    });
+    setItemDescription('');
+    setOrderQty(1);
+    setEstWeightG('');
+    setMakingCharges('');
+    setAdvanceCash('');
+    setAdvanceBank('');
+    setOldGoldWt('');
+    setOldGoldVal('');
+    setStoneCharges('');
+    setDesignNotes('');
+    setOrderDesignPhotos([]);
+    setActiveTab('queue');
   };
 
-  const currentSelectedOrder = selectedOrderId ? orders.find((o) => o.id === selectedOrderId) : null;
+  const getOrderAllImages = (ord: NewOrderBookingRecord): string[] => {
+    const raw: Array<string | undefined> = [
+      ord.design_photo,
+      ...(ord.design_photos || []),
+      ord.karagir_assignment?.design_photo,
+      ord.header?.design_photo,
+      ...(ord.items || []).map((i) => i.image_url),
+    ];
+    const seen = new Set<string>();
+    const out: string[] = [];
+    raw.forEach((src) => {
+      const clean = (src || '').trim();
+      if (clean && !seen.has(clean)) {
+        seen.add(clean);
+        out.push(clean);
+      }
+    });
+    return out;
+  };
 
-  const handleOpenAssign = (order?: NewOrderBookingRecord | null) => {
-    if (order) {
-      const enrichedOrder = {
-        ...order,
-        design_photo: order.design_photo || order.header?.design_photo || designPhoto,
-      };
-      setModalTargetOrder(enrichedOrder);
-      setShowAssignModal(true);
-    } else {
-      const activeRecord: NewOrderBookingRecord = {
-        id: selectedOrderId || `ord-${Date.now()}`,
-        order_no: selectedOrderId
-          ? orders.find((o) => o.id === selectedOrderId)?.order_no || `ORD-${Date.now()}`
-          : `ORD-2026-${String(orders.length + 1).padStart(3, '0')}`,
-        header: { ...header, design_photo: designPhoto || header.design_photo },
-        items,
-        payment,
-        design_photo: designPhoto,
-        status: 'Booked',
-        created_at: new Date().toISOString(),
-      };
-      setModalTargetOrder(activeRecord);
-      setShowAssignModal(true);
+  const handleUploadImagesToOrder = async (
+    orderId: string,
+    fileList: FileList | null
+  ) => {
+    if (!fileList || fileList.length === 0) return;
+    const target = orders.find((o) => o.id === orderId);
+    if (!target) return;
+    const existing = getOrderAllImages(target);
+    const added: string[] = [];
+    for (let i = 0; i < fileList.length; i += 1) {
+      try {
+        const compressed = await compressImageFileToDataUrl(fileList[i], 900, 0.82);
+        added.push(compressed);
+      } catch {}
     }
+    if (added.length === 0) return;
+    const nextPhotos = Array.from(new Set([...existing, ...added]));
+    const updated: NewOrderBookingRecord = {
+      ...target,
+      design_photo: nextPhotos[0],
+      design_photos: nextPhotos,
+      header: { ...target.header, design_photo: nextPhotos[0] },
+      items: target.items.map((it, idx) =>
+        idx === 0 ? { ...it, image_url: nextPhotos[0] } : it
+      ),
+      karagir_assignment: target.karagir_assignment
+        ? { ...target.karagir_assignment, design_photo: nextPhotos[0] }
+        : undefined,
+    };
+    onSaveOrder(updated);
+    setFeedback({
+      type: 'success',
+      text: `Attached ${added.length} design photo(s) to Order ${target.order_no}${
+        target.assigned_karagir ? ` — now visible to assigned Karagir (${target.assigned_karagir})` : ''
+      }.`,
+    });
   };
 
-  const handleAssignKaragir = (orderId: string, assignment: KaragirAssignment) => {
-    const existingOrder = orders.find((o) => o.id === orderId);
-    const photo = assignment.design_photo || designPhoto || existingOrder?.design_photo;
-    const updatedOrder: NewOrderBookingRecord = existingOrder
-      ? {
-          ...existingOrder,
-          assigned_karagir: assignment.karagir_name,
-          karagir_issue_date: assignment.assigned_date,
-          karagir_delivery_date: assignment.promised_date,
-          karagir_assignment: assignment,
-          design_photo: photo,
-          status: 'In Workshop',
-        }
-      : {
-          id: orderId,
-          order_no: `ORD-2026-${String(orders.length + 1).padStart(3, '0')}`,
-          header: { ...header, design_photo: photo },
-          items,
-          payment,
-          assigned_karagir: assignment.karagir_name,
-          karagir_issue_date: assignment.assigned_date,
-          karagir_delivery_date: assignment.promised_date,
-          karagir_assignment: assignment,
-          design_photo: photo,
-          status: 'In Workshop',
-          created_at: new Date().toISOString(),
-        };
-
-    onSaveOrder(updatedOrder);
-    setSelectedOrderId(updatedOrder.id);
-    if (photo) setDesignPhoto(photo);
+  const handleRemoveImageFromOrder = (orderId: string, photoToRemove: string) => {
+    const target = orders.find((o) => o.id === orderId);
+    if (!target) return;
+    const nextPhotos = getOrderAllImages(target).filter((p) => p !== photoToRemove);
+    const primary = nextPhotos[0];
+    const updated: NewOrderBookingRecord = {
+      ...target,
+      design_photo: primary,
+      design_photos: nextPhotos,
+      header: { ...target.header, design_photo: primary },
+      items: target.items.map((it) =>
+        it.image_url === photoToRemove ? { ...it, image_url: primary } : it
+      ),
+      karagir_assignment: target.karagir_assignment
+        ? { ...target.karagir_assignment, design_photo: primary }
+        : undefined,
+    };
+    onSaveOrder(updated);
   };
 
-  const handleOpenJobCard = (order: NewOrderBookingRecord, assignment?: KaragirAssignment) => {
-    setModalTargetOrder(order);
-    setActiveJobAssignment(assignment || order.karagir_assignment);
-    setShowJobCardModal(true);
+  const handleAssignSubmit = (orderId: string, assignment: KaragirAssignment) => {
+    const target = orders.find((o) => o.id === orderId);
+    if (!target) return;
+    const existingImages = getOrderAllImages(target);
+    const mergedPhotos = assignment.design_photo
+      ? Array.from(new Set([assignment.design_photo, ...existingImages]))
+      : existingImages;
+    const syncedAssignment: KaragirAssignment = {
+      ...assignment,
+      design_photo: assignment.design_photo || mergedPhotos[0],
+    };
+    const updated: NewOrderBookingRecord = {
+      ...target,
+      assigned_karagir: syncedAssignment.karagir_name,
+      karagir_issue_date: syncedAssignment.assigned_date,
+      karagir_delivery_date: syncedAssignment.promised_date,
+      karagir_assignment: syncedAssignment,
+      design_photo: mergedPhotos[0] || target.design_photo,
+      design_photos: mergedPhotos.length > 0 ? mergedPhotos : target.design_photos,
+      status: 'Assigned to Karagir',
+    };
+    onSaveOrder(updated);
+    setAssignModalOrder(null);
+    setFeedback({
+      type: 'success',
+      text: `Order ${updated.order_no} assigned to ${assignment.karagir_name} (${formatWeight(
+        assignment.issued_gross_wt
+      )} metal issued).`,
+    });
   };
 
-  const handleOpenReceive = (order: NewOrderBookingRecord) => {
-    setModalTargetOrder(order);
-    setShowReceiveModal(true);
-  };
-
-  const handleReceiveFromKaragir = (
+  const handleReceiveSubmit = (
     orderId: string,
     receivedData: {
       received_gross_wt: number;
@@ -500,1645 +495,1027 @@ export const NewOrderBookingView: React.FC<NewOrderBookingViewProps> = ({
       making_charges_paid: number;
       received_date: string;
       hallmark_verified: boolean;
+      add_to_stock?: boolean;
     }
   ) => {
     const target = orders.find((o) => o.id === orderId);
     if (!target) return;
+    const netReceived = roundTo(receivedData.received_net_wt, 3);
+    const grossReceived = roundTo(receivedData.received_gross_wt, 3);
+    const updatedItems = target.items.map((it, idx) =>
+      idx === 0
+        ? {
+            ...it,
+            gross_wt: grossReceived,
+            net_wt: netReceived,
+            mkg_amt: receivedData.making_charges_paid || it.mkg_amt,
+            item_amt: roundTo(
+              netReceived * activeRatePerGm +
+                (receivedData.making_charges_paid || it.mkg_amt) +
+                (it.stone_amt || 0) +
+                (it.hallm_charges || 45),
+              2
+            ),
+          }
+        : it
+    );
 
     const updated: NewOrderBookingRecord = {
       ...target,
-      status: 'Received (Ready for Delivery)',
+      items: updatedItems,
       karagir_assignment: target.karagir_assignment
         ? {
             ...target.karagir_assignment,
             status: 'Received',
-            received_gross_wt: receivedData.received_gross_wt,
-            received_net_wt: receivedData.received_net_wt,
-            return_scrap_wt: receivedData.return_scrap_wt,
+            received_gross_wt: grossReceived,
+            received_net_wt: netReceived,
             received_date: receivedData.received_date,
+            return_scrap_wt: receivedData.return_scrap_wt,
           }
         : undefined,
+      status: 'Ready',
     };
+
     onSaveOrder(updated);
-    alert(`Order ${target.order_no} received from Karagir and marked ready for hallmark/delivery!`);
+    onReceiveFinishedOrder?.(updated, receivedData.add_to_stock !== false);
+    setReceiveModalOrder(null);
+    setActiveTab('ready');
+    setFeedback({
+      type: 'success',
+      text: `Order ${updated.order_no} received (${formatWeight(netReceived)} net)${
+        receivedData.add_to_stock !== false ? ' & stocked in Vault' : ''
+      } — ready for POS billing!`,
+    });
   };
 
-  // Direct 1-Click WhatsApp Dispatch to Karagir from Tab 2 Table
-  const handleSendWhatsAppToKaragirFromTable = (ord: NewOrderBookingRecord) => {
-    const asg = ord.karagir_assignment;
-    const targetKaragirName = ord.assigned_karagir || asg?.karagir_name;
-    const matchedProfile = DEFAULT_KARAGIRS.find((k) => k.name === targetKaragirName);
-    const phone = asg?.karagir_phone || matchedProfile?.phone || '9892044556';
+  const filteredOrders = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return orders.filter(
+      (o) =>
+        !q ||
+        o.order_no.toLowerCase().includes(q) ||
+        o.header.customer_n.toLowerCase().includes(q) ||
+        o.header.ph_no.toLowerCase().includes(q) ||
+        o.items.some((it) => it.item_name.toLowerCase().includes(q)) ||
+        (o.assigned_karagir || '').toLowerCase().includes(q)
+    );
+  }, [orders, searchQuery]);
 
-    const cleanPhone = phone.replace(/\D/g, '');
-    const phoneWithCountry = cleanPhone.length === 10 ? `91${cleanPhone}` : cleanPhone;
-    const photo = ord.design_photo || ord.header.design_photo || asg?.design_photo || ord.items[0]?.image_url;
-    const totalNet = ord.items.reduce((s, i) => s + (i.net_wt || 0), 0);
-    const itemsSummary = ord.items
-      .map(
-        (it, idx) =>
-          `${idx + 1}. *${it.item_name}* (Qty: ${it.qty}, Net Wt: ${formatWeight(it.net_wt)}, Purity: ${it.purity}%)`
-      )
-      .join('\n');
+  const queueOrders = filteredOrders.filter(
+    (o) => o.status !== 'Ready' && o.status !== 'Delivered' && o.status !== 'Cancelled'
+  );
+  const readyOrders = filteredOrders.filter((o) => o.status === 'Ready');
+  const historyOrders = filteredOrders.filter(
+    (o) => o.status === 'Delivered' || o.status === 'Cancelled'
+  );
 
-    const message =
-      `*SWARNA JEWELLERS & WORKSHOP - ARTISAN WORK ORDER* 🔨\n` +
-      `----------------------------------------\n` +
-      `*Job Voucher:* ${asg?.voucher_no || `ISS-KARA-${ord.order_no.replace('ORD-', '')}`}\n` +
-      `*Order Ref:* ${ord.order_no}\n` +
-      `*Karagir Name:* ${targetKaragirName || 'Artisan Workshop'}\n` +
-      `*Customer Ref:* ${ord.header.customer_n || 'Showroom Custom'}\n` +
-      `----------------------------------------\n` +
-      `*ORNAMENTS TO MAKE:*\n${itemsSummary}\n` +
-      `*Total Net Wt:* ${formatWeight(totalNet)}\n` +
-      `----------------------------------------\n` +
-      `*RAW BULLION METAL ISSUED:*\n` +
-      `• Metal: ${asg?.issued_metal_type || '24K Pure Gold Granules (999)'}\n` +
-      `• Issued Gross Wt: ${formatWeight(asg?.issued_gross_wt || totalNet + 1.2)}\n` +
-      `• Purity: ${asg?.issued_purity || 99.9}%\n` +
-      `• Fine Metal Wt: ${formatWeight(asg?.issued_fine_wt || (totalNet + 1.2) * 0.999)}\n` +
-      `----------------------------------------\n` +
-      `*MAKING & LABOUR TERMS:*\n` +
-      `• Labour Rate: ₹${asg?.karagir_rate_per_gm || 380}/gm\n` +
-      `• Agreed Labour: ${formatCurrency(asg?.agreed_making_charges || totalNet * 380)}\n` +
-      `• Wastage Tolerance: ${asg?.wastage_pct || 1.5}%\n` +
-      `• *Delivery Deadline:* ${ord.karagir_delivery_date || ord.header.delivery_date}\n` +
-      `----------------------------------------\n` +
-      `*ARTISAN INSTRUCTIONS:*\n` +
-      `"${asg?.special_instructions || 'Strict 916 BIS Hallmark stamping mandatory. Clean joint soldering.'}"\n\n` +
-      (photo ? `*Design Reference Photo:* Attached with this dispatch order.` : '') +
-      `\n\n_Please confirm receipt of metal and delivery schedule._`;
+  // Theme tokens
+  const subSurface = isDark ? 'bg-[#121a2d] border-white/10' : 'bg-slate-50 border-slate-200';
+  const inputCls = isDark
+    ? 'bg-[#081020] border-white/20 text-white placeholder-slate-500 focus:border-rose-500'
+    : 'bg-white border-slate-300 text-slate-900 placeholder-slate-400 focus:border-rose-600';
+  const labelCls = `text-[11px] font-semibold uppercase tracking-wide ${
+    isDark ? 'text-slate-300' : 'text-slate-600'
+  }`;
 
-    const whatsappUrl = `https://wa.me/${phoneWithCountry}?text=${encodeURIComponent(message)}`;
-    window.open(whatsappUrl, '_blank');
-  };
-
-  const tabs: { id: NewOrderTab; label: string }[] = [
-    { id: 'new_order_booking', label: '1. New Order Booking' },
-    { id: 'submit_order_to_karagir', label: '2. Submit to Karagir' },
-    { id: 'issue_material_to_karagir', label: '3. Issue Material' },
-    { id: 'receive_order_from_karagir', label: '4. Receive from Karagir' },
-    { id: 'new_order_sales_invoice', label: '5. Sales Invoice' },
-    { id: 'new_order_report', label: '6. Order Report' },
-    { id: 'advance', label: '7. Advance Ledger' },
-  ];
-
-  return (
-    <div className="space-y-4 animate-in fade-in duration-200">
-      {/* Top Action Toolbar */}
-      <div
-        className={`p-3.5 rounded-xl flex flex-wrap items-center justify-between gap-3 shadow-sm border ${
-          'bg-white border-slate-300 text-slate-800 shadow-xs'
-        }`}
-      >
-        <div className="flex items-center space-x-3">
-          <div
-            className={`p-2 rounded-lg border ${
-              isDark
-                ? 'bg-amber-400/10 text-amber-400 border-amber-400/20'
-                : 'bg-blue-50 text-blue-600 border-slate-300'
+  const renderOrderTable = (rows: NewOrderBookingRecord[], mode: 'queue' | 'ready' | 'history') => (
+    <div className={`rounded-xl border overflow-hidden ${subSurface}`}>
+      <div className="overflow-x-auto">
+        <table className="w-full text-xs text-left">
+          <thead
+            className={`text-[10px] uppercase border-b ${
+              isDark ? 'bg-[#0b1222] border-white/10 text-slate-400' : 'bg-slate-100 border-slate-200'
             }`}
           >
-            <Receipt className="w-5 h-5" />
-          </div>
-          <div>
-            <div className="flex items-center space-x-2">
-              <h1 className={`text-base font-bold ${'text-slate-900'}`}>
-                New Order Booking
-              </h1>
-              <span
-                className={`text-xs px-2 py-0.5 rounded font-mono font-bold border ${
-                  isDark
-                    ? 'bg-amber-400/20 text-amber-300 border-amber-400/30'
-                    : 'bg-blue-100 text-blue-800 border-slate-300'
-                }`}
-              >
-                {selectedOrderId ? orders.find((o) => o.id === selectedOrderId)?.order_no : 'NEW BOOKING'}
-              </span>
-            </div>
-            <p className={`text-xs ${'text-slate-500'}`}>
-              Simplified & sorted order flow. All 45+ fields preserved and accessible.
-            </p>
-          </div>
-        </div>
-
-        {/* Action Buttons & Karagir Status */}
-        <div className="flex items-center space-x-1.5 flex-wrap">
-          {/* Karagir Assignment Action */}
-          <button
-            onClick={() => handleOpenAssign(currentSelectedOrder)}
-            className="flex items-center space-x-1.5 px-3 py-1.5 rounded-lg bg-gradient-to-r from-amber-600 to-yellow-600 hover:from-amber-700 hover:to-yellow-700 text-white text-xs font-bold shadow-xs hover:shadow transition-all cursor-pointer"
-            title="Assign Order to Karagir / Goldsmith (Alt+K)"
-          >
-            <Hammer className="w-3.5 h-3.5 text-amber-200" />
-            <span>Assign Karagir (Alt+K)</span>
-          </button>
-
-          {/* Assigned Karagir Badge */}
-          {currentSelectedOrder?.assigned_karagir && (
-            <div
-              className={`flex items-center space-x-1.5 px-2.5 py-1 rounded-lg border text-xs font-bold ${
-                isDark
-                  ? 'bg-amber-400/10 border-amber-400/30 text-amber-300'
-                  : 'bg-amber-50 border-amber-300 text-amber-900'
-              }`}
-            >
-              <span>🔨 {currentSelectedOrder.assigned_karagir}</span>
-              <button
-                onClick={() => handleOpenJobCard(currentSelectedOrder)}
-                className={`underline text-[10px] ${
-                  isDark ? 'text-amber-300 hover:text-amber-100' : 'text-amber-700 hover:text-amber-950'
-                }`}
-                title="Print Karagir Job Card"
-              >
-                (Job Card)
-              </button>
-              {currentSelectedOrder.status !== 'Received (Ready for Delivery)' && (
-                <button
-                  onClick={() => handleOpenReceive(currentSelectedOrder)}
-                  className="px-1.5 py-0.5 bg-emerald-600 text-white rounded text-[10px] hover:bg-emerald-700 ml-1 font-bold"
-                  title="Receive from Karagir"
-                >
-                  Receive
-                </button>
-              )}
-            </div>
-          )}
-
-          <button
-            onClick={handleNewOrder}
-            className={`flex items-center space-x-1 px-3 py-1.5 rounded-lg text-xs font-bold transition-colors ${
-              isDark
-                ? 'bg-white/10 hover:bg-white/20 text-slate-200 border border-white/10'
-                : 'bg-slate-100 hover:bg-slate-200 text-slate-700'
-            }`}
-          >
-            <Plus className="w-3.5 h-3.5 text-amber-400" />
-            <span>New (Alt+N)</span>
-          </button>
-
-          <button
-            onClick={handleSave}
-            className="flex items-center space-x-1 px-4 py-1.5 rounded-lg bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-700 hover:to-indigo-700 text-white text-xs font-bold shadow transition-all"
-          >
-            <Save className="w-3.5 h-3.5" />
-            <span>Save Order (Alt+S)</span>
-          </button>
-
-          <button
-            onClick={() => setShowPrint(true)}
-            className={`flex items-center space-x-1 px-3 py-1.5 rounded-lg text-xs font-semibold border transition-colors ${
-              isDark
-                ? 'bg-sky-500/10 hover:bg-sky-500/20 text-sky-300 border-sky-500/20'
-                : 'bg-sky-50 hover:bg-sky-100 text-sky-800 border-slate-300'
-            }`}
-          >
-            <Printer className="w-3.5 h-3.5 text-sky-400" />
-            <span>Print Slip</span>
-          </button>
-
-          <button
-            onClick={() => setShowWhatsApp(true)}
-            className={`flex items-center space-x-1 px-3 py-1.5 rounded-lg text-xs font-semibold border transition-colors ${
-              isDark
-                ? 'bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-300 border-emerald-500/20'
-                : 'bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border-emerald-200'
-            }`}
-          >
-            <MessageCircle className="w-3.5 h-3.5 text-emerald-400" />
-            <span>WhatsApp</span>
-          </button>
-
-          <button
-            onClick={() => setShowColumnSettings(true)}
-            className={`flex items-center space-x-1 px-2.5 py-1.5 rounded-lg text-xs font-mono font-bold border ${
-              isDark
-                ? 'bg-white/10 hover:bg-white/20 text-slate-300 border-white/10'
-                : 'bg-slate-100 hover:bg-slate-200 text-slate-700 border-slate-200'
-            }`}
-            title="Gridsetting (GS)"
-          >
-            <Sliders className="w-3.5 h-3.5 text-amber-400" />
-            <span>GS</span>
-          </button>
-
-          <button
-            onClick={() => setShowHelp(true)}
-            className={`flex items-center space-x-1 px-2.5 py-1.5 rounded-lg text-xs font-bold border ${
-              isDark
-                ? 'bg-amber-400/10 border-amber-400/30 text-amber-300 hover:bg-amber-400/20'
-                : 'bg-amber-50 border-amber-300 text-amber-800 hover:bg-amber-100'
-            }`}
-            title="Field Dictionary (H)"
-          >
-            <HelpCircle className="w-3.5 h-3.5" />
-            <span>H</span>
-          </button>
-
-          <button
-            onClick={onClose}
-            className={`p-1.5 ${isDark ? 'text-slate-400 hover:text-white' : 'text-slate-400 hover:text-slate-600'}`}
-          >
-            <XCircle className="w-4 h-4" />
-          </button>
-        </div>
-      </div>
-
-      {/* 7 Workflow Sub-Tabs */}
-      <div
-        className={`flex border-b rounded-t-xl px-2 pt-2 space-x-1 overflow-x-auto scrollbar-none shadow-2xs ${
-          'bg-white border-slate-300 text-slate-800 shadow-xs'
-        }`}
-      >
-        {tabs.map((tab) => (
-          <button
-            key={tab.id}
-            onClick={() => setActiveTab(tab.id)}
-            className={`px-3.5 py-2 rounded-t-lg text-xs font-semibold whitespace-nowrap transition-all ${
-              activeTab === tab.id
-                ? isDark
-                  ? 'bg-white/10 text-amber-400 border-b-2 border-amber-400 font-bold'
-                  : 'bg-blue-50/80 text-blue-700 border-b-2 border-blue-600 font-bold'
-                : isDark
-                ? 'text-slate-400 hover:text-white hover:bg-white/5'
-                : 'text-slate-500 hover:text-slate-800 hover:bg-slate-50'
-            }`}
-          >
-            {tab.label}
-          </button>
-        ))}
-      </div>
-
-      {/* Booking Form Layout */}
-      {activeTab === 'new_order_booking' && (
-        <div className="space-y-4">
-          {/* SECTION 1: SORTED CUSTOMER & ORDER DETAILS */}
-          <div className="bg-white border border-slate-300/80 rounded-xl p-4 shadow-sm space-y-3">
-            <div className="flex items-center justify-between border-b border-slate-100 pb-2">
-              <span className="text-xs font-bold text-blue-900 uppercase tracking-wider flex items-center space-x-1.5">
-                <User className="w-3.5 h-3.5 text-blue-600" />
-                <span>1. Customer & Order Details (Primary Fields)</span>
-              </span>
-
-              <div className="flex items-center space-x-4 text-xs font-semibold">
-                <label className="flex items-center space-x-1.5 cursor-pointer text-slate-700">
-                  <input
-                    type="checkbox"
-                    checked={header.gst_not_required}
-                    onChange={(e) => setHeader({ ...header, gst_not_required: e.target.checked })}
-                    className="rounded border-slate-300 text-blue-600 focus:ring-blue-500 w-4 h-4"
-                  />
-                  <span>GST Not Required</span>
-                </label>
-
-                <label className="flex items-center space-x-1.5 cursor-pointer text-slate-700">
-                  <input
-                    type="checkbox"
-                    checked={header.close_order}
-                    onChange={(e) => setHeader({ ...header, close_order: e.target.checked })}
-                    className="rounded border-slate-300 text-blue-600 focus:ring-blue-500 w-4 h-4"
-                  />
-                  <span>Close Order</span>
-                </label>
-              </div>
-            </div>
-
-            {/* Core Primary Inputs */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-3 text-xs">
-              <div>
-                <label className="block text-[11px] font-bold text-slate-600 mb-1">
-                  Customer N (Name) <span className="text-rose-500">*</span>
-                </label>
-                <input
-                  type="text"
-                  value={header.customer_n}
-                  onChange={(e) => setHeader({ ...header, customer_n: e.target.value })}
-                  placeholder="e.g. Pooja Mehta"
-                  className="w-full px-2.5 py-1.5 bg-slate-50 border border-slate-300 rounded-lg text-slate-900 font-semibold focus:border-blue-500 focus:bg-white focus:outline-none"
-                />
-              </div>
-
-              <div>
-                <label className="block text-[11px] font-bold text-slate-600 mb-1">
-                  Ph.No (Mobile) <span className="text-rose-500">*</span>
-                </label>
-                <input
-                  type="text"
-                  value={header.ph_no}
-                  onChange={(e) => setHeader({ ...header, ph_no: e.target.value })}
-                  placeholder="10-digit mobile number"
-                  className="w-full px-2.5 py-1.5 bg-slate-50 border border-slate-300 rounded-lg text-slate-900 font-mono focus:border-blue-500 focus:bg-white focus:outline-none"
-                />
-              </div>
-
-              <div>
-                <label className="block text-[11px] font-bold text-slate-600 mb-1">Area / Locality</label>
-                <input
-                  type="text"
-                  value={header.area}
-                  onChange={(e) => setHeader({ ...header, area: e.target.value })}
-                  placeholder="e.g. Vile Parle"
-                  className="w-full px-2.5 py-1.5 bg-slate-50 border border-slate-300 rounded-lg text-slate-800 focus:border-blue-500 focus:bg-white focus:outline-none"
-                />
-              </div>
-
-              <div>
-                <label className="block text-[11px] font-bold text-blue-700 mb-1">Delivery Promised Date</label>
-                <input
-                  type="date"
-                  value={header.delivery_date}
-                  onChange={(e) => setHeader({ ...header, delivery_date: e.target.value })}
-                  className="w-full px-2 py-1.5 bg-sky-50 border border-slate-300 rounded-lg text-blue-900 font-mono font-bold focus:border-blue-500 focus:outline-none text-[11px]"
-                />
-              </div>
-            </div>
-
-            {/* Collapsible Accordion for Advanced & Legacy Fields (Spec #21 & #38) */}
-            <div className="pt-2 border-t border-slate-100">
-              <button
-                type="button"
-                onClick={() => setShowAdvancedKyc(!showAdvancedKyc)}
-                className="flex items-center space-x-1 text-xs text-blue-600 font-bold hover:text-blue-800 focus:outline-none cursor-pointer"
-              >
-                {showAdvancedKyc ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
-                <span>
-                  {showAdvancedKyc ? 'Hide Secondary Details' : 'Show More Details (N5, Address, Aadhar, PAN, Manual No, State, Salesman, Remark)'}
-                </span>
-              </button>
-
-              {showAdvancedKyc && (
-                <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-6 gap-3 text-xs mt-3 pt-3 border-t border-dashed border-sky-100 bg-sky-50/40 p-3 rounded-lg animate-in fade-in duration-150">
-                  <div className="col-span-2">
-                    <label className="block text-[10px] font-semibold text-slate-500 mb-1">Address</label>
-                    <input
-                      type="text"
-                      value={header.address}
-                      onChange={(e) => setHeader({ ...header, address: e.target.value })}
-                      placeholder="Dispatch address"
-                      className="w-full px-2 py-1 bg-white border border-slate-300 rounded text-slate-800 text-xs"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="block text-[10px] font-semibold text-slate-500 mb-1">Aadhar No</label>
-                    <input
-                      type="text"
-                      value={header.aadhar_no}
-                      onChange={(e) => setHeader({ ...header, aadhar_no: e.target.value })}
-                      placeholder="Govt KYC"
-                      className="w-full px-2 py-1 bg-white border border-slate-300 rounded text-slate-800 font-mono text-xs"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="block text-[10px] font-semibold text-slate-500 mb-1">Pan Card</label>
-                    <input
-                      type="text"
-                      value={header.pan_card}
-                      onChange={(e) => setHeader({ ...header, pan_card: e.target.value.toUpperCase() })}
-                      placeholder="PAN"
-                      className="w-full px-2 py-1 bg-white border border-slate-300 rounded text-slate-800 font-mono text-xs uppercase"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="block text-[10px] font-bold text-amber-700 mb-1">N5 (Legacy Code)</label>
-                    <input
-                      type="text"
-                      value={header.n5}
-                      onChange={(e) => setHeader({ ...header, n5: e.target.value })}
-                      className="w-full px-2 py-1 bg-white border border-amber-300 rounded text-amber-900 font-mono font-bold text-xs"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="block text-[10px] font-semibold text-slate-500 mb-1">Manual No</label>
-                    <input
-                      type="text"
-                      value={header.manual_no}
-                      onChange={(e) => setHeader({ ...header, manual_no: e.target.value })}
-                      placeholder="Pad ref"
-                      className="w-full px-2 py-1 bg-white border border-slate-300 rounded text-slate-800 font-mono text-xs"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="block text-[10px] font-semibold text-slate-500 mb-1">Bill Date</label>
-                    <input
-                      type="date"
-                      value={header.bill_date}
-                      onChange={(e) => setHeader({ ...header, bill_date: e.target.value })}
-                      className="w-full px-2 py-1 bg-white border border-slate-300 rounded text-slate-800 font-mono text-xs"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="block text-[10px] font-semibold text-slate-500 mb-1">State</label>
-                    <input
-                      type="text"
-                      value={header.state}
-                      onChange={(e) => setHeader({ ...header, state: e.target.value })}
-                      className="w-full px-2 py-1 bg-white border border-slate-300 rounded text-slate-800 text-xs"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="block text-[10px] font-semibold text-slate-500 mb-1">Salesman</label>
-                    <input
-                      type="text"
-                      value={header.salesman}
-                      onChange={(e) => setHeader({ ...header, salesman: e.target.value })}
-                      className="w-full px-2 py-1 bg-white border border-slate-300 rounded text-slate-800 text-xs"
-                    />
-                  </div>
-
-                  <div className="col-span-3">
-                    <label className="block text-[10px] font-semibold text-slate-500 mb-1">Remark</label>
-                    <input
-                      type="text"
-                      value={header.remark}
-                      onChange={(e) => setHeader({ ...header, remark: e.target.value })}
-                      placeholder="Customer special notes"
-                      className="w-full px-2 py-1 bg-white border border-slate-300 rounded text-slate-800 text-xs"
-                    />
-                  </div>
-                </div>
-              )}
-            </div>
-          </div>
-
-          {/* SECTION 1.5: ORNAMENT DESIGN SAMPLE & PHOTO UPLOAD */}
-          <div className="bg-white border border-amber-300/90 rounded-xl p-4 shadow-sm space-y-3">
-            <div className="flex items-center justify-between border-b border-amber-100 pb-2">
-              <span className="text-xs font-bold text-amber-950 uppercase tracking-wider flex items-center space-x-1.5">
-                <Image className="w-4 h-4 text-amber-600" />
-                <span>Customer Design Sample & Photo Upload (Auto-Sent to Karagir WhatsApp)</span>
-              </span>
-              <span className="text-[11px] text-amber-800 font-medium">
-                Embedded on Job Card Slip & Dispatched directly to Karagir WhatsApp
-              </span>
-            </div>
-
-            <div className="flex flex-wrap sm:flex-nowrap items-center gap-4">
-              {/* Photo Thumbnail with Enlarge capability */}
-              <div className="relative group w-24 h-24 sm:w-28 sm:h-28 rounded-xl border-2 border-amber-300 bg-amber-50/50 overflow-hidden shadow-2xs shrink-0 flex items-center justify-center">
-                {designPhoto ? (
-                  <>
-                    <img
-                      src={designPhoto}
-                      alt="Customer Ornament Sample"
-                      className="w-full h-full object-cover"
-                    />
+            <tr>
+              <th className="px-3 py-2.5">Order #</th>
+              <th className="px-3 py-2.5">Customer</th>
+              <th className="px-3 py-2.5">Ornament &amp; Purity</th>
+              <th className="px-3 py-2.5 text-right">Net Wt</th>
+              <th className="px-3 py-2.5 text-center">Design Image</th>
+              <th className="px-3 py-2.5">Assigned To</th>
+              <th className="px-3 py-2.5 text-right">Est. Total</th>
+              <th className="px-3 py-2.5 text-right">Advance</th>
+              <th className="px-3 py-2.5">Status</th>
+              <th className="px-3 py-2.5 text-right">Action</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-slate-500/15">
+            {rows.map((ord) => {
+              const primaryItem = ord.items[0];
+              const totalWt = ord.items.reduce((s, i) => s + (i.net_wt || 0), 0);
+              const totalAmt =
+                ord.payment.total_amount ||
+                ord.items.reduce((s, i) => s + (i.item_amt || 0), 0);
+              const advPaid =
+                (ord.payment.advance_amt || 0) + (ord.payment.purchase_amt || 0);
+              const isVendorAssigned = vendors.some(
+                (v) => v.vendor_name === ord.assigned_karagir
+              );
+              const orderImages = getOrderAllImages(ord);
+              return (
+                <tr key={ord.id}>
+                  <td className="px-3 py-2 font-bold">
                     <button
                       type="button"
-                      onClick={() => setEnlargedPhotoUrl(designPhoto)}
-                      className="absolute inset-0 bg-slate-900/40 text-white opacity-0 group-hover:opacity-100 flex items-center justify-center transition-opacity cursor-pointer"
-                      title="Enlarge Photo"
+                      onClick={() => setDetailsModalOrderId(ord.id)}
+                      className="text-left hover:text-[#d9467e] hover:underline cursor-pointer"
+                      title="Open Order Details & Reference Images"
                     >
-                      <Eye className="w-5 h-5" />
+                      {ord.order_no}
                     </button>
-                  </>
-                ) : (
-                  <div className="text-center p-2 text-slate-400">
-                    <Image className="w-7 h-7 mx-auto mb-1 text-amber-400" />
-                    <span className="text-[10px] font-bold block leading-tight text-amber-800/70">No Picture Attached</span>
-                  </div>
-                )}
-              </div>
-
-              {/* Actions: Upload, Presets, Clear */}
-              <div className="space-y-2.5 flex-1 min-w-[240px]">
-                <div className="flex items-center space-x-2 flex-wrap gap-y-1.5">
-                  <label className="px-3.5 py-1.5 rounded-lg bg-gradient-to-r from-amber-600 to-yellow-600 hover:from-amber-700 hover:to-yellow-700 text-white font-bold text-xs flex items-center space-x-1.5 cursor-pointer shadow-2xs transition-all">
-                    <Upload className="w-3.5 h-3.5" />
-                    <span>Upload Customer Photo / Sketch</span>
-                    <input
-                      type="file"
-                      accept="image/*"
-                      onChange={handleFileUpload}
-                      className="hidden"
-                    />
-                  </label>
-
-                  {designPhoto && (
-                    <>
-                      <button
-                        type="button"
-                        onClick={() => setEnlargedPhotoUrl(designPhoto)}
-                        className="px-2.5 py-1.5 rounded-lg bg-sky-50 hover:bg-sky-100 text-sky-800 border border-slate-300 text-xs font-semibold flex items-center space-x-1 cursor-pointer"
-                      >
-                        <Eye className="w-3.5 h-3.5 text-sky-600" />
-                        <span>Preview</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setDesignPhoto('');
-                          setHeader((prev) => ({ ...prev, design_photo: '' }));
-                        }}
-                        className="px-2.5 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold cursor-pointer"
-                      >
-                        Remove
-                      </button>
-                    </>
-                  )}
-                </div>
-
-                {/* Preset Catalogue Samples */}
-                <div className="space-y-1">
-                  <span className="text-[10.5px] text-slate-500 font-bold block">
-                    Or pick from Design Catalogue Presets:
-                  </span>
-                  <div className="flex flex-wrap gap-1.5">
-                    {JEWELLERY_SAMPLE_PRESETS.map((p, idx) => (
-                      <button
-                        key={idx}
-                        type="button"
-                        onClick={() => {
-                          setDesignPhoto(p.url);
-                          setHeader((prev) => ({ ...prev, design_photo: p.url }));
-                          if (items.length > 0) {
-                            const updatedItems = [...items];
-                            updatedItems[0] = { ...updatedItems[0], image_url: p.url };
-                            setItems(updatedItems);
-                          }
-                        }}
-                        className={`text-[10px] px-2.5 py-1 rounded-md border font-medium transition-all cursor-pointer ${
-                          designPhoto === p.url
-                            ? 'bg-amber-100 border-amber-400 text-amber-950 font-bold shadow-2xs'
-                            : 'bg-slate-50 border-slate-200 text-slate-600 hover:bg-white hover:border-slate-300'
-                        }`}
-                      >
-                        {p.name}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              </div>
-            </div>
-          </div>
-
-          {/* SECTION 2: SORTED ORDER ITEM GRID (Spec #22) */}
-          <div className="bg-white border border-slate-300/80 rounded-xl p-4 shadow-sm space-y-3">
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-bold text-blue-900 uppercase tracking-wider flex items-center space-x-1.5">
-                <Calculator className="w-3.5 h-3.5 text-blue-600" />
-                <span>2. Order Items & Automatic Weight Calculations (Spec #22)</span>
-              </span>
-              <button
-                onClick={addItemRow}
-                className="flex items-center space-x-1 px-3 py-1 rounded-lg bg-blue-50 text-blue-700 hover:bg-blue-100 text-xs font-bold border border-slate-300 transition-colors"
-              >
-                <Plus className="w-3.5 h-3.5" />
-                <span>Add Item Line</span>
-              </button>
-            </div>
-
-            <div className="overflow-x-auto border border-slate-200 rounded-lg">
-              <table className="w-full text-left text-xs border-collapse">
-                <thead className="bg-slate-50 text-slate-700 font-bold border-b border-slate-200 select-none">
-                  <tr>
-                    <th className="p-2 border-r border-slate-200 w-10 text-center">#</th>
-                    <th className="p-2 border-r border-slate-200 min-w-[100px]">TransType</th>
-                    <th className="p-2 border-r border-slate-200 min-w-[200px]">Item Name</th>
-                    <th className="p-2 border-r border-slate-200 w-16 text-center">QTY</th>
-                    <th className="p-2 border-r border-slate-200 w-24 text-right font-bold">GrossWt</th>
-                    <th className="p-2 border-r border-slate-200 w-24 text-right text-amber-800">Black.Beats</th>
-                    <th className="p-2 border-r border-slate-200 w-20 text-right">StoneWt</th>
-                    <th className="p-2 border-r border-slate-200 w-24 text-right font-bold text-blue-800">NetWt</th>
-                    <th className="p-2 border-r border-slate-200 w-20 text-center">Purity</th>
-                    <th className="p-2 border-r border-slate-200 w-20 text-right">Mkg/Gm</th>
-                    <th className="p-2 border-r border-slate-200 w-24 text-right">Hallmark</th>
-                    <th className="p-2 border-r border-slate-200 w-28 text-right font-bold text-emerald-700">Total.Amt</th>
-                    <th className="p-2 w-10 text-center">✕</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-200 bg-white font-mono text-[11px]">
-                  {items.map((it, idx) => (
-                    <tr key={it.id} className="hover:bg-sky-50/30">
-                      <td className="p-2 border-r border-slate-200 text-center text-slate-400">{idx + 1}</td>
-                      <td className="p-1.5 border-r border-slate-200">
-                        <select
-                          value={it.trans_type}
-                          onChange={(e) => updateItem(idx, 'trans_type', e.target.value)}
-                          className="w-full bg-slate-50 border border-slate-300 rounded px-1.5 py-1 text-slate-800 text-xs"
-                        >
-                          <option value="Order">Order</option>
-                          <option value="Repair">Repair</option>
-                          <option value="Jobwork">Jobwork</option>
-                        </select>
-                      </td>
-                      <td className="p-1.5 border-r border-slate-200 font-sans">
-                        <input
-                          type="text"
-                          value={it.item_name}
-                          onChange={(e) => updateItem(idx, 'item_name', e.target.value)}
-                          placeholder="e.g. 22K Traditional Mangalsutra"
-                          className="w-full bg-slate-50 border border-slate-300 rounded px-2 py-1 text-slate-900 font-medium text-xs"
-                        />
-                      </td>
-                      <td className="p-1.5 border-r border-slate-200">
-                        <input
-                          type="number"
-                          value={it.qty}
-                          onChange={(e) => updateItem(idx, 'qty', parseInt(e.target.value) || 1)}
-                          className="w-full bg-slate-50 border border-slate-300 rounded px-1 py-1 text-center text-slate-900 text-xs"
-                        />
-                      </td>
-                      <td className="p-1.5 border-r border-slate-200">
-                        <input
-                          type="number"
-                          step={0.001}
-                          value={it.gross_wt}
-                          onChange={(e) => updateItem(idx, 'gross_wt', parseFloat(e.target.value) || 0)}
-                          className="w-full bg-slate-50 border border-slate-300 rounded px-1.5 py-1 text-right text-slate-900 text-xs font-bold"
-                        />
-                      </td>
-                      <td className="p-1.5 border-r border-slate-200">
-                        <input
-                          type="number"
-                          step={0.001}
-                          value={it.black_beats}
-                          onChange={(e) => updateItem(idx, 'black_beats', parseFloat(e.target.value) || 0)}
-                          className="w-full bg-amber-50/60 border border-amber-300 rounded px-1.5 py-1 text-right text-amber-900 text-xs font-semibold"
-                        />
-                      </td>
-                      <td className="p-1.5 border-r border-slate-200">
-                        <input
-                          type="number"
-                          step={0.001}
-                          value={it.stone_wt}
-                          onChange={(e) => updateItem(idx, 'stone_wt', parseFloat(e.target.value) || 0)}
-                          className="w-full bg-slate-50 border border-slate-300 rounded px-1.5 py-1 text-right text-slate-700 text-xs"
-                        />
-                      </td>
-                      <td className="p-2 border-r border-slate-200 text-right font-bold text-blue-800">
-                        {formatWeight(it.net_wt)}
-                      </td>
-                      <td className="p-1.5 border-r border-slate-200">
-                        <input
-                          type="number"
-                          step={0.1}
-                          value={it.purity}
-                          onChange={(e) => updateItem(idx, 'purity', parseFloat(e.target.value) || 91.6)}
-                          className="w-full bg-slate-50 border border-slate-300 rounded px-1 py-1 text-center text-slate-800 text-xs"
-                        />
-                      </td>
-                      <td className="p-1.5 border-r border-slate-200">
-                        <input
-                          type="number"
-                          value={it.mkg_per_gm}
-                          onChange={(e) => updateItem(idx, 'mkg_per_gm', parseFloat(e.target.value) || 0)}
-                          className="w-full bg-slate-50 border border-slate-300 rounded px-1.5 py-1 text-right text-slate-800 text-xs"
-                        />
-                      </td>
-                      <td className="p-1.5 border-r border-slate-200">
-                        <input
-                          type="number"
-                          value={it.hallm_charges}
-                          onChange={(e) => updateItem(idx, 'hallm_charges', parseFloat(e.target.value) || 0)}
-                          className="w-full bg-slate-50 border border-slate-300 rounded px-1 py-1 text-right text-slate-700 text-xs"
-                        />
-                      </td>
-                      <td className="p-2 border-r border-slate-200 text-right font-bold text-emerald-800">
-                        ₹{Math.round(it.item_amt).toLocaleString('en-IN')}
-                      </td>
-                      <td className="p-1 text-center">
+                    <div className="text-[10px] opacity-65">Due {ord.header.delivery_date}</div>
+                  </td>
+                  <td className="px-3 py-2">
+                    <div className="font-semibold">{ord.header.customer_n}</div>
+                    <div className="text-[10px] opacity-65">{ord.header.ph_no}</div>
+                  </td>
+                  <td className="px-3 py-2">
+                    <div className="font-medium">{primaryItem?.item_name || 'Custom Ornament'}</div>
+                    <div className="text-[10px] opacity-65">
+                      {ord.header.n5 || 'Gold'} ({primaryItem?.purity || 91.6}%)
+                    </div>
+                  </td>
+                  <td className="px-3 py-2 text-right font-semibold tabular-nums">
+                    {formatWeight(totalWt)}
+                  </td>
+                  <td className="px-3 py-2 text-center">
+                    <div className="inline-flex items-center justify-center gap-1.5">
+                      {orderImages.length > 0 ? (
                         <button
-                          onClick={() => removeItemRow(idx)}
-                          className="text-slate-400 hover:text-rose-600"
+                          type="button"
+                          onClick={() => setDetailsModalOrderId(ord.id)}
+                          className="relative group inline-flex items-center gap-1 p-0.5 rounded-lg border border-amber-500/40 bg-amber-500/10 cursor-pointer"
+                          title="View / manage Order Details design images"
                         >
-                          ✕
+                          <img
+                            src={orderImages[0]}
+                            alt={`Order ${ord.order_no} design`}
+                            className="w-8 h-8 rounded object-cover"
+                          />
+                          {orderImages.length > 1 && (
+                            <span className="px-1 text-[9.5px] font-bold text-amber-500">
+                              +{orderImages.length - 1}
+                            </span>
+                          )}
                         </button>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          </div>
+                      ) : (
+                        <label
+                          className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-dashed border-amber-500/40 text-amber-500 hover:bg-amber-500/10 text-[10px] font-semibold cursor-pointer"
+                          title="Upload design image for this order"
+                        >
+                          <Upload className="w-3 h-3" />
+                          <span>Upload</span>
+                          <input
+                            type="file"
+                            accept="image/*"
+                            multiple
+                            className="hidden"
+                            onChange={(e) => {
+                              handleUploadImagesToOrder(ord.id, e.target.files);
+                              e.target.value = '';
+                            }}
+                          />
+                        </label>
+                      )}
+                    </div>
+                  </td>
+                  <td className="px-3 py-2">
+                    {ord.assigned_karagir ? (
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-indigo-500/15 text-indigo-400">
+                        {isVendorAssigned ? (
+                          <Building2 className="w-3 h-3" />
+                        ) : (
+                          <Hammer className="w-3 h-3" />
+                        )}
+                        {ord.assigned_karagir}
+                      </span>
+                    ) : (
+                      <span className="opacity-50 text-[11px]">Unassigned</span>
+                    )}
+                  </td>
+                  <td className="px-3 py-2 text-right font-semibold tabular-nums">
+                    {formatCurrency(totalAmt)}
+                  </td>
+                  <td className="px-3 py-2 text-right font-semibold text-emerald-500 tabular-nums">
+                    {formatCurrency(advPaid)}
+                  </td>
+                  <td className="px-3 py-2">
+                    <span
+                      className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                        ord.status === 'Ready'
+                          ? 'bg-emerald-500/15 text-emerald-500'
+                          : ord.status === 'Delivered'
+                            ? 'bg-sky-500/15 text-sky-400'
+                            : ord.assigned_karagir
+                              ? 'bg-amber-500/15 text-amber-500'
+                              : 'bg-slate-500/15 text-slate-400'
+                      }`}
+                    >
+                      {ord.status}
+                    </span>
+                  </td>
+                  <td className="px-3 py-2 text-right space-x-1.5 whitespace-nowrap">
+                    <button
+                      type="button"
+                      onClick={() => setDetailsModalOrderId(ord.id)}
+                      className={`px-2 py-1 rounded-lg border text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer ${
+                        isDark ? 'border-white/15 hover:bg-white/10 text-slate-200' : 'border-slate-300 hover:bg-slate-100 text-slate-700'
+                      }`}
+                      title="Order Details & Upload Design Image for Karagir"
+                    >
+                      <Eye className="w-3 h-3" /> Details
+                    </button>
+                    {mode === 'queue' && (
+                      <>
+                        {!ord.assigned_karagir && (
+                          <button
+                            type="button"
+                            onClick={() => setAssignModalOrder(ord)}
+                            className="px-2.5 py-1 rounded-lg bg-[#871246] hover:bg-[#6e0e39] text-white text-[11px] font-semibold cursor-pointer"
+                          >
+                            Assign Vendor/Karagir
+                          </button>
+                        )}
+                        {ord.assigned_karagir && (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const kMatch = karagirs.find(
+                                  (k) =>
+                                    k.id === ord.karagir_assignment?.karagir_id ||
+                                    k.karagir_name === ord.assigned_karagir
+                                );
+                                const vMatch = vendors.find((v) => v.vendor_name === ord.assigned_karagir);
+                                const phone =
+                                  ord.karagir_assignment?.karagir_phone || kMatch?.phone || vMatch?.phone || '';
+                                const role: 'vendor' | 'karagir' = vMatch && !kMatch ? 'vendor' : 'karagir';
+                                const link =
+                                  ord.karagir_assignment?.portal_link ||
+                                  buildPartnerPortalLink({ role, phone, refNo: ord.order_no });
+                                navigator.clipboard?.writeText(link);
+                                if (ord.karagir_assignment) {
+                                  window.open(
+                                    buildKaragirOrderWhatsAppUrl(phone, ord, ord.karagir_assignment, link),
+                                    '_blank'
+                                  );
+                                }
+                                setFeedback({
+                                  type: 'success',
+                                  text: `Portal link copied & WhatsApp opened for ${ord.assigned_karagir} (${phone || 'partner'})`,
+                                });
+                              }}
+                              className="px-2.5 py-1 rounded-lg bg-sky-600 hover:bg-sky-700 text-white text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
+                              title="Send Karagir Portal Link via WhatsApp & copy URL"
+                            >
+                              <Send className="w-3 h-3" /> Link
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setReceiveModalOrder(ord)}
+                              className="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
+                            >
+                              <PackageCheck className="w-3 h-3" /> Receive Finished
+                            </button>
+                          </>
+                        )}
+                      </>
+                    )}
+                    {mode === 'ready' && (
+                      <button
+                        type="button"
+                        onClick={() => onConvertOrderToSale?.(ord)}
+                        className="px-3 py-1 rounded-lg bg-[#871246] hover:bg-[#6e0e39] text-white text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
+                      >
+                        <ShoppingBag className="w-3 h-3" /> Sell in POS (F4)
+                      </button>
+                    )}
+                  </td>
+                </tr>
+              );
+            })}
+            {rows.length === 0 && (
+              <tr>
+                <td colSpan={10} className="px-4 py-8 text-center opacity-60">
+                  No orders in this stage.
+                </td>
+              </tr>
+            )}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
 
-          {/* SECTION 3: SORTED SETTLEMENT & BILLING SUMMARY */}
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-            {/* Advance Deposit & Old Gold Trade */}
-            <div className="bg-white border border-slate-300/80 rounded-xl p-4 shadow-sm space-y-3 text-xs">
-              <span className="font-bold text-blue-900 uppercase tracking-wider block border-b border-slate-100 pb-1.5 flex items-center space-x-1.5">
-                <CreditCard className="w-3.5 h-3.5 text-blue-600" />
-                <span>Advance & Old Gold (URD)</span>
-              </span>
+  return (
+    <div className="space-y-3.5 text-xs">
+      {/* Top Toolbar */}
+      <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-500/20">
+        <div className="flex flex-wrap items-center gap-1.5">
+          {[
+            { id: 'book', label: '+ Book New Order' },
+            { id: 'queue', label: `Production Queue (${queueOrders.length})` },
+            { id: 'ready', label: `Ready to Sell (${readyOrders.length})` },
+            { id: 'history', label: `Delivered (${historyOrders.length})` },
+          ].map((t) => (
+            <button
+              key={t.id}
+              type="button"
+              onClick={() => setActiveTab(t.id as typeof activeTab)}
+              className={`px-3 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer ${
+                activeTab === t.id
+                  ? 'bg-[#871246] text-white shadow'
+                  : isDark
+                    ? 'bg-white/5 text-slate-300 hover:bg-white/10'
+                    : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+              }`}
+            >
+              {t.label}
+            </button>
+          ))}
+        </div>
 
-              <div className="space-y-2.5">
-                <div>
-                  <label className="text-[11px] font-bold text-slate-600">Advance Deposit (₹)</label>
-                  <input
-                    type="number"
-                    value={payment.advance_amt}
-                    onChange={(e) => setPayment({ ...payment, advance_amt: parseFloat(e.target.value) || 0 })}
-                    className="w-full px-2.5 py-1.5 bg-emerald-50 border border-emerald-300 rounded-lg text-emerald-900 font-mono font-bold text-right"
-                  />
-                </div>
+        <span className="text-[11px] font-semibold opacity-75">
+          22K Ref Rate: ₹{base22kRate.toLocaleString('en-IN')}/g •{' '}
+          {isInterState ? 'IGST 3%' : 'CGST 1.5% + SGST 1.5%'}
+        </span>
+      </div>
 
-                <div>
-                  <label className="text-[11px] font-bold text-amber-800">Old Gold Trade-In / URD (₹)</label>
-                  <input
-                    type="number"
-                    value={payment.purchase_amt}
-                    onChange={(e) => setPayment({ ...payment, purchase_amt: parseFloat(e.target.value) || 0 })}
-                    className="w-full px-2.5 py-1.5 bg-amber-50 border border-amber-300 rounded-lg text-amber-900 font-mono font-bold text-right"
-                  />
-                </div>
-
-                <div className="grid grid-cols-2 gap-2">
-                  <div>
-                    <label className="text-[10px] text-slate-500">Mode</label>
-                    <input
-                      type="text"
-                      value={payment.left_payment_type}
-                      onChange={(e) => setPayment({ ...payment, left_payment_type: e.target.value })}
-                      className="w-full px-2 py-1 bg-slate-50 border border-slate-300 rounded text-slate-800"
-                    />
-                  </div>
-                  <div>
-                    <label className="text-[10px] text-slate-500">Bank / Ref</label>
-                    <input
-                      type="text"
-                      value={payment.left_bank_name}
-                      onChange={(e) => setPayment({ ...payment, left_bank_name: e.target.value })}
-                      className="w-full px-2 py-1 bg-slate-50 border border-slate-300 rounded text-slate-800"
-                    />
-                  </div>
-                </div>
-              </div>
-            </div>
-
-            {/* Tax & Discount Breakdown */}
-            <div className="bg-white border border-slate-300/80 rounded-xl p-4 shadow-sm space-y-3 text-xs">
-              <span className="font-bold text-blue-900 uppercase tracking-wider block border-b border-slate-100 pb-1.5">
-                Taxes & Concessions
-              </span>
-
-              <div className="space-y-2">
-                <div className="flex justify-between items-center text-slate-600">
-                  <span>Gross Metal & Labour:</span>
-                  <span className="font-mono font-semibold text-slate-900">{formatCurrency(payment.amount)}</span>
-                </div>
-
-                <div className="flex justify-between items-center text-slate-600">
-                  <span>GST 3% (1.5% CGST + 1.5% SGST):</span>
-                  <span className="font-mono font-semibold text-slate-900">{formatCurrency(payment.gst_amt)}</span>
-                </div>
-
-                <div className="flex justify-between items-center text-slate-600">
-                  <span>Bill Discount (₹):</span>
-                  <input
-                    type="number"
-                    value={payment.bill_discount}
-                    onChange={(e) => setPayment({ ...payment, bill_discount: parseFloat(e.target.value) || 0 })}
-                    className="w-24 px-2 py-1 bg-slate-50 border border-slate-300 rounded font-mono text-right text-emerald-700 font-bold"
-                  />
-                </div>
-              </div>
-            </div>
-
-            {/* Final Balance Due Card */}
-            <div className={`rounded-xl p-5 shadow-sm space-y-3 flex flex-col justify-between border ${
-              isDark
-                ? 'bg-[#22272C] border-[#2E363D] text-[#F8FAFC]'
-                : 'bg-gradient-to-br from-amber-50 to-orange-50/50 border-2 border-amber-300'
-            }`}>
-              <div>
-                <span className={`text-[11px] font-bold uppercase tracking-wider block mb-1 ${
-                  isDark ? 'text-[#F4B183]' : 'text-amber-900'
-                }`}>
-                  Remaining Balance Payable
-                </span>
-                <p className={`text-xs ${isDark ? 'text-slate-400' : 'text-amber-800/80'}`}>
-                  Amount due from customer upon pickup & hallmark delivery.
-                </p>
-              </div>
-
-              <div>
-                <div className={`text-2xl font-mono font-semibold ${
-                  isDark ? 'text-[#F4B183]' : 'text-amber-900'
-                }`}>
-                  {formatCurrency(payment.balance_amount)}
-                </div>
-                <div className={`text-[11px] mt-1 flex items-center space-x-1 font-mono ${
-                  isDark ? 'text-slate-400' : 'text-amber-800'
-                }`}>
-                  <span>Total Bill: {formatCurrency(payment.amount + payment.gst_amt - payment.bill_discount)}</span>
-                </div>
-              </div>
-            </div>
-          </div>
+      {/* Feedback Banner */}
+      {feedback && (
+        <div
+          className={`px-3.5 py-2 rounded-lg text-xs font-medium flex items-center justify-between border ${
+            feedback.type === 'success'
+              ? isDark
+                ? 'bg-emerald-950/60 border-emerald-700/60 text-emerald-300'
+                : 'bg-emerald-50 border-emerald-200 text-emerald-800'
+              : isDark
+                ? 'bg-rose-950/60 border-rose-700/60 text-rose-300'
+                : 'bg-rose-50 border-rose-200 text-rose-800'
+          }`}
+        >
+          <span className="flex items-center gap-2">
+            {feedback.type === 'success' ? (
+              <CheckCircle2 className="w-4 h-4 shrink-0" />
+            ) : (
+              <AlertCircle className="w-4 h-4 shrink-0" />
+            )}
+            {feedback.text}
+          </span>
+          <button type="button" onClick={() => setFeedback(null)}>
+            <X className="w-3.5 h-3.5" />
+          </button>
         </div>
       )}
 
-      {/* TAB 2: SUBMIT ORDER TO KARAGIR */}
-      {activeTab === 'submit_order_to_karagir' && (
-        <div className="bg-white border border-slate-300/80 rounded-2xl p-5 shadow-sm space-y-4">
-          {/* Summary KPIs */}
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-            <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200">
-              <span className="text-[10.5px] font-bold text-slate-500 uppercase tracking-tight block">
-                Total Orders Booked
-              </span>
-              <div className="text-xl font-semibold font-mono text-slate-900 mt-1">{orders.length} Orders</div>
-              <span className="text-[10px] text-slate-400">All customer bookings</span>
+      {/* TAB 1: MINIMAL BOOKING FORM */}
+      {activeTab === 'book' && (
+        <form onSubmit={handleBookOrder} className="space-y-3.5">
+          {/* Customer Selection & Required Header */}
+          <div className={`p-3.5 rounded-xl border grid grid-cols-1 sm:grid-cols-12 gap-3 ${subSurface}`}>
+            <div className="sm:col-span-4">
+              <div className="flex items-center justify-between mb-1">
+                <label className={labelCls}>* Search Customer (Name / Mobile)</label>
+                <button
+                  type="button"
+                  onClick={() => setShowQuickCustomer(true)}
+                  className="text-[11px] font-bold text-rose-500 hover:underline flex items-center gap-0.5 cursor-pointer"
+                >
+                  <UserPlus className="w-3 h-3" /> Quick Customer
+                </button>
+              </div>
+              <SmartAutocompleteInput
+                value={customerSearchText}
+                onChange={setCustomerSearchText}
+                options={customerSearchOptions}
+                onSelect={(opt) => {
+                  const found = opt.data;
+                  setSelectedCustomerId(found.id);
+                  setCustomerName(found.customer_name);
+                  setCustomerPhone(found.phone);
+                  if (found.state) setSupplyState(found.state);
+                  setCustomerSearchText(`${found.customer_name} (${found.phone})`);
+                }}
+                placeholder="Type customer name, mobile or code & Enter..."
+                showSearchIcon={true}
+                clearButton={true}
+                onClear={() => {
+                  setSelectedCustomerId('');
+                  setCustomerName('');
+                  setCustomerPhone('');
+                }}
+                className={`w-full rounded-lg border px-2.5 py-1.5 text-xs outline-none ${inputCls}`}
+              />
             </div>
 
-            <div className="p-3.5 rounded-xl bg-amber-50 border border-amber-200">
-              <span className="text-[10.5px] font-bold text-amber-800 uppercase tracking-tight block">
-                Assigned to Karagirs
-              </span>
-              <div className="text-xl font-semibold font-mono text-amber-950 mt-1">
-                {orders.filter((o) => o.assigned_karagir || o.karagir_assignment).length} Orders
-              </div>
-              <span className="text-[10px] text-amber-700">Allocated to workshops</span>
+            <div className="sm:col-span-3">
+              <label className={`block mb-1 ${labelCls}`}>* Customer Name</label>
+              <input
+                type="text"
+                required
+                value={customerName}
+                onChange={(e) => setCustomerName(e.target.value)}
+                placeholder="Customer Full Name"
+                className={`w-full rounded-lg border px-2.5 py-1.5 text-xs outline-none ${inputCls}`}
+              />
             </div>
 
-            <div className="p-3.5 rounded-xl bg-blue-50 border border-slate-300">
-              <span className="text-[10.5px] font-bold text-blue-800 uppercase tracking-tight block">
-                Active in Workshop
-              </span>
-              <div className="text-xl font-semibold font-mono text-blue-950 mt-1">
-                {orders.filter((o) => o.status === 'In Workshop' || (o.assigned_karagir && o.status !== 'Received (Ready for Delivery)')).length} Orders
-              </div>
-              <span className="text-[10px] text-blue-700">Currently in manufacturing</span>
+            <div className="sm:col-span-2">
+              <label className={`block mb-1 ${labelCls}`}>* Mobile</label>
+              <input
+                type="text"
+                required
+                value={customerPhone}
+                onChange={(e) => setCustomerPhone(e.target.value)}
+                placeholder="98XXXXXXXX"
+                className={`w-full rounded-lg border px-2.5 py-1.5 text-xs outline-none ${inputCls}`}
+              />
             </div>
 
-            <div className="p-3.5 rounded-xl bg-emerald-50 border border-emerald-200">
-              <span className="text-[10.5px] font-bold text-emerald-800 uppercase tracking-tight block">
-                Received / Ready
-              </span>
-              <div className="text-xl font-semibold font-mono text-emerald-950 mt-1">
-                {orders.filter((o) => o.status === 'Received (Ready for Delivery)' || o.karagir_assignment?.status === 'Received').length} Orders
+            <div className="sm:col-span-3">
+              <label className={`block mb-1 ${labelCls}`}>* Delivery Date &amp; State</label>
+              <div className="flex gap-1.5">
+                <input
+                  type="date"
+                  required
+                  value={deliveryDate}
+                  onChange={(e) => setDeliveryDate(e.target.value)}
+                  className={`w-1/2 rounded-lg border px-2 py-1.5 text-xs outline-none ${inputCls}`}
+                />
+                <select
+                  value={supplyState}
+                  onChange={(e) => setSupplyState(e.target.value)}
+                  className={`w-1/2 rounded-lg border px-1.5 py-1.5 text-xs outline-none ${inputCls}`}
+                >
+                  {INDIAN_STATES.map((s) => (
+                    <option key={s} value={s}>
+                      {s.split(' ')[0]}
+                    </option>
+                  ))}
+                </select>
               </div>
-              <span className="text-[10px] text-emerald-700">Ready for hallmarking/pickup</span>
             </div>
           </div>
 
-          {/* Filters & Actions */}
-          <div className="flex flex-wrap items-center justify-between gap-3 pt-1 border-t border-slate-100">
-            <div className="flex items-center space-x-2 flex-1 min-w-[240px]">
-              <div className="relative flex-1">
-                <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-2.5" />
-                <input
-                  type="text"
-                  placeholder="Search order no, customer name, ornament..."
-                  value={searchOrderQuery}
-                  onChange={(e) => setSearchOrderQuery(e.target.value)}
-                  className="w-full pl-8 pr-3 py-1.5 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-800 focus:ring-2 focus:ring-amber-500 focus:outline-hidden"
-                />
-              </div>
+          {/* Ornament & Advance Section */}
+          <div className={`p-3.5 rounded-xl border grid grid-cols-1 sm:grid-cols-12 gap-3 ${subSurface}`}>
+            <div className="sm:col-span-3">
+              <label className={`block mb-1 ${labelCls}`}>* Ornament Design / Description</label>
+              <SmartAutocompleteInput
+                value={itemDescription}
+                onChange={setItemDescription}
+                options={itemSearchOptions}
+                onSelect={(opt) => {
+                  const p = opt.data;
+                  setItemDescription(p.name);
+                  const matchedPreset =
+                    p.category === 'Silver'
+                      ? '999 Silver'
+                      : p.purity >= 99
+                      ? '24K Pure Gold'
+                      : p.purity <= 76
+                      ? '18K Gold (750)'
+                      : '22K Gold (916)';
+                  setPresetLabel(matchedPreset);
+                  const uWt = (p.grossWt || 0) * Math.max(1, orderQty);
+                  const uMkg = Math.round(((p.netWt || p.grossWt) * Math.max(1, orderQty)) * (p.makingPerGm || 450));
+                  setEstWeightG(uWt ? String(roundTo(uWt, 3)) : '');
+                  setMakingCharges(uMkg ? String(uMkg) : '');
+                }}
+                placeholder="Search ornament or type & press Enter..."
+                required={true}
+                className={`w-full rounded-lg border px-2.5 py-1.5 text-xs outline-none ${inputCls}`}
+              />
+            </div>
 
+            <div className="sm:col-span-2">
+              <label className={`block mb-1 ${labelCls}`}>Metal &amp; Purity</label>
               <select
-                value={filterKaragir}
-                onChange={(e) => setFilterKaragir(e.target.value)}
-                className="bg-slate-50 border border-slate-200 rounded-xl px-3 py-1.5 text-xs text-slate-700 font-bold"
+                value={presetLabel}
+                onChange={(e) => setPresetLabel(e.target.value)}
+                className={`w-full rounded-lg border px-2 py-1.5 text-xs outline-none ${inputCls}`}
               >
-                <option value="all">All Karagirs</option>
-                {karagirs.map((k) => (
-                  <option key={k.id} value={k.karagir_name}>
-                    {k.karagir_name}
+                {METAL_PRESETS.map((p) => (
+                  <option key={p.label} value={p.label}>
+                    {p.label}
                   </option>
                 ))}
               </select>
             </div>
 
-            <button
-              onClick={() => handleOpenAssign(currentSelectedOrder || orders[0])}
-              className="flex items-center space-x-1.5 px-4 py-2 rounded-xl bg-gradient-to-r from-amber-600 to-yellow-600 hover:from-amber-700 hover:to-yellow-700 text-white font-bold text-xs shadow-xs hover:shadow transition-all cursor-pointer"
-            >
-              <Hammer className="w-3.5 h-3.5 text-amber-200" />
-              <span>+ Assign Selected Order to Karagir</span>
-            </button>
-          </div>
-
-          {/* Dispatch Register Table */}
-          <div className="overflow-x-auto border border-slate-200 rounded-xl shadow-2xs">
-            <table className="w-full text-left text-xs border-collapse">
-              <thead className="bg-slate-50 text-slate-700 font-bold border-b border-slate-200 text-[11px]">
-                <tr>
-                  <th className="p-2.5 border-r border-slate-200 w-10 text-center">#</th>
-                  <th className="p-2.5 border-r border-slate-200 w-14 text-center">Design</th>
-                  <th className="p-2.5 border-r border-slate-200 w-28">Order No</th>
-                  <th className="p-2.5 border-r border-slate-200">Customer & Ornament</th>
-                  <th className="p-2.5 border-r border-slate-200 text-right w-24">Target Wt</th>
-                  <th className="p-2.5 border-r border-slate-200 w-44">Assigned Karagir</th>
-                  <th className="p-2.5 border-r border-slate-200 text-right w-24">Issued Metal</th>
-                  <th className="p-2.5 border-r border-slate-200 w-28">Workshop Due</th>
-                  <th className="p-2.5 border-r border-slate-200 text-center w-28">Status</th>
-                  <th className="p-2.5 text-center min-w-[220px]">Workshop Actions & Dispatch</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-200 bg-white font-sans text-xs">
-                {orders
-                  .filter((ord) => {
-                    const matchSearch =
-                      !searchOrderQuery ||
-                      ord.order_no.toLowerCase().includes(searchOrderQuery.toLowerCase()) ||
-                      ord.header.customer_n.toLowerCase().includes(searchOrderQuery.toLowerCase()) ||
-                      ord.items.some((i) => i.item_name.toLowerCase().includes(searchOrderQuery.toLowerCase()));
-                    const matchKaragir =
-                      filterKaragir === 'all' ||
-                      ord.assigned_karagir === filterKaragir ||
-                      ord.karagir_assignment?.karagir_name === filterKaragir;
-                    return matchSearch && matchKaragir;
-                  })
-                  .map((ord, idx) => {
-                    const isAssigned = !!(ord.assigned_karagir || ord.karagir_assignment);
-                    const totalNet = ord.items.reduce((s, i) => s + (i.net_wt || 0), 0);
-                    const issuedWt = ord.karagir_assignment?.issued_gross_wt || (isAssigned ? totalNet + 1.2 : 0);
-                    const karagirName = ord.assigned_karagir || ord.karagir_assignment?.karagir_name;
-                    const isReceived = ord.status === 'Received (Ready for Delivery)' || ord.karagir_assignment?.status === 'Received';
-                    const itemPhoto = ord.design_photo || ord.header.design_photo || ord.karagir_assignment?.design_photo || ord.items[0]?.image_url;
-
-                    return (
-                      <tr key={ord.id} className="hover:bg-amber-50/30 transition-colors">
-                        <td className="p-2.5 border-r border-slate-200 text-center font-mono text-slate-400">
-                          {idx + 1}
-                        </td>
-                        <td className="p-1.5 border-r border-slate-200 text-center">
-                          {itemPhoto ? (
-                            <button
-                              type="button"
-                              onClick={() => setEnlargedPhotoUrl(itemPhoto)}
-                              className="w-10 h-10 rounded-lg overflow-hidden border border-amber-300 mx-auto hover:opacity-80 transition-opacity flex items-center justify-center bg-white shadow-2xs group cursor-pointer"
-                              title="Click to Enlarge Photo"
-                            >
-                              <img
-                                src={itemPhoto}
-                                alt="Design Thumbnail"
-                                className="w-full h-full object-cover group-hover:scale-110 transition-transform"
-                              />
-                            </button>
-                          ) : (
-                            <div className="w-10 h-10 rounded-lg border border-dashed border-slate-300 bg-slate-50 flex items-center justify-center mx-auto text-slate-400">
-                              <Image className="w-4 h-4" />
-                            </div>
-                          )}
-                        </td>
-                        <td className="p-2.5 border-r border-slate-200 font-mono font-bold text-blue-900">
-                          {ord.order_no}
-                        </td>
-                        <td className="p-2.5 border-r border-slate-200">
-                          <div className="font-bold text-slate-900">{ord.header.customer_n || 'Patron Order'}</div>
-                          <div className="text-[11px] text-slate-500 truncate max-w-xs">
-                            {ord.items.map((i) => i.item_name).join(', ')}
-                          </div>
-                        </td>
-                        <td className="p-2.5 border-r border-slate-200 text-right font-mono font-bold text-slate-800">
-                          {formatWeight(totalNet)}
-                        </td>
-                        <td className="p-2.5 border-r border-slate-200">
-                          {isAssigned ? (
-                            <div>
-                              <div className="font-bold text-amber-950 flex items-center space-x-1">
-                                <span>🔨 {karagirName}</span>
-                              </div>
-                              <span className="text-[10px] text-slate-400 font-mono">
-                                Vch: {ord.karagir_assignment?.voucher_no || 'ISS-KARA-01'}
-                              </span>
-                            </div>
-                          ) : (
-                            <span className="text-[11px] text-slate-400 italic">Not Assigned</span>
-                          )}
-                        </td>
-                        <td className="p-2.5 border-r border-slate-200 text-right font-mono font-bold text-amber-900">
-                          {issuedWt > 0 ? formatWeight(issuedWt) : '—'}
-                        </td>
-                        <td className="p-2.5 border-r border-slate-200 font-mono text-[11px] text-slate-700">
-                          {ord.karagir_delivery_date || ord.header.delivery_date}
-                        </td>
-                        <td className="p-2.5 border-r border-slate-200 text-center">
-                          <span
-                            className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${
-                              isReceived
-                                ? 'bg-emerald-100 text-emerald-900 border-emerald-300'
-                                : isAssigned
-                                ? 'bg-amber-100 text-amber-900 border-amber-300'
-                                : 'bg-slate-100 text-slate-700 border-slate-300'
-                            }`}
-                          >
-                            {isReceived ? 'Received' : isAssigned ? 'In Workshop' : 'Pending Assign'}
-                          </span>
-                        </td>
-                        <td className="p-2.5 text-center">
-                          <div className="flex items-center justify-center space-x-1.5 flex-wrap gap-y-1">
-                            {!isAssigned ? (
-                              <button
-                                onClick={() => handleOpenAssign(ord)}
-                                className="px-3 py-1.5 rounded-lg bg-gradient-to-r from-amber-600 to-yellow-600 hover:from-amber-700 hover:to-yellow-700 text-white font-bold text-xs flex items-center space-x-1 shadow-2xs cursor-pointer"
-                              >
-                                <Hammer className="w-3.5 h-3.5 text-amber-200" />
-                                <span>Assign Karagir</span>
-                              </button>
-                            ) : (
-                              <>
-                                {/* WhatsApp to Karagir Button */}
-                                <button
-                                  onClick={() => handleSendWhatsAppToKaragirFromTable(ord)}
-                                  className="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-[11px] flex items-center space-x-1 shadow-2xs cursor-pointer transition-colors"
-                                  title="Send Specs & Photo directly to Karagir WhatsApp"
-                                >
-                                  <MessageCircle className="w-3.5 h-3.5 text-emerald-200" />
-                                  <span>WhatsApp Karagir</span>
-                                </button>
-
-                                <button
-                                  onClick={() => handleOpenJobCard(ord)}
-                                  className="px-2 py-1 rounded-lg bg-sky-50 text-sky-800 border border-slate-300 hover:bg-sky-100 font-bold text-[10px] flex items-center space-x-1 cursor-pointer"
-                                  title="Print Workshop Job Card"
-                                >
-                                  <Printer className="w-3 h-3 text-sky-600" />
-                                  <span>Job Card</span>
-                                </button>
-
-                                <button
-                                  onClick={() => handleOpenAssign(ord)}
-                                  className="px-2 py-1 rounded-lg bg-amber-50 text-amber-800 border border-amber-300 hover:bg-amber-100 font-bold text-[10px] flex items-center space-x-1 cursor-pointer"
-                                  title="Edit Assignment / Issue More Metal"
-                                >
-                                  <Hammer className="w-3 h-3 text-amber-600" />
-                                  <span>Edit</span>
-                                </button>
-
-                                {!isReceived && (
-                                  <button
-                                    onClick={() => handleOpenReceive(ord)}
-                                    className="px-2 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-[10px] flex items-center space-x-1 shadow-2xs cursor-pointer"
-                                    title="Receive Finished Ornament"
-                                  >
-                                    <CheckCircle2 className="w-3 h-3" />
-                                    <span>Receive</span>
-                                  </button>
-                                )}
-                              </>
-                            )}
-                          </div>
-                        </td>
-                      </tr>
-                    );
-                  })}
-              </tbody>
-            </table>
-          </div>
-        </div>
-      )}
-
-      {/* TAB 3: ISSUE MATERIAL TO KARAGIR */}
-      {activeTab === 'issue_material_to_karagir' && (
-        <div className="bg-white border border-slate-300/80 rounded-2xl p-5 shadow-sm space-y-4">
-          <div className="flex flex-wrap justify-between items-center border-b border-slate-100 pb-3 gap-2">
-            <div>
-              <h2 className="text-sm font-semibold text-slate-900 uppercase tracking-wider flex items-center space-x-2">
-                <Scale className="w-4 h-4 text-amber-600" />
-                <span>Workshop Bullion & Raw Material Issue Ledger</span>
-              </h2>
-              <p className="text-xs text-slate-500">
-                Track pure gold granules, 916 wire, silver ingots, and running metal balances with Karagirs.
-              </p>
-            </div>
-
-            <button
-              onClick={() => handleOpenAssign(currentSelectedOrder || orders[0])}
-              className="px-3.5 py-1.5 rounded-xl bg-amber-600 hover:bg-amber-700 text-white font-bold text-xs shadow-xs flex items-center space-x-1.5 cursor-pointer"
-            >
-              <Plus className="w-3.5 h-3.5" />
-              <span>Issue Material for Order</span>
-            </button>
-          </div>
-
-          {/* 3 Bullion Pool Balance Cards */}
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-            <div className="p-4 rounded-xl bg-amber-50/80 border border-amber-300 flex justify-between items-center shadow-2xs">
-              <div>
-                <span className="text-[10px] font-bold text-amber-900 uppercase block">
-                  24K Fine Gold Issued to Karagirs
-                </span>
-                <div className="text-xl font-semibold font-mono text-amber-950 mt-1">185.450 g</div>
-                <span className="text-[10px] text-amber-700 font-medium">99.9% Pure Granules</span>
-              </div>
-              <div className="p-2.5 rounded-xl bg-amber-500 text-white">
-                <Coins className="w-5 h-5" />
-              </div>
-            </div>
-
-            <div className="p-4 rounded-xl bg-yellow-50/80 border border-yellow-300 flex justify-between items-center shadow-2xs">
-              <div>
-                <span className="text-[10px] font-bold text-yellow-900 uppercase block">
-                  916 Alloyed Wire in Workshop
-                </span>
-                <div className="text-xl font-semibold font-mono text-yellow-950 mt-1">94.200 g</div>
-                <span className="text-[10px] text-yellow-800 font-medium">22K Standard Wire / Plate</span>
-              </div>
-              <div className="p-2.5 rounded-xl bg-yellow-600 text-white">
-                <Sparkles className="w-5 h-5" />
-              </div>
-            </div>
-
-            <div className="p-4 rounded-xl bg-slate-50 border border-slate-300 flex justify-between items-center shadow-2xs">
-              <div>
-                <span className="text-[10px] font-bold text-slate-700 uppercase block">
-                  Fine Silver Issued to Karagirs
-                </span>
-                <div className="text-xl font-semibold font-mono text-slate-900 mt-1">1,640.000 g</div>
-                <span className="text-[10px] text-slate-500 font-medium">99.9% / 92.5% Silver Stock</span>
-              </div>
-              <div className="p-2.5 rounded-xl bg-slate-600 text-white">
-                <Scale className="w-5 h-5" />
-              </div>
-            </div>
-          </div>
-
-          {/* Metal Issue Vouchers Table */}
-          <div className="space-y-2">
-            <span className="text-xs font-bold text-slate-800 uppercase tracking-wider block">
-              Recent Workshop Material Issue Vouchers
-            </span>
-
-            <div className="overflow-x-auto border border-slate-200 rounded-xl shadow-2xs">
-              <table className="w-full text-left text-xs border-collapse">
-                <thead className="bg-slate-50 text-slate-700 font-bold border-b border-slate-200 text-[11px]">
-                  <tr>
-                    <th className="p-2.5 border-r border-slate-200 w-28">Voucher No</th>
-                    <th className="p-2.5 border-r border-slate-200 w-24">Date</th>
-                    <th className="p-2.5 border-r border-slate-200">Karagir Name</th>
-                    <th className="p-2.5 border-r border-slate-200">Metal Type</th>
-                    <th className="p-2.5 border-r border-slate-200 text-right w-28">Gross Wt (g)</th>
-                    <th className="p-2.5 border-r border-slate-200 text-center w-20">Purity</th>
-                    <th className="p-2.5 border-r border-slate-200 text-right w-28">Fine Metal Wt</th>
-                    <th className="p-2.5 border-r border-slate-200 w-28">Order Ref</th>
-                    <th className="p-2.5 text-center w-24">Print</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-200 bg-white font-mono text-xs">
-                  {orders
-                    .filter((o) => o.assigned_karagir || o.karagir_assignment)
-                    .map((ord) => {
-                      const asg = ord.karagir_assignment;
-                      const gWt = asg?.issued_gross_wt || 29.7;
-                      const pur = asg?.issued_purity || 99.9;
-                      const fWt = asg?.issued_fine_wt || roundTo((gWt * pur) / 100, 3);
-
-                      return (
-                        <tr key={ord.id} className="hover:bg-sky-50/30">
-                          <td className="p-2.5 border-r border-slate-200 font-bold text-amber-950">
-                            {asg?.voucher_no || `ISS-KARA-${ord.order_no.replace('ORD-', '')}`}
-                          </td>
-                          <td className="p-2.5 border-r border-slate-200 text-slate-600 font-sans">
-                            {asg?.assigned_date || ord.header.bill_date}
-                          </td>
-                          <td className="p-2.5 border-r border-slate-200 font-sans font-bold text-slate-900">
-                            {ord.assigned_karagir || asg?.karagir_name}
-                          </td>
-                          <td className="p-2.5 border-r border-slate-200 font-sans text-slate-700">
-                            {asg?.issued_metal_type || '24K Pure Gold Granules (999)'}
-                          </td>
-                          <td className="p-2.5 border-r border-slate-200 text-right font-bold text-slate-900">
-                            {formatWeight(gWt)}
-                          </td>
-                          <td className="p-2.5 border-r border-slate-200 text-center text-slate-700">
-                            {pur}%
-                          </td>
-                          <td className="p-2.5 border-r border-slate-200 text-right font-semibold text-amber-900">
-                            {formatWeight(fWt)}
-                          </td>
-                          <td className="p-2.5 border-r border-slate-200 font-bold text-blue-900">
-                            {ord.order_no}
-                          </td>
-                          <td className="p-2.5 text-center">
-                            <button
-                              onClick={() => handleOpenJobCard(ord)}
-                              className="p-1 rounded bg-slate-100 hover:bg-slate-200 text-slate-700"
-                              title="Print Material Issue Slip"
-                            >
-                              <Printer className="w-3.5 h-3.5" />
-                            </button>
-                          </td>
-                        </tr>
-                      );
-                    })}
-                </tbody>
-              </table>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* TAB 4: RECEIVE ORDER FROM KARAGIR */}
-      {activeTab === 'receive_order_from_karagir' && (
-        <div className="bg-white border border-slate-300/80 rounded-2xl p-5 shadow-sm space-y-4">
-          <div className="border-b border-slate-100 pb-3">
-            <h2 className="text-sm font-semibold text-slate-900 uppercase tracking-wider flex items-center space-x-2">
-              <CheckCircle2 className="w-4 h-4 text-emerald-600" />
-              <span>Workshop Returns, Finished Ornament Receiving & Wastage Audit</span>
-            </h2>
-            <p className="text-xs text-slate-500 mt-0.5">
-              Reconcile finished weights from Karagir, audit wastage tolerance, and settle artisan labour charges.
-            </p>
-          </div>
-
-          <div className="overflow-x-auto border border-slate-200 rounded-xl shadow-2xs">
-            <table className="w-full text-left text-xs border-collapse">
-              <thead className="bg-slate-50 text-slate-700 font-bold border-b border-slate-200 text-[11px]">
-                <tr>
-                  <th className="p-2.5 border-r border-slate-200 w-28">Order No</th>
-                  <th className="p-2.5 border-r border-slate-200">Customer & Ornament</th>
-                  <th className="p-2.5 border-r border-slate-200 w-44">Karagir Name</th>
-                  <th className="p-2.5 border-r border-slate-200 text-right w-28">Issued Metal</th>
-                  <th className="p-2.5 border-r border-slate-200 text-right w-28">Target Net Wt</th>
-                  <th className="p-2.5 border-r border-slate-200 w-28">Promised Date</th>
-                  <th className="p-2.5 border-r border-slate-200 text-center w-28">Status</th>
-                  <th className="p-2.5 text-center w-36">Action</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-200 bg-white font-sans text-xs">
-                {orders
-                  .filter((o) => o.assigned_karagir || o.karagir_assignment)
-                  .map((ord) => {
-                    const totalNet = ord.items.reduce((s, i) => s + (i.net_wt || 0), 0);
-                    const isReceived = ord.status === 'Received (Ready for Delivery)' || ord.karagir_assignment?.status === 'Received';
-
-                    return (
-                      <tr key={ord.id} className="hover:bg-emerald-50/20">
-                        <td className="p-2.5 border-r border-slate-200 font-mono font-bold text-blue-900">
-                          {ord.order_no}
-                        </td>
-                        <td className="p-2.5 border-r border-slate-200">
-                          <div className="font-bold text-slate-900">{ord.header.customer_n || 'Patron Order'}</div>
-                          <div className="text-[11px] text-slate-500 truncate max-w-xs">
-                            {ord.items.map((i) => i.item_name).join(', ')}
-                          </div>
-                        </td>
-                        <td className="p-2.5 border-r border-slate-200 font-bold text-slate-800">
-                          🔨 {ord.assigned_karagir || ord.karagir_assignment?.karagir_name}
-                        </td>
-                        <td className="p-2.5 border-r border-slate-200 text-right font-mono font-bold text-amber-900">
-                          {formatWeight(ord.karagir_assignment?.issued_gross_wt || totalNet + 1.2)}
-                        </td>
-                        <td className="p-2.5 border-r border-slate-200 text-right font-mono font-bold text-blue-900">
-                          {formatWeight(totalNet)}
-                        </td>
-                        <td className="p-2.5 border-r border-slate-200 font-mono text-[11px] text-slate-600">
-                          {ord.karagir_delivery_date || ord.header.delivery_date}
-                        </td>
-                        <td className="p-2.5 border-r border-slate-200 text-center">
-                          <span
-                            className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${
-                              isReceived
-                                ? 'bg-emerald-100 text-emerald-900 border-emerald-300'
-                                : 'bg-amber-100 text-amber-900 border-amber-300'
-                            }`}
-                          >
-                            {isReceived ? 'Received & Stamped' : 'In Workshop'}
-                          </span>
-                        </td>
-                        <td className="p-2.5 text-center">
-                          {isReceived ? (
-                            <span className="text-emerald-700 font-bold text-xs flex items-center justify-center space-x-1">
-                              <CheckCircle2 className="w-3.5 h-3.5" />
-                              <span>Ready</span>
-                            </span>
-                          ) : (
-                            <button
-                              onClick={() => handleOpenReceive(ord)}
-                              className="px-3 py-1 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-lg text-xs shadow-2xs transition-colors flex items-center space-x-1 mx-auto"
-                            >
-                              <CheckCircle2 className="w-3.5 h-3.5" />
-                              <span>Receive & Settle</span>
-                            </button>
-                          )}
-                        </td>
-                      </tr>
-                    );
-                  })}
-              </tbody>
-            </table>
-          </div>
-        </div>
-      )}
-
-      {/* TAB 5: SALES INVOICE CONVERSION */}
-      {activeTab === 'new_order_sales_invoice' && (
-        <div className="bg-white border border-slate-300/80 rounded-2xl p-5 shadow-sm space-y-4">
-          <div className="border-b border-slate-100 pb-3 flex justify-between items-center">
-            <div>
-              <h2 className="text-sm font-semibold text-slate-900 uppercase tracking-wider">
-                Generate Sales Tax Invoice for Completed Orders
-              </h2>
-              <p className="text-xs text-slate-500">
-                Convert delivered and hallmarked custom jewellery orders into official GST Tax Invoices.
-              </p>
-            </div>
-            <span className="text-xs font-mono font-bold text-blue-900 bg-blue-50 px-2.5 py-1 rounded-lg border border-slate-300">
-              {orders.length} Total Bookings
-            </span>
-          </div>
-
-          <div className="overflow-x-auto border border-slate-200 rounded-xl shadow-2xs">
-            <table className="w-full text-left text-xs border-collapse">
-              <thead className="bg-slate-50 text-slate-700 font-bold border-b border-slate-200 text-[11px]">
-                <tr>
-                  <th className="p-2.5 border-r border-slate-200 w-28">Order No</th>
-                  <th className="p-2.5 border-r border-slate-200">Customer Name</th>
-                  <th className="p-2.5 border-r border-slate-200 text-right w-28">Gross Value (₹)</th>
-                  <th className="p-2.5 border-r border-slate-200 text-right w-28">Advance Paid</th>
-                  <th className="p-2.5 border-r border-slate-200 text-right w-28">Balance Due</th>
-                  <th className="p-2.5 border-r border-slate-200 text-center w-28">Workshop Status</th>
-                  <th className="p-2.5 text-center w-36">Action</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-200 bg-white font-mono text-xs">
-                {orders.map((ord) => (
-                  <tr key={ord.id} className="hover:bg-sky-50/30">
-                    <td className="p-2.5 border-r border-slate-200 font-bold text-blue-900">
-                      {ord.order_no}
-                    </td>
-                    <td className="p-2.5 border-r border-slate-200 font-sans font-bold text-slate-900">
-                      {ord.header.customer_n || 'Patron'}
-                    </td>
-                    <td className="p-2.5 border-r border-slate-200 text-right font-bold text-slate-800">
-                      {formatCurrency(ord.payment.amount)}
-                    </td>
-                    <td className="p-2.5 border-r border-slate-200 text-right font-bold text-emerald-800">
-                      {formatCurrency(ord.payment.advance_amt)}
-                    </td>
-                    <td className="p-2.5 border-r border-slate-200 text-right font-semibold text-rose-800">
-                      {formatCurrency(ord.payment.balance_amount)}
-                    </td>
-                    <td className="p-2.5 border-r border-slate-200 text-center font-sans">
-                      <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-100 text-slate-800 border border-slate-300">
-                        {ord.status}
-                      </span>
-                    </td>
-                    <td className="p-2.5 text-center font-sans">
-                      <button
-                        onClick={() => {
-                          setSelectedOrderId(ord.id);
-                          setShowPrint(true);
-                        }}
-                        className="px-2.5 py-1 rounded-lg bg-blue-700 hover:bg-blue-800 text-white font-semibold shadow-xs font-bold text-[11px] shadow-2xs"
-                      >
-                        Create Invoice
-                      </button>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </div>
-      )}
-
-      {/* TAB 6: ORDER REPORT */}
-      {activeTab === 'new_order_report' && (
-        <div className="bg-white border border-slate-300/80 rounded-2xl p-5 shadow-sm space-y-4">
-          <div className="border-b border-slate-100 pb-3 flex flex-wrap justify-between items-center gap-2">
-            <div>
-              <h2 className="text-sm font-semibold text-slate-900 uppercase tracking-wider">
-                Comprehensive Order Tracking & Workshop Status Register
-              </h2>
-              <p className="text-xs text-slate-500">
-                Real-time visibility across customer orders, karagir allocations, delivery dates, and balances.
-              </p>
-            </div>
-            <button
-              onClick={() => alert('Order Register exported successfully to CSV!')}
-              className="px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold flex items-center space-x-1.5 border border-slate-300 cursor-pointer"
-            >
-              <Download className="w-3.5 h-3.5" />
-              <span>Export CSV</span>
-            </button>
-          </div>
-
-          <div className="overflow-x-auto border border-slate-200 rounded-xl shadow-2xs">
-            <table className="w-full text-left text-xs border-collapse">
-              <thead className="bg-slate-50 text-slate-700 font-bold border-b border-slate-200 text-[11px]">
-                <tr>
-                  <th className="p-2.5 border-r border-slate-200 w-28">Order No</th>
-                  <th className="p-2.5 border-r border-slate-200 w-24">Date</th>
-                  <th className="p-2.5 border-r border-slate-200">Customer Name & Phone</th>
-                  <th className="p-2.5 border-r border-slate-200">Ornaments</th>
-                  <th className="p-2.5 border-r border-slate-200 text-right w-24">Net Wt</th>
-                  <th className="p-2.5 border-r border-slate-200 w-36">Karagir</th>
-                  <th className="p-2.5 border-r border-slate-200 w-28">Delivery Date</th>
-                  <th className="p-2.5 border-r border-slate-200 text-right w-28">Balance Due</th>
-                  <th className="p-2.5 text-center w-28">Status</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-200 bg-white font-sans text-xs">
-                {orders.map((ord) => {
-                  const totalNet = ord.items.reduce((s, i) => s + (i.net_wt || 0), 0);
-                  return (
-                    <tr key={ord.id} className="hover:bg-sky-50/20">
-                      <td className="p-2.5 border-r border-slate-200 font-mono font-bold text-blue-900">
-                        {ord.order_no}
-                      </td>
-                      <td className="p-2.5 border-r border-slate-200 font-mono text-slate-600">
-                        {ord.header.bill_date}
-                      </td>
-                      <td className="p-2.5 border-r border-slate-200">
-                        <div className="font-bold text-slate-900">{ord.header.customer_n || 'Patron'}</div>
-                        <div className="text-[10px] text-slate-500 font-mono">{ord.header.ph_no}</div>
-                      </td>
-                      <td className="p-2.5 border-r border-slate-200 text-[11px] text-slate-700">
-                        {ord.items.map((i) => i.item_name).join(', ')}
-                      </td>
-                      <td className="p-2.5 border-r border-slate-200 text-right font-mono font-bold text-slate-800">
-                        {formatWeight(totalNet)}
-                      </td>
-                      <td className="p-2.5 border-r border-slate-200 text-[11px] font-bold text-amber-950">
-                        {ord.assigned_karagir ? `🔨 ${ord.assigned_karagir}` : '—'}
-                      </td>
-                      <td className="p-2.5 border-r border-slate-200 font-mono text-[11px] text-slate-700">
-                        {ord.header.delivery_date}
-                      </td>
-                      <td className="p-2.5 border-r border-slate-200 text-right font-mono font-bold text-rose-800">
-                        {formatCurrency(ord.payment.balance_amount)}
-                      </td>
-                      <td className="p-2.5 text-center">
-                        <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-100 text-slate-800 border border-slate-300">
-                          {ord.status}
-                        </span>
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-        </div>
-      )}
-
-      {/* TAB 7: ADVANCE LEDGER */}
-      {activeTab === 'advance' && (
-        <div className="bg-white border border-slate-300/80 rounded-2xl p-5 shadow-sm space-y-4">
-          <div className="border-b border-slate-100 pb-3 flex justify-between items-center">
-            <div>
-              <h2 className="text-sm font-semibold text-slate-900 uppercase tracking-wider">
-                Customer Advance Deposits & Old Gold (URD) Ledger
-              </h2>
-              <p className="text-xs text-slate-500">
-                Audit trail of cash advances, bank transfers, and old scrap trade-in receipts.
-              </p>
-            </div>
-          </div>
-
-          <div className="overflow-x-auto border border-slate-200 rounded-xl shadow-2xs">
-            <table className="w-full text-left text-xs border-collapse">
-              <thead className="bg-slate-50 text-slate-700 font-bold border-b border-slate-200 text-[11px]">
-                <tr>
-                  <th className="p-2.5 border-r border-slate-200 w-28">Order No</th>
-                  <th className="p-2.5 border-r border-slate-200">Customer Name</th>
-                  <th className="p-2.5 border-r border-slate-200 text-right w-32">Cash Advance (₹)</th>
-                  <th className="p-2.5 border-r border-slate-200 text-right w-32">Bank / UPI Advance</th>
-                  <th className="p-2.5 border-r border-slate-200 text-right w-32">Old Gold (URD) (₹)</th>
-                  <th className="p-2.5 border-r border-slate-200 text-right w-32 font-bold text-emerald-900">
-                    Total Advance
-                  </th>
-                  <th className="p-2.5 text-right w-32 font-bold text-rose-900">Balance Due</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-200 bg-white font-mono text-xs">
-                {orders.map((ord) => {
-                  const cashAdv = ord.payment.cash_received || 0;
-                  const bankAdv = ord.payment.advance_amt || 0;
-                  const urdAdv = ord.payment.purchase_amt || 0;
-                  const totAdv = bankAdv + urdAdv;
-
-                  return (
-                    <tr key={ord.id} className="hover:bg-slate-50">
-                      <td className="p-2.5 border-r border-slate-200 font-bold text-blue-900">
-                        {ord.order_no}
-                      </td>
-                      <td className="p-2.5 border-r border-slate-200 font-sans font-bold text-slate-900">
-                        {ord.header.customer_n || 'Patron'}
-                      </td>
-                      <td className="p-2.5 border-r border-slate-200 text-right text-slate-700">
-                        {formatCurrency(cashAdv)}
-                      </td>
-                      <td className="p-2.5 border-r border-slate-200 text-right text-blue-900 font-bold">
-                        {formatCurrency(bankAdv)}
-                      </td>
-                      <td className="p-2.5 border-r border-slate-200 text-right text-amber-900 font-bold">
-                        {formatCurrency(urdAdv)}
-                      </td>
-                      <td className="p-2.5 border-r border-slate-200 text-right font-semibold text-emerald-900">
-                        {formatCurrency(totAdv)}
-                      </td>
-                      <td className="p-2.5 text-right font-semibold text-rose-900">
-                        {formatCurrency(ord.payment.balance_amount)}
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-        </div>
-      )}
-
-      {/* Modals */}
-      <ColumnSettingsModal
-        isOpen={showColumnSettings}
-        onClose={() => setShowColumnSettings(false)}
-        columns={orderColumns}
-        onSave={(newCols) => setOrderColumns(newCols)}
-      />
-
-      <FieldHelpModal
-        isOpen={showHelp}
-        onClose={() => setShowHelp(false)}
-        screenName="New Order Booking"
-      />
-
-      <PrintVoucherModal
-        isOpen={showPrint}
-        onClose={() => setShowPrint(false)}
-        voucherType="Order"
-        data={{
-          order_no: selectedOrderId ? orders.find((o) => o.id === selectedOrderId)?.order_no : 'ORD-2026-084',
-          header,
-          items,
-          payment,
-        }}
-      />
-
-      <WhatsAppShareModal
-        isOpen={showWhatsApp}
-        onClose={() => setShowWhatsApp(false)}
-        recipientName={header.customer_n || 'Valued Patron'}
-        phone={header.ph_no || '9819033445'}
-        defaultMessage={`Namaste ${header.customer_n || 'Sir/Madam'}, Order ORD-2026-084 (${items[0]?.item_name}) confirmed at Swarna Jewellers. Advance: ${formatCurrency(payment.advance_amt)}. Balance: ${formatCurrency(payment.balance_amount)}. Delivery: ${header.delivery_date}.`}
-      />
-
-      {/* Karagir Modals */}
-      {modalTargetOrder && (
-        <>
-          <AssignKaragirModal
-            isOpen={showAssignModal}
-            onClose={() => {
-              setShowAssignModal(false);
-              setModalTargetOrder(null);
-            }}
-            order={modalTargetOrder}
-            onAssign={handleAssignKaragir}
-            onPrintJobCard={(ord, asg) => handleOpenJobCard(ord, asg)}
-            karagirs={karagirs}
-            onSaveKaragir={onSaveKaragir}
-          />
-
-          <KaragirJobCardModal
-            isOpen={showJobCardModal}
-            onClose={() => {
-              setShowJobCardModal(false);
-              setModalTargetOrder(null);
-              setActiveJobAssignment(undefined);
-            }}
-            order={modalTargetOrder}
-            assignment={activeJobAssignment}
-          />
-
-          <ReceiveKaragirModal
-            isOpen={showReceiveModal}
-            onClose={() => {
-              setShowReceiveModal(false);
-              setModalTargetOrder(null);
-            }}
-            order={modalTargetOrder}
-            onReceive={handleReceiveFromKaragir}
-          />
-        </>
-      )}
-
-      {/* Enlarged Photo Preview Modal */}
-      {enlargedPhotoUrl && (
-        <div className="fixed inset-0 bg-slate-900/80 z-60 flex items-center justify-center p-4">
-          <div className="bg-white p-4 rounded-2xl max-w-lg w-full space-y-3 shadow-xl border border-slate-200/90 animate-in fade-in zoom-in-95 duration-150">
-            <div className="flex justify-between items-center border-b border-slate-100 pb-2">
-              <span className="font-bold text-slate-900 text-xs flex items-center space-x-1.5">
-                <Image className="w-4 h-4 text-amber-600" />
-                <span>Ornament Design Sample Preview</span>
-              </span>
-              <button
-                onClick={() => setEnlargedPhotoUrl(null)}
-                className="p-1 text-slate-500 hover:text-slate-800 rounded-lg hover:bg-slate-100 cursor-pointer"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-            <div className="w-full max-h-[70vh] rounded-xl overflow-hidden bg-slate-50 flex items-center justify-center border border-slate-200">
-              <img
-                src={enlargedPhotoUrl}
-                alt="Enlarged Ornament Sample"
-                className="w-full h-full max-h-[68vh] object-contain"
+            <div className="sm:col-span-1">
+              <label className={`block mb-1 ${labelCls}`}>Qty</label>
+              <input
+                type="number"
+                min={1}
+                value={orderQty}
+                onChange={(e) => {
+                  const prevQty = Math.max(1, orderQty || 1);
+                  const nextQty = Math.max(1, parseInt(e.target.value, 10) || 1);
+                  const ratio = nextQty / prevQty;
+                  setOrderQty(nextQty);
+                  const wtVal = parseFloat(estWeightG) || 0;
+                  const mkgVal = parseFloat(makingCharges) || 0;
+                  const stnVal = parseFloat(stoneCharges) || 0;
+                  if (wtVal > 0) setEstWeightG(String(roundTo(wtVal * ratio, 3)));
+                  if (mkgVal > 0) setMakingCharges(String(roundTo(mkgVal * ratio, 2)));
+                  if (stnVal > 0) setStoneCharges(String(roundTo(stnVal * ratio, 2)));
+                }}
+                className={`w-full rounded-lg border px-2 py-1.5 text-xs text-center font-bold outline-none ${inputCls}`}
               />
             </div>
+
+            <div className="sm:col-span-2">
+              <label className={`block mb-1 ${labelCls}`}>* Est. Weight (g)</label>
+              <input
+                type="number"
+                step="0.001"
+                required
+                value={estWeightG}
+                onChange={(e) => setEstWeightG(e.target.value)}
+                placeholder="0.000"
+                className={`w-full rounded-lg border px-2.5 py-1.5 text-xs font-semibold outline-none ${inputCls}`}
+              />
+            </div>
+
+            <div className="sm:col-span-2">
+              <label className={`block mb-1 ${labelCls}`}>Making (₹)</label>
+              <input
+                type="number"
+                value={makingCharges}
+                onChange={(e) => setMakingCharges(e.target.value)}
+                placeholder="0"
+                className={`w-full rounded-lg border px-2.5 py-1.5 text-xs outline-none ${inputCls}`}
+              />
+            </div>
+
+            <div className="sm:col-span-2 flex items-end">
+              <button
+                type="button"
+                onClick={() => setShowOptional((s) => !s)}
+                className={`w-full py-1.5 px-2 rounded-lg border text-[11px] font-semibold flex items-center justify-center gap-1 cursor-pointer ${
+                  isDark
+                    ? 'border-white/15 text-amber-300 hover:bg-white/10'
+                    : 'border-slate-300 text-rose-700 hover:bg-white'
+                }`}
+              >
+                {showOptional ? <ChevronUp className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />}
+                URD / Notes
+              </button>
+            </div>
+
+            <div className="sm:col-span-3">
+              <label className={`block mb-1 ${labelCls}`}>Cash Advance (₹)</label>
+              <input
+                type="number"
+                value={advanceCash}
+                onChange={(e) => setAdvanceCash(e.target.value)}
+                placeholder="0"
+                className={`w-full rounded-lg border px-2.5 py-1.5 text-xs font-semibold outline-none ${inputCls}`}
+              />
+            </div>
+
+            <div className="sm:col-span-3">
+              <label className={`block mb-1 ${labelCls}`}>Bank / UPI Advance (₹)</label>
+              <input
+                type="number"
+                value={advanceBank}
+                onChange={(e) => setAdvanceBank(e.target.value)}
+                placeholder="0"
+                className={`w-full rounded-lg border px-2.5 py-1.5 text-xs font-semibold outline-none ${inputCls}`}
+              />
+            </div>
+
+            <div className="sm:col-span-6 flex items-end justify-between gap-3">
+              <label className="flex items-center gap-1.5 text-xs font-medium cursor-pointer pb-1.5">
+                <input
+                  type="checkbox"
+                  checked={isTaxExempt}
+                  onChange={(e) => setIsTaxExempt(e.target.checked)}
+                  className="rounded accent-rose-600"
+                />
+                Estimate Only (Skip GST)
+              </label>
+              <div className="text-right text-xs">
+                <span className="opacity-70">Rate: </span>
+                <strong>₹{activeRatePerGm.toLocaleString('en-IN')}/g</strong>
+              </div>
+            </div>
+
+            {showOptional && (
+              <div className="sm:col-span-12 pt-3 border-t border-slate-500/20 grid grid-cols-1 sm:grid-cols-4 gap-3">
+                <div>
+                  <label className={`block mb-1 ${labelCls}`}>Old Gold Weight (g)</label>
+                  <input
+                    type="number"
+                    step="0.001"
+                    value={oldGoldWt}
+                    onChange={(e) => setOldGoldWt(e.target.value)}
+                    placeholder="0.000"
+                    className={`w-full rounded-lg border px-2.5 py-1.5 text-xs outline-none ${inputCls}`}
+                  />
+                </div>
+                <div>
+                  <label className={`block mb-1 ${labelCls}`}>Old Gold Value (₹)</label>
+                  <input
+                    type="number"
+                    value={oldGoldVal}
+                    onChange={(e) => setOldGoldVal(e.target.value)}
+                    placeholder="0"
+                    className={`w-full rounded-lg border px-2.5 py-1.5 text-xs outline-none ${inputCls}`}
+                  />
+                </div>
+                <div>
+                  <label className={`block mb-1 ${labelCls}`}>Stone Charges (₹)</label>
+                  <input
+                    type="number"
+                    value={stoneCharges}
+                    onChange={(e) => setStoneCharges(e.target.value)}
+                    placeholder="0"
+                    className={`w-full rounded-lg border px-2.5 py-1.5 text-xs outline-none ${inputCls}`}
+                  />
+                </div>
+                <div>
+                  <label className={`block mb-1 ${labelCls}`}>Design Size / Notes</label>
+                  <input
+                    type="text"
+                    value={designNotes}
+                    onChange={(e) => setDesignNotes(e.target.value)}
+                    placeholder="e.g. 18 inch antique finish"
+                    className={`w-full rounded-lg border px-2.5 py-1.5 text-xs outline-none ${inputCls}`}
+                  />
+                </div>
+              </div>
+            )}
           </div>
+
+          {/* Reference / Design Images Upload for Karigar */}
+          <div className={`p-3 rounded-xl border space-y-2 ${subSurface}`}>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <ImageIcon className="w-4 h-4 text-amber-500" />
+                <div>
+                  <span className="font-bold text-xs block">
+                    Order Design / Reference Images (Optional for Karagir)
+                  </span>
+                  <span className="text-[10.5px] opacity-70">
+                    Attached securely to this order and shared exclusively with the assigned karagir
+                  </span>
+                </div>
+              </div>
+              <label className="px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-[11px] font-bold inline-flex items-center gap-1.5 cursor-pointer">
+                <Upload className="w-3.5 h-3.5" />
+                <span>Upload Design Image(s)</span>
+                <input
+                  type="file"
+                  accept="image/*"
+                  multiple
+                  className="hidden"
+                  onChange={async (e) => {
+                    const files = e.target.files;
+                    if (!files || files.length === 0) return;
+                    const next: string[] = [];
+                    for (let i = 0; i < files.length; i += 1) {
+                      try {
+                        next.push(await compressImageFileToDataUrl(files[i], 900, 0.82));
+                      } catch {}
+                    }
+                    if (next.length > 0) {
+                      setOrderDesignPhotos((prev) => Array.from(new Set([...prev, ...next])));
+                    }
+                    e.target.value = '';
+                  }}
+                />
+              </label>
+            </div>
+            {orderDesignPhotos.length > 0 && (
+              <div className="flex flex-wrap items-center gap-2 pt-1">
+                {orderDesignPhotos.map((src, idx) => (
+                  <div
+                    key={idx}
+                    className="relative group w-16 h-16 rounded-lg overflow-hidden border border-amber-500/40"
+                  >
+                    <button
+                      type="button"
+                      onClick={() => setEnlargedImageUrl(src)}
+                      className="w-full h-full cursor-pointer"
+                      title="Click to enlarge"
+                    >
+                      <img src={src} alt={`Order ref ${idx + 1}`} className="w-full h-full object-cover" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setOrderDesignPhotos((prev) => prev.filter((_, i) => i !== idx))
+                      }
+                      className="absolute top-0.5 right-0.5 p-0.5 rounded bg-rose-600 text-white opacity-90 hover:opacity-100 cursor-pointer"
+                      title="Remove image"
+                    >
+                      <Trash2 className="w-2.5 h-2.5" />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
+          {/* Summary Strip */}
+          <div className={`p-3.5 rounded-xl border flex flex-wrap items-center justify-between gap-4 ${subSurface}`}>
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-x-6 gap-y-1 text-xs">
+              <div>
+                <span className="opacity-70 block text-[10px] uppercase">Taxable Value</span>
+                <strong>{formatCurrency(estimateSummary.taxable)}</strong>
+              </div>
+              <div>
+                <span className="opacity-70 block text-[10px] uppercase">
+                  {isTaxExempt
+                    ? 'GST'
+                    : isInterState
+                      ? 'IGST (3%)'
+                      : 'CGST 1.5% + SGST 1.5%'}
+                </span>
+                <strong className="text-emerald-500">
+                  {isTaxExempt ? '₹0' : formatCurrency(estimateSummary.taxes.gstAmt)}
+                </strong>
+              </div>
+              <div>
+                <span className="opacity-70 block text-[10px] uppercase">Advance Paid</span>
+                <strong className="text-sky-500">{formatCurrency(estimateSummary.totalAdvance)}</strong>
+              </div>
+              <div>
+                <span className="opacity-70 block text-[10px] uppercase">Est. Grand Total</span>
+                <strong className="text-[#d9467e] text-sm">
+                  {formatCurrency(estimateSummary.grandTotal)}
+                </strong>
+              </div>
+            </div>
+
+            <button
+              type="submit"
+              className="px-5 py-2.5 rounded-lg bg-[#871246] hover:bg-[#6e0e39] text-white text-xs font-bold shadow flex items-center gap-2 cursor-pointer"
+            >
+              <Plus className="w-4 h-4" /> Save Order Booking
+            </button>
+          </div>
+        </form>
+      )}
+
+      {/* TAB 2 / 3 / 4: QUEUE, READY, DELIVERED */}
+      {activeTab !== 'book' && (
+        <div className="space-y-3">
+          <div className="relative max-w-md">
+            <Search className="w-4 h-4 opacity-50 absolute left-3 top-2" />
+            <input
+              type="text"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Search Order #, Customer, Phone, Karagir or Vendor..."
+              className={`w-full rounded-lg border pl-9 pr-3 py-1.5 text-xs outline-none ${inputCls}`}
+            />
+          </div>
+          {activeTab === 'queue' && renderOrderTable(queueOrders, 'queue')}
+          {activeTab === 'ready' && renderOrderTable(readyOrders, 'ready')}
+          {activeTab === 'history' && renderOrderTable(historyOrders, 'history')}
         </div>
       )}
+
+      {/* Assign to Karagir OR Vendor Modal */}
+      {assignModalOrder && (
+        <AssignKaragirModal
+          isOpen={!!assignModalOrder}
+          order={assignModalOrder}
+          karagirs={karagirs}
+          vendors={vendors}
+          onSaveKaragir={onSaveKaragir}
+          onAssign={handleAssignSubmit}
+          onClose={() => setAssignModalOrder(null)}
+        />
+      )}
+
+      {/* Receive Finished Ornament Modal */}
+      {receiveModalOrder && (
+        <ReceiveKaragirModal
+          isOpen={!!receiveModalOrder}
+          order={receiveModalOrder}
+          onReceive={handleReceiveSubmit}
+          onClose={() => setReceiveModalOrder(null)}
+        />
+      )}
+
+      {/* Shared Quick Add Customer Modal (Same validated popup as Sales POS) */}
+      <QuickAddCustomerModal
+        isOpen={showQuickCustomer}
+        onClose={() => setShowQuickCustomer(false)}
+        existingCustomers={customers}
+        defaultState={supplyState}
+        tenantId={effectiveTenantId}
+        branchId={effectiveBranchId}
+        onSaveCustomer={handleQuickCustomerSaved}
+      />
+
+      {/* Order Details & Design Image Upload Modal */}
+      {(() => {
+        const detailsOrder = detailsModalOrderId
+          ? orders.find((o) => o.id === detailsModalOrderId) || null
+          : null;
+        if (!detailsOrder || typeof document === 'undefined') return null;
+        const orderImages = getOrderAllImages(detailsOrder);
+        const primary = detailsOrder.items[0];
+        return createPortal(
+          <div
+            style={{ top: 0, left: 0, right: 0, bottom: 0, margin: 0 }}
+            className="fixed inset-0 z-[120] bg-black/65 backdrop-blur-xs flex items-center justify-center p-4"
+            onClick={() => setDetailsModalOrderId(null)}
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className={`w-full max-w-2xl rounded-2xl border shadow-2xl overflow-hidden text-xs ${
+                isDark ? 'bg-[#0b1324] border-white/20 text-slate-100' : 'bg-white border-slate-300 text-slate-900'
+              }`}
+            >
+              <div className="px-4 py-3 bg-[#871246] text-white flex items-center justify-between">
+                <div>
+                  <h3 className="text-sm font-bold flex items-center gap-2">
+                    <ImageIcon className="w-4 h-4 text-amber-300" />
+                    <span>Order Details — {detailsOrder.order_no}</span>
+                  </h3>
+                  <p className="text-[11px] opacity-85">
+                    Order ID: <span className="font-mono">{detailsOrder.id}</span> • Status: {detailsOrder.status}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setDetailsModalOrderId(null)}
+                  className="p-1 rounded hover:bg-white/15 cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <div className="p-4 space-y-4">
+                {/* Summary details */}
+                <div className={`p-3 rounded-xl border grid grid-cols-2 sm:grid-cols-4 gap-3 ${subSurface}`}>
+                  <div>
+                    <span className="text-[10px] uppercase opacity-65 block">Customer</span>
+                    <strong>{detailsOrder.header.customer_n}</strong>
+                    <span className="block text-[10.5px] opacity-70">{detailsOrder.header.ph_no}</span>
+                  </div>
+                  <div>
+                    <span className="text-[10px] uppercase opacity-65 block">Ornament</span>
+                    <strong>{primary?.item_name || 'Custom Ornament'}</strong>
+                    <span className="block text-[10.5px] opacity-70">
+                      {detailsOrder.header.n5 || 'Gold'} ({primary?.purity || 91.6}%)
+                    </span>
+                  </div>
+                  <div>
+                    <span className="text-[10px] uppercase opacity-65 block">Est. Weight / Due</span>
+                    <strong>{formatWeight(primary?.net_wt || 0)}</strong>
+                    <span className="block text-[10.5px] opacity-70">Due {detailsOrder.header.delivery_date}</span>
+                  </div>
+                  <div>
+                    <span className="text-[10px] uppercase opacity-65 block">Assigned Karagir</span>
+                    <strong>{detailsOrder.assigned_karagir || 'Not Yet Assigned'}</strong>
+                    {detailsOrder.header.remark && (
+                      <span className="block text-[10.5px] opacity-70 truncate">{detailsOrder.header.remark}</span>
+                    )}
+                  </div>
+                </div>
+
+                {/* Design Images Association & Upload */}
+                <div className={`p-3.5 rounded-xl border space-y-3 ${subSurface}`}>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <h4 className="font-bold text-xs flex items-center gap-1.5">
+                        <ImageIcon className="w-4 h-4 text-amber-500" />
+                        <span>Reference / Design Images ({orderImages.length})</span>
+                      </h4>
+                      <p className="text-[10.5px] opacity-70">
+                        {detailsOrder.assigned_karagir
+                          ? `Securely shared with assigned karagir: ${detailsOrder.assigned_karagir}`
+                          : 'Saved against this Order ID and automatically shared when a karagir is assigned.'}
+                      </p>
+                    </div>
+                    <label className="px-3 py-1.5 rounded-lg bg-[#871246] hover:bg-[#6e0e39] text-white text-[11px] font-bold inline-flex items-center gap-1.5 cursor-pointer">
+                      <Upload className="w-3.5 h-3.5" />
+                      <span>Upload Design Image(s)</span>
+                      <input
+                        type="file"
+                        accept="image/*"
+                        multiple
+                        className="hidden"
+                        onChange={(e) => {
+                          handleUploadImagesToOrder(detailsOrder.id, e.target.files);
+                          e.target.value = '';
+                        }}
+                      />
+                    </label>
+                  </div>
+
+                  {orderImages.length === 0 ? (
+                    <div className="py-6 rounded-xl border border-dashed border-slate-500/30 text-center opacity-70">
+                      No reference images uploaded for this order yet. Click &quot;Upload Design Image(s)&quot; above.
+                    </div>
+                  ) : (
+                    <div className="grid grid-cols-3 sm:grid-cols-4 gap-3">
+                      {orderImages.map((src, idx) => (
+                        <div
+                          key={idx}
+                          className={`relative group rounded-xl overflow-hidden border ${
+                            isDark ? 'border-white/15 bg-black/30' : 'border-slate-300 bg-slate-50'
+                          }`}
+                        >
+                          <button
+                            type="button"
+                            onClick={() => setEnlargedImageUrl(src)}
+                            className="w-full h-28 block relative cursor-pointer"
+                            title="Click to enlarge"
+                          >
+                            <img
+                              src={src}
+                              alt={`Design ${idx + 1} for ${detailsOrder.order_no}`}
+                              className="w-full h-full object-cover"
+                            />
+                            <span className="absolute inset-0 bg-black/35 opacity-0 group-hover:opacity-100 flex items-center justify-center transition-opacity">
+                              <ZoomIn className="w-5 h-5 text-white" />
+                            </span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleRemoveImageFromOrder(detailsOrder.id, src)}
+                            className="absolute top-1.5 right-1.5 p-1 rounded-lg bg-rose-600 text-white opacity-90 hover:opacity-100 cursor-pointer"
+                            title="Remove design photo"
+                          >
+                            <Trash2 className="w-3 h-3" />
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              <div
+                className={`px-4 py-2.5 border-t flex items-center justify-between ${
+                  isDark ? 'border-white/10 bg-[#121a2d]' : 'border-slate-200 bg-slate-50'
+                }`}
+              >
+                {!detailsOrder.assigned_karagir ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setDetailsModalOrderId(null);
+                      setAssignModalOrder(detailsOrder);
+                    }}
+                    className="px-3.5 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <Hammer className="w-3.5 h-3.5" /> Assign Karagir Now
+                  </button>
+                ) : (
+                  <span className="text-[11px] opacity-70">
+                    Assigned to <strong>{detailsOrder.assigned_karagir}</strong>
+                  </span>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setDetailsModalOrderId(null)}
+                  className="px-4 py-1.5 rounded-lg bg-[#871246] hover:bg-[#6e0e39] text-white text-xs font-bold cursor-pointer"
+                >
+                  Done
+                </button>
+              </div>
+            </div>
+          </div>,
+          document.body
+        );
+      })()}
+
+      {/* Full-Size Design Image Lightbox Modal */}
+      {enlargedImageUrl &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            style={{ top: 0, left: 0, right: 0, bottom: 0, margin: 0 }}
+            className="fixed inset-0 z-[140] bg-black/85 backdrop-blur-sm flex items-center justify-center p-4"
+            onClick={() => setEnlargedImageUrl(null)}
+          >
+            <div onClick={(e) => e.stopPropagation()} className="relative max-w-3xl max-h-[85vh]">
+              <button
+                type="button"
+                onClick={() => setEnlargedImageUrl(null)}
+                className="absolute -top-3 -right-3 px-2.5 py-1 rounded-full bg-[#871246] text-white text-xs font-bold shadow cursor-pointer"
+              >
+                ✕ Close
+              </button>
+              <img
+                src={enlargedImageUrl}
+                alt="Full-size order reference"
+                className="max-h-[80vh] max-w-full rounded-xl object-contain border border-white/20 shadow-2xl"
+              />
+            </div>
+          </div>,
+          document.body
+        )}
     </div>
   );
 };

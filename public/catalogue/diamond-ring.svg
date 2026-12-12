@@ -1,0 +1,38 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 600">
+  <defs>
+    <radialGradient id="bg" cx="50%" cy="42%" r="65%">
+      <stop offset="0%" stop-color="#1e293b"/>
+      <stop offset="65%" stop-color="#0f172a"/>
+      <stop offset="100%" stop-color="#04070e"/>
+    </radialGradient>
+    <linearGradient id="plat" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#ffffff"/>
+      <stop offset="40%" stop-color="#e2e8f0"/>
+      <stop offset="70%" stop-color="#94a3b8"/>
+      <stop offset="100%" stop-color="#f8fafc"/>
+    </linearGradient>
+    <linearGradient id="goldBand" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#fff1b0"/>
+      <stop offset="50%" stop-color="#e7ad36"/>
+      <stop offset="100%" stop-color="#98610d"/>
+    </linearGradient>
+  </defs>
+  <rect width="600" height="600" fill="url(#bg)"/>
+  <ellipse cx="300" cy="470" rx="150" ry="26" fill="#000" opacity="0.5"/>
+  <!-- 18K Gold Shank Ring -->
+  <ellipse cx="300" cy="340" rx="125" ry="125" fill="none" stroke="url(#goldBand)" stroke-width="28"/>
+  <ellipse cx="300" cy="340" rx="112" ry="112" fill="none" stroke="#7c4a06" stroke-width="2"/>
+  <!-- Solitaire Crown & Diamond Facets -->
+  <g transform="translate(300,190)">
+    <polygon points="-58,-10 58,-10 38,-46 -38,-46" fill="#e0f2fe" stroke="#bae6fd" stroke-width="2"/>
+    <polygon points="-58,-10 0,48 58,-10" fill="#f8fafc" stroke="#cbd5e1" stroke-width="2"/>
+    <polygon points="-38,-46 0,-10 38,-46" fill="#ffffff" opacity="0.9"/>
+    <polygon points="-24,-10 0,48 24,-10" fill="#bae6fd" opacity="0.6"/>
+    <line x1="-58" y1="-10" x2="58" y2="-10" stroke="#ffffff" stroke-width="2"/>
+    <line x1="-18" y1="-46" x2="0" y2="48" stroke="#e2e8f0" stroke-width="1.5"/>
+    <line x1="18" y1="-46" x2="0" y2="48" stroke="#e2e8f0" stroke-width="1.5"/>
+  </g>
+  <!-- Sparkles -->
+  <path d="M 300 95 L 304 115 L 324 119 L 304 123 L 300 143 L 296 123 L 276 119 L 296 115 Z" fill="#ffffff"/>
+  <path d="M 415 160 L 417 170 L 427 172 L 417 174 L 415 184 L 413 174 L 403 172 L 413 170 Z" fill="url(#plat)"/>
+</svg>

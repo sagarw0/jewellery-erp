@@ -22,8 +22,37 @@ import {
   BackupMediaOption,
   UserRole,
   BranchId,
+  BranchInfo,
   AuthUser,
+  TenantConfig,
+  PartnerChatMessage,
+  PartnerChatRole,
 } from './types/erp';
+import {
+  buildCleanChartOfAccounts,
+  buildTenantCatalogues,
+  DEFAULT_TENANT_ID,
+  ensureSecondSampleTenantSeeded,
+  ensureTenantSeeded,
+  getRegisteredTenants,
+  ProvisionedStaffSeed,
+  resolveActiveTenantFromBrowser,
+  saveRegisteredTenant,
+  setActiveTenantPreference,
+} from './utils/tenantEngine';
+import {
+  buildInitialDemoPartnerChats,
+  buildPartnerChatChannels,
+  countUnreadChatsForChannel,
+} from './utils/partnerChatEngine';
+import { TenantOnboardingModal } from './components/common/TenantOnboardingModal';
+import {
+  INITIAL_BRANCHES,
+  computeBranchDayBookSummary,
+  filterRecordsByBranch,
+  getBranchDisplayName,
+  resolveWriteBranchId,
+} from './utils/branchEngine';
 import {
   INITIAL_ACCOUNTS,
   INITIAL_VENDORS,
@@ -34,21 +63,57 @@ import {
   INITIAL_DAYBOOK,
   INITIAL_DAYBOOK_SUMMARY,
   INITIAL_DEBTORS,
+  INITIAL_SAMPLE_CUSTOMERS,
+  INITIAL_SALES_INVOICES,
   INITIAL_STOCK,
   INITIAL_STOCK_REFILL_ITEMS,
   INITIAL_LEDGER_DEBIT,
   INITIAL_LEDGER_CREDIT,
   INITIAL_BACKUP_STATUS,
 } from './utils/mockData';
-import { cloudService } from './lib/supabase';
+import { cloudService, checkSupabaseConnection } from './lib/supabase';
 
 import { LoginView } from './components/auth/LoginView';
+import { PartnerPortalView, KaragirPortalSubmitPayload } from './components/portal/PartnerPortalView';
+import { db, localDb, DatabaseExportPayload } from './db/database';
+import { TABLE_NAMES } from './db/schema';
+import { normalizeMobile10, parsePortalQueryParams } from './utils/partnerLinks';
 import { Navbar, ROLE_NAV_PERMISSIONS } from './components/layout/Navbar';
-import { SubNavbar } from './components/layout/SubNavbar';
+import { FocusedInputPopup } from './components/common/FocusedInputPopup';
 import { DashboardView } from './components/dashboard/DashboardView';
 import { AccountMasterView } from './components/masters/AccountMasterView';
 import { VendorMasterView } from './components/masters/VendorMasterView';
 import { KaragirMasterView } from './components/masters/KaragirMasterView';
+import { CustomerMasterView } from './components/masters/CustomerMasterView';
+import {
+  CustomerRecord,
+  VendorOrderRecord,
+  VendorLowStockNotification,
+  SalesInvoiceRecord,
+  GstTransactionEntry,
+  ReturnRecord,
+} from './types/erp';
+import {
+  evaluateVendorLowStockNotifications,
+  reconcileRefillItemsWithPartners,
+  syncRefillItemsWithVaultStock,
+} from './utils/vendorStockMonitor';
+import {
+  debtorsToCustomers,
+  upsertCustomerToDebtors,
+  upsertAccountBalance,
+  applyVendorBalanceDelta,
+  seedInitialGstLedger,
+  summarizeGstLedger,
+  buildPurchaseAccountingEffects,
+  buildSaleAccountingEffects,
+  buildOrderAdvanceEffects,
+  buildRefineryAccountingEffects,
+  buildSalesReturnEffects,
+  buildPurchaseReturnEffects,
+  inferMetalCategory,
+} from './utils/accountingEngine';
+import { roundTo } from './utils/calculations';
 import { ItemCreationView } from './components/masters/ItemCreationView';
 import { BarcodeView } from './components/masters/BarcodeView';
 import { NewOrderBookingView } from './components/transactions/NewOrderBookingView';
@@ -61,12 +126,24 @@ import { AccountDisplayView } from './components/accounts/AccountDisplayView';
 import { StockReportView } from './components/stock/StockReportView';
 import { StockRefillAlertModal } from './components/stock/StockRefillAlertModal';
 import { StockRefillManagerView } from './components/stock/StockRefillManagerView';
+import { CatalogueManagerView } from './components/catalogue/CatalogueManagerView';
+import { DigitalCatalogueView } from './components/catalogue/DigitalCatalogueView';
+import { NamabhItemDetailModal } from './components/catalogue/NamabhItemDetailModal';
+import {
+  ShopCatalogueConfig,
+  CatalogueEnquiry,
+} from './types/erp';
+import {
+  INITIAL_SHOP_CATALOGUES,
+  parseCatalogueQueryParams,
+} from './utils/catalogueEngine';
 import { BackupManagerView } from './components/backup/BackupManagerView';
 import { FieldDictionaryView } from './components/dictionary/FieldDictionaryView';
 import { GoldSchemeView } from './components/common/GoldSchemeView';
 import { MessengerView } from './components/common/MessengerView';
 import { SettingsView } from './components/common/SettingsView';
 import { AnalyticsModal } from './components/dashboard/AnalyticsModal';
+import { BranchDetailsView } from './components/dashboard/BranchDetailsView';
 import { BullionRateModal } from './components/common/BullionRateModal';
 import { AiAssistantModal } from './components/common/AiAssistantModal';
 import { bullionRatesService } from './services/bullionRatesService';
@@ -84,12 +161,38 @@ export function App() {
   // Authentication State (Starts with Login Page)
   const [currentUser, setCurrentUser] = useState<AuthUser | null>(null);
 
-  // Staff Users & RBAC Management State
-  const [staffUsers, setStaffUsers] = useState<ManagedUser[]>(INITIAL_STAFF_USERS);
+  // Multi-Tenant Registry & Domain/Subdomain Resolver
+  const [allTenants, setAllTenants] = useState<TenantConfig[]>(() => {
+    ensureSecondSampleTenantSeeded();
+    return getRegisteredTenants();
+  });
+  const [tenantContext, setTenantContext] = useState<{ tenant: TenantConfig; lockedByDomain: boolean }>(() =>
+    resolveActiveTenantFromBrowser()
+  );
+  const activeTenant = tenantContext.tenant;
+  const lockedByDomain = tenantContext.lockedByDomain;
+  const [showTenantOnboarding, setShowTenantOnboarding] = useState(false);
+
+  // Staff Users & RBAC Management State (Persisted in Tenant-Scoped LocalDB)
+  const [staffUsers, setStaffUsers] = useState<ManagedUser[]>(() => db.staffUsers.getAll());
   const [showUserRoleModal, setShowUserRoleModal] = useState(false);
+  const [rbacAlert, setRbacAlert] = useState<string | null>(null);
+  const [cloudStatus, setCloudStatus] = useState<{ connected: boolean; checked: boolean }>({
+    connected: false,
+    checked: false,
+  });
 
   // Multi-Branch State ('all' = Consolidated View across all branches)
+  const [branches, setBranches] = useState<BranchInfo[]>(() =>
+    localDb.getTable<BranchInfo[]>('erp_branches', activeTenant.is_demo ? INITIAL_BRANCHES : [])
+  );
   const [selectedBranch, setSelectedBranch] = useState<BranchId>('all');
+  const selectedBranchLabel = getBranchDisplayName(branches, selectedBranch);
+  const activeWriteBranchId = resolveWriteBranchId(
+    selectedBranch,
+    currentUser?.branchId,
+    branches[0]?.id || 'mumbai'
+  );
 
   // Executive Analytics Modal State
   const [showAnalytics, setShowAnalytics] = useState(false);
@@ -102,10 +205,10 @@ export function App() {
 
   // Navigation State
   const [currentSection, setCurrentSection] = useState<NavSection>('dashboard');
-  const [masterSubView, setMasterSubView] = useState<MasterSubView>('account_master');
-  const [transSubView, setTransSubView] = useState<TransactionSubView>('new_order');
-  const [accSubView, setAccSubView] = useState<AccountSubView>('day_book');
-  const [stockSubView, setStockSubView] = useState<StockSubView>('stock_report');
+  const [masterSubView, setMasterSubView] = useState<MasterSubView | null>('account_master');
+  const [transSubView, setTransSubView] = useState<TransactionSubView | null>('new_order');
+  const [accSubView, setAccSubView] = useState<AccountSubView | null>('day_book');
+  const [stockSubView, setStockSubView] = useState<StockSubView | null>('stock_report');
 
   // Bullion Rates State (Synced with live bullion service)
   const initialRates = bullionRatesService.getRates();
@@ -127,54 +230,258 @@ export function App() {
     };
   }, []);
 
-  // Core Data Stores (Synced with Supabase Cloud DB)
-  const [accounts, setAccounts] = useState<AccountMaster[]>(INITIAL_ACCOUNTS);
-  const [vendors, setVendors] = useState<Vendor[]>(INITIAL_VENDORS);
-  const [karagirs, setKaragirs] = useState<Karagir[]>(INITIAL_KARAGIRS);
-  const [orders, setOrders] = useState<NewOrderBookingRecord[]>(INITIAL_ORDERS);
-  const [refineries, setRefineries] = useState<RefineryRecord[]>(INITIAL_REFINERY);
-  const [purchases, setPurchases] = useState<PurchaseRecord[]>(INITIAL_PURCHASES);
-  const [daybook, setDaybook] = useState<DayBookEntry[]>(INITIAL_DAYBOOK);
-  const [daybookSummary, setDaybookSummary] = useState<DayBookSummary>(INITIAL_DAYBOOK_SUMMARY);
-  const [debtors, setDebtors] = useState<SundryDebtorRow[]>(INITIAL_DEBTORS);
-  const [stockItems, setStockItems] = useState<StockItem[]>(INITIAL_STOCK);
-  const [debitEntries, setDebitEntries] = useState<DebitLedgerEntry[]>(INITIAL_LEDGER_DEBIT);
-  const [creditEntries, setCreditEntries] = useState<CreditLedgerEntry[]>(INITIAL_LEDGER_CREDIT);
+  // Core Data Stores (Hydrated from Tenant-Scoped LocalDB & Synced with Supabase Cloud DB)
+  const [accounts, setAccounts] = useState<AccountMaster[]>(() => db.accounts.getAll());
+  const [vendors, setVendors] = useState<Vendor[]>(() => db.vendors.getAll());
+  const [karagirs, setKaragirs] = useState<Karagir[]>(() => db.karagirs.getAll());
+  const [orders, setOrders] = useState<NewOrderBookingRecord[]>(() => db.orders.getAll());
+  const [refineries, setRefineries] = useState<RefineryRecord[]>(() => db.refineries.getAll());
+  const [purchases, setPurchases] = useState<PurchaseRecord[]>(() => db.purchases.getAll());
+  const [daybook, setDaybook] = useState<DayBookEntry[]>(() => db.daybook.getAll());
+  const [daybookSummary, setDaybookSummary] = useState<DayBookSummary>(() =>
+    localDb.getTable<DayBookSummary>(
+      'erp_daybook_summary',
+      activeTenant.is_demo
+        ? INITIAL_DAYBOOK_SUMMARY
+        : { total_cash_opening: 0, total_cash_closing: 0, bank_opening: 0, bank_closing: 0 }
+    )
+  );
+  const [debtors, setDebtors] = useState<SundryDebtorRow[]>(() =>
+    localDb.getTable<SundryDebtorRow[]>('erp_debtors', activeTenant.is_demo ? INITIAL_DEBTORS : [])
+  );
+  const [stockItems, setStockItems] = useState<StockItem[]>(() => {
+    const saved = db.stock.getAll();
+    return saved && saved.length > 0 ? saved : activeTenant.is_demo ? INITIAL_STOCK : [];
+  });
+  const [debitEntries, setDebitEntries] = useState<DebitLedgerEntry[]>(() =>
+    localDb.getTable<DebitLedgerEntry[]>(
+      'erp_debit_ledger',
+      activeTenant.is_demo ? INITIAL_LEDGER_DEBIT : []
+    )
+  );
+  const [creditEntries, setCreditEntries] = useState<CreditLedgerEntry[]>(() =>
+    localDb.getTable<CreditLedgerEntry[]>(
+      'erp_credit_ledger',
+      activeTenant.is_demo ? INITIAL_LEDGER_CREDIT : []
+    )
+  );
+  const [customers, setCustomers] = useState<CustomerRecord[]>(() => {
+    const saved = db.customers.getAll();
+    return saved && saved.length > 0
+      ? saved
+      : activeTenant.is_demo
+        ? [...debtorsToCustomers(INITIAL_DEBTORS.slice(0, 4)), ...INITIAL_SAMPLE_CUSTOMERS]
+        : [];
+  });
+  const [vendorOrders, setVendorOrders] = useState<VendorOrderRecord[]>(() =>
+    localDb.getTable<VendorOrderRecord[]>(
+      'erp_vendor_orders',
+      activeTenant.is_demo
+        ? [
+            {
+              id: 'po-init-1',
+              tenant_id: DEFAULT_TENANT_ID,
+              branch_id: 'mumbai',
+              branch_name: 'Mumbai Flagship (Zaveri)',
+              po_no: 'PO-26-001',
+              po_date: '2026-11-25',
+              expected_date: '2026-12-05',
+              vendor_id: INITIAL_VENDORS[0]?.id || 'ven-1',
+              vendor_code: INITIAL_VENDORS[0]?.vendor_code || 'SUP-101',
+              vendor_name: INITIAL_VENDORS[0]?.vendor_name || 'MMTC-PAMP India Bullion Ltd',
+              vendor_phone: INITIAL_VENDORS[0]?.phone,
+              vendor_state: INITIAL_VENDORS[0]?.state || 'Maharashtra (27)',
+              vendor_gstin: INITIAL_VENDORS[0]?.gstin,
+              item_name: '22K Temple Antique Choker Set',
+              category: 'Gold',
+              qty: 1,
+              gross_wt: 42.5,
+              purity: 91.6,
+              expected_rate: 10736,
+              estimated_amount: 456280,
+              status: 'Assigned to Vendor',
+              raised_by: 'Shop',
+              created_at: new Date().toISOString(),
+            },
+          ]
+        : []
+    )
+  );
+  const [previewPartner, setPreviewPartner] = useState<{
+    partnerType: 'vendor' | 'karagir';
+    vendor?: Vendor;
+    karagir?: Karagir;
+    refNo?: string;
+  } | null>(null);
+  const [salesInvoices, setSalesInvoices] = useState<SalesInvoiceRecord[]>(() =>
+    localDb.getTable<SalesInvoiceRecord[]>(
+      'erp_sales_invoices',
+      activeTenant.is_demo ? INITIAL_SALES_INVOICES : []
+    )
+  );
+  const [gstLedger, setGstLedger] = useState<GstTransactionEntry[]>(() =>
+    localDb.getTable<GstTransactionEntry[]>(
+      'erp_gst_ledger',
+      activeTenant.is_demo ? seedInitialGstLedger() : []
+    )
+  );
+  const [returns, setReturns] = useState<ReturnRecord[]>(() =>
+    localDb.getTable<ReturnRecord[]>('erp_returns', [])
+  );
+  const [preselectedVendor, setPreselectedVendor] = useState<string | undefined>(undefined);
+  const [preselectedPoForPurchase, setPreselectedPoForPurchase] =
+    useState<VendorOrderRecord | null>(null);
+  const [preselectedCustomerForOrder, setPreselectedCustomerForOrder] =
+    useState<CustomerRecord | null>(null);
+  const [preselectedCustomerForSale, setPreselectedCustomerForSale] =
+    useState<CustomerRecord | null>(null);
+  const [preselectedOrderForSale, setPreselectedOrderForSale] =
+    useState<NewOrderBookingRecord | null>(null);
   const [backupStatus, setBackupStatus] = useState<BackupStatusInfo[]>(INITIAL_BACKUP_STATUS);
+
+  // Digital Jewellery Catalogue State (Per-shop config + customer enquiries + deep-linking)
+  const initialCatalogueQuery = parseCatalogueQueryParams();
+  const [shopCatalogues, setShopCatalogues] = useState<ShopCatalogueConfig[]>(() =>
+    localDb.getTable<ShopCatalogueConfig[]>(
+      'erp_catalogue_shops',
+      activeTenant.is_demo ? INITIAL_SHOP_CATALOGUES : buildTenantCatalogues(activeTenant, branches)
+    )
+  );
+  const [selectedCatalogueShopId, setSelectedCatalogueShopId] = useState<string>(
+    initialCatalogueQuery.shopId || String(branches[0]?.id || 'mumbai')
+  );
+  const [catalogueEnquiries, setCatalogueEnquiries] = useState<CatalogueEnquiry[]>(() =>
+    localDb.getTable<CatalogueEnquiry[]>('erp_catalogue_enquiries', [])
+  );
+  const [previewCatalogueSlug, setPreviewCatalogueSlug] = useState<string | null>(
+    initialCatalogueQuery.catalogueSlug || null
+  );
+  const [previewCatalogueItemId, setPreviewCatalogueItemId] = useState<string | undefined>(
+    initialCatalogueQuery.itemId
+  );
+  const [inspectedNamabhItemId, setInspectedNamabhItemId] = useState<string | null>(
+    initialCatalogueQuery.namabhItemId || null
+  );
+  const [bookDisplayFilter, setBookDisplayFilter] = useState<{
+    bookType?: string;
+    branchIds?: string[];
+    branchLabel?: string;
+  } | null>(null);
 
   // Stock Refill Target Store & Daily 1st-Login Popup Alert State
   const [refillItems, setRefillItems] = useState<StockRefillItem[]>(() => {
-    try {
-      const saved = localStorage.getItem('swarna_stock_refill_items');
-      if (saved) return JSON.parse(saved);
-    } catch (e) {}
-    return INITIAL_STOCK_REFILL_ITEMS;
+    const saved = localDb.getTable<StockRefillItem[]>(
+      'swarna_stock_refill_items',
+      activeTenant.is_demo ? INITIAL_STOCK_REFILL_ITEMS : []
+    );
+    return activeTenant.is_demo
+      ? reconcileRefillItemsWithPartners(saved, INITIAL_VENDORS, INITIAL_KARAGIRS)
+      : saved;
   });
   const [isStockRefillAlertOpen, setIsStockRefillAlertOpen] = useState(false);
+  const [vendorLowStockNotifications, setVendorLowStockNotifications] = useState<VendorLowStockNotification[]>(() =>
+    localDb.getTable<VendorLowStockNotification[]>('erp_vendor_low_stock_notifications', [])
+  );
+  const [partnerMessages, setPartnerMessages] = useState<PartnerChatMessage[]>(() =>
+    localDb.getTable<PartnerChatMessage[]>(
+      'erp_partner_chats',
+      activeTenant.is_demo ? buildInitialDemoPartnerChats(activeTenant.id) : []
+    )
+  );
+  const [messengerInitialChannelId, setMessengerInitialChannelId] = useState<string | null>(null);
+  const [triggerOpenAddBranch, setTriggerOpenAddBranch] = useState(false);
+
+  // Continuously monitor stock limits against vault items & notify mapped vendors (Branch-Scoped)
+  useEffect(() => {
+    const partnerSynced = reconcileRefillItemsWithPartners(refillItems, vendors, karagirs);
+    const monitoredRefills = syncRefillItemsWithVaultStock(partnerSynced, stockItems);
+    const hasChanges = monitoredRefills.some(
+      (r, idx) =>
+        r.current_stock !== refillItems[idx]?.current_stock ||
+        r.status !== refillItems[idx]?.status ||
+        r.vendor_id !== refillItems[idx]?.vendor_id ||
+        r.vendor_name !== refillItems[idx]?.vendor_name ||
+        r.vendor_phone !== refillItems[idx]?.vendor_phone
+    );
+    if (hasChanges) {
+      setRefillItems(monitoredRefills);
+      localDb.saveTable('swarna_stock_refill_items', monitoredRefills);
+    }
+
+    setVendorLowStockNotifications((prev) => {
+      const next = evaluateVendorLowStockNotifications(
+        monitoredRefills,
+        vendors,
+        prev,
+        branches,
+        activeTenant.id
+      );
+      const changed =
+        next.length !== prev.length ||
+        next.some(
+          (n, i) =>
+            n.id !== prev[i]?.id ||
+            n.current_qty !== prev[i]?.current_qty ||
+            n.min_limit_qty !== prev[i]?.min_limit_qty ||
+            n.required_qty !== prev[i]?.required_qty ||
+            n.status !== prev[i]?.status ||
+            n.updated_at !== prev[i]?.updated_at
+        );
+      if (!changed) return prev;
+      localDb.saveTable('erp_vendor_low_stock_notifications', next);
+      next.forEach((n) => {
+        const prevItem = prev.find((p) => p.id === n.id);
+        if (!prevItem || prevItem.updated_at !== n.updated_at) {
+          cloudService.saveVendorNotification(n, activeTenant.id);
+        }
+      });
+      return next;
+    });
+  }, [stockItems, vendors, karagirs, refillItems, branches, activeTenant.id]);
+
+  const handleAcknowledgeVendorNotification = (notifId: string) => {
+    setVendorLowStockNotifications((prev) => {
+      const next = prev.map((n) =>
+        n.id === notifId
+          ? { ...n, status: 'Acknowledged' as const, updated_at: new Date().toISOString() }
+          : n
+      );
+      localDb.saveTable('erp_vendor_low_stock_notifications', next);
+      const updated = next.find((n) => n.id === notifId);
+      if (updated) cloudService.saveVendorNotification(updated, activeTenant.id);
+      return next;
+    });
+  };
 
   const handleUpdateRefillItem = (updated: StockRefillItem) => {
+    const tagged = {
+      ...updated,
+      tenant_id: updated.tenant_id || activeTenant.id,
+      branch_id: updated.branch_id || activeWriteBranchId,
+    };
     setRefillItems((prev) => {
-      const idx = prev.findIndex((i) => i.id === updated.id);
+      const idx = prev.findIndex((i) => i.id === tagged.id);
       let next: StockRefillItem[];
       if (idx >= 0) {
         next = [...prev];
-        next[idx] = updated;
+        next[idx] = tagged;
       } else {
-        next = [updated, ...prev];
+        next = [tagged, ...prev];
       }
-      try {
-        localStorage.setItem('swarna_stock_refill_items', JSON.stringify(next));
-      } catch (e) {}
+      localDb.saveTable('swarna_stock_refill_items', next);
       return next;
     });
   };
 
   const handleAddRefillItem = (newItem: StockRefillItem) => {
+    const tagged = {
+      ...newItem,
+      tenant_id: newItem.tenant_id || activeTenant.id,
+      branch_id: newItem.branch_id || activeWriteBranchId,
+    };
     setRefillItems((prev) => {
-      const next = [newItem, ...prev];
-      try {
-        localStorage.setItem('swarna_stock_refill_items', JSON.stringify(next));
-      } catch (e) {}
+      const next = [tagged, ...prev];
+      localDb.saveTable('swarna_stock_refill_items', next);
       return next;
     });
   };
@@ -182,41 +489,465 @@ export function App() {
   const handleDeleteRefillItem = (id: string) => {
     setRefillItems((prev) => {
       const next = prev.filter((i) => i.id !== id);
-      try {
-        localStorage.setItem('swarna_stock_refill_items', JSON.stringify(next));
-      } catch (e) {}
+      localDb.saveTable('swarna_stock_refill_items', next);
       return next;
     });
   };
 
-  // Load cloud data from Supabase on startup
+  // Reload all React state slices strictly from the newly selected Tenant's isolated store
+  const reloadTenantWorkspace = (nextTenant: TenantConfig) => {
+    setActiveTenantPreference(nextTenant.id);
+    setAllTenants(getRegisteredTenants());
+    setTenantContext({ tenant: nextTenant, lockedByDomain: false });
+    setCurrentUser(null);
+    setPreviewPartner(null);
+    setRbacAlert(null);
+
+    const nextBranches = localDb.getTable<BranchInfo[]>(
+      'erp_branches',
+      nextTenant.is_demo ? INITIAL_BRANCHES : []
+    );
+    setBranches(nextBranches);
+    setSelectedBranch('all');
+    setSelectedCatalogueShopId(String(nextBranches[0]?.id || 'all'));
+    setStaffUsers(db.staffUsers.getAll());
+    setAccounts(db.accounts.getAll().length > 0 ? db.accounts.getAll() : buildCleanChartOfAccounts());
+    setVendors(db.vendors.getAll());
+    setKaragirs(db.karagirs.getAll());
+    setOrders(db.orders.getAll());
+    setRefineries(db.refineries.getAll());
+    setPurchases(db.purchases.getAll());
+    setDaybook(db.daybook.getAll());
+    setDaybookSummary(
+      localDb.getTable<DayBookSummary>(
+        'erp_daybook_summary',
+        nextTenant.is_demo
+          ? INITIAL_DAYBOOK_SUMMARY
+          : { total_cash_opening: 0, total_cash_closing: 0, bank_opening: 0, bank_closing: 0 }
+      )
+    );
+    setDebtors(
+      localDb.getTable<SundryDebtorRow[]>('erp_debtors', nextTenant.is_demo ? INITIAL_DEBTORS : [])
+    );
+    const nextStock = db.stock.getAll();
+    setStockItems(nextStock.length > 0 ? nextStock : nextTenant.is_demo ? INITIAL_STOCK : []);
+    setDebitEntries(
+      localDb.getTable<DebitLedgerEntry[]>(
+        'erp_debit_ledger',
+        nextTenant.is_demo ? INITIAL_LEDGER_DEBIT : []
+      )
+    );
+    setCreditEntries(
+      localDb.getTable<CreditLedgerEntry[]>(
+        'erp_credit_ledger',
+        nextTenant.is_demo ? INITIAL_LEDGER_CREDIT : []
+      )
+    );
+    const nextCusts = db.customers.getAll();
+    setCustomers(
+      nextCusts.length > 0
+        ? nextCusts
+        : nextTenant.is_demo
+          ? [...debtorsToCustomers(INITIAL_DEBTORS.slice(0, 4)), ...INITIAL_SAMPLE_CUSTOMERS]
+          : []
+    );
+    setVendorOrders(
+      localDb.getTable<VendorOrderRecord[]>('erp_vendor_orders', [])
+    );
+    setSalesInvoices(
+      localDb.getTable<SalesInvoiceRecord[]>(
+        'erp_sales_invoices',
+        nextTenant.is_demo ? INITIAL_SALES_INVOICES : []
+      )
+    );
+    setGstLedger(
+      localDb.getTable<GstTransactionEntry[]>(
+        'erp_gst_ledger',
+        nextTenant.is_demo ? seedInitialGstLedger() : []
+      )
+    );
+    setReturns(localDb.getTable<ReturnRecord[]>('erp_returns', []));
+    setShopCatalogues(
+      localDb.getTable<ShopCatalogueConfig[]>(
+        'erp_catalogue_shops',
+        nextTenant.is_demo ? INITIAL_SHOP_CATALOGUES : buildTenantCatalogues(nextTenant, nextBranches)
+      )
+    );
+    setCatalogueEnquiries(localDb.getTable<CatalogueEnquiry[]>('erp_catalogue_enquiries', []));
+    const nextRefills = localDb.getTable<StockRefillItem[]>(
+      'swarna_stock_refill_items',
+      nextTenant.is_demo ? INITIAL_STOCK_REFILL_ITEMS : []
+    );
+    setRefillItems(
+      nextTenant.is_demo
+        ? reconcileRefillItemsWithPartners(nextRefills, INITIAL_VENDORS, INITIAL_KARAGIRS)
+        : nextRefills
+    );
+    setVendorLowStockNotifications(
+      localDb.getTable<VendorLowStockNotification[]>('erp_vendor_low_stock_notifications', [])
+    );
+    setPartnerMessages(
+      localDb.getTable<PartnerChatMessage[]>(
+        'erp_partner_chats',
+        nextTenant.is_demo ? buildInitialDemoPartnerChats(nextTenant.id) : []
+      )
+    );
+  };
+
+  const handleSwitchTenant = (targetTenantId: string) => {
+    const registered = getRegisteredTenants();
+    const target = registered.find((t) => t.id === targetTenantId);
+    if (!target) return;
+    reloadTenantWorkspace(target);
+  };
+
+  const handleTenantProvisioned = (
+    result: {
+      tenant: TenantConfig;
+      branches: BranchInfo[];
+      ownerUser: ProvisionedStaffSeed;
+    },
+    options?: { switchImmediately?: boolean }
+  ) => {
+    cloudService.saveTenant(result.tenant);
+    result.branches.forEach((b) => cloudService.saveBranch(b, result.tenant.id));
+    cloudService.saveStaffUser(result.ownerUser, result.tenant.id);
+    buildCleanChartOfAccounts().forEach((acc) => cloudService.saveAccount(acc, result.tenant.id));
+    setAllTenants(getRegisteredTenants());
+    if (options?.switchImmediately) {
+      reloadTenantWorkspace(result.tenant);
+    }
+  };
+
+  const handleSaveTenantProfile = (updated: TenantConfig) => {
+    const nextList = saveRegisteredTenant(updated);
+    setAllTenants(nextList);
+    setTenantContext((prev) => ({ ...prev, tenant: updated }));
+    cloudService.saveTenant(updated);
+  };
+
+  // Load cloud data from Supabase on startup / tenant switch (+ hydrate remote ?tenant= buyer links)
   useEffect(() => {
+    let cancelled = false;
+    async function hydrateCloudTenantFromUrlIfNeeded() {
+      try {
+        const searchParams = new URLSearchParams(window.location.search);
+        const paramTenant = (searchParams.get('tenant') || '').trim().toLowerCase();
+        const host = window.location.hostname.toLowerCase();
+        const localTenants = getRegisteredTenants();
+
+        cloudService.listAllTenants().then((remoteList) => {
+          if (cancelled || !remoteList || remoteList.length === 0) return;
+          remoteList.forEach((rt) => saveRegisteredTenant(rt));
+          setAllTenants(getRegisteredTenants());
+        });
+
+        const matchedLocally = paramTenant
+          ? localTenants.find((t) => t.slug.toLowerCase() === paramTenant || t.shop_code.toLowerCase() === paramTenant || t.id === paramTenant)
+          : undefined;
+
+        if (paramTenant && !matchedLocally) {
+          const remote = await cloudService.getTenantByDomainOrSlug(paramTenant);
+          if (!cancelled && remote) {
+            const [cBranches, cStaff] = await Promise.all([
+              cloudService.getBranches(remote.id),
+              cloudService.getStaffUsers(remote.id),
+            ]);
+            saveRegisteredTenant(remote);
+            ensureTenantSeeded(
+              remote,
+              cBranches || [],
+              (cStaff || []).map((s) => ({
+                code: s.code,
+                name: s.name,
+                role: s.role === 'Vendor' ? 'Manager' : s.role,
+                branch: s.branch,
+                branchId: s.branchId || 'all',
+                password: s.password || (s.isOwner ? 'admin123' : 'demo123'),
+                email: s.email,
+                phone: s.phone,
+                status: s.status,
+                isOwner: s.isOwner,
+                tenant_id: remote.id,
+              }))
+            );
+            reloadTenantWorkspace(remote);
+            return;
+          }
+        }
+
+        if (!paramTenant && host && !host.includes('localhost') && !host.startsWith('127.0.0.1')) {
+          const domainMatchLocal = localTenants.find((t) => t.custom_domain?.toLowerCase() === host);
+          if (!domainMatchLocal) {
+            const remoteByDomain = await cloudService.getTenantByDomainOrSlug(host);
+            if (!cancelled && remoteByDomain) {
+              const [cBranches, cStaff] = await Promise.all([
+                cloudService.getBranches(remoteByDomain.id),
+                cloudService.getStaffUsers(remoteByDomain.id),
+              ]);
+              saveRegisteredTenant(remoteByDomain);
+              ensureTenantSeeded(
+                remoteByDomain,
+                cBranches || [],
+                (cStaff || []).map((s) => ({
+                  code: s.code,
+                  name: s.name,
+                  role: s.role === 'Vendor' ? 'Manager' : s.role,
+                  branch: s.branch,
+                  branchId: s.branchId || 'all',
+                  password: s.password || (s.isOwner ? 'admin123' : 'demo123'),
+                  email: s.email,
+                  phone: s.phone,
+                  status: s.status,
+                  isOwner: s.isOwner,
+                  tenant_id: remoteByDomain.id,
+                }))
+              );
+              reloadTenantWorkspace(remoteByDomain);
+            }
+          }
+        }
+      } catch {
+        // ignore URL hydration failure
+      }
+    }
+
     async function loadCloudData() {
       try {
-        const [cAccounts, cVendors, cKaragirs, cOrders, cPurchases, cStock, cDaybook] = await Promise.all([
-          cloudService.getAccounts(),
-          cloudService.getVendors(),
-          cloudService.getKaragirs(),
-          cloudService.getOrders(),
-          cloudService.getPurchases(),
-          cloudService.getStock(),
-          cloudService.getDayBook(),
+        await hydrateCloudTenantFromUrlIfNeeded();
+        const tId = activeTenant.id;
+        const [cBranches, cAccounts, cCustomers, cVendors, cKaragirs, cOrders, cPurchases, cStock, cDaybook, cStaff, cChats] = await Promise.all([
+          cloudService.getBranches(tId),
+          cloudService.getAccounts(tId),
+          cloudService.getCustomers(tId),
+          cloudService.getVendors(tId),
+          cloudService.getKaragirs(tId),
+          cloudService.getOrders(tId),
+          cloudService.getPurchases(tId),
+          cloudService.getStock(tId),
+          cloudService.getDayBook(tId),
+          cloudService.getStaffUsers(tId),
+          cloudService.getPartnerChats(tId),
         ]);
+        if (cancelled) return;
+        if (cBranches && cBranches.length > 0) setBranches(cBranches);
+        if (cStaff && cStaff.length > 0) {
+          setStaffUsers((prev) => {
+            const byCode = new Map(prev.map((u) => [u.code, u]));
+            cStaff.forEach((su) => {
+              byCode.set(su.code, {
+                code: su.code,
+                name: su.name,
+                role: su.role,
+                branch: su.branch,
+                branchId: su.branchId,
+                password: su.password,
+                email: su.email,
+                phone: su.phone,
+                status: su.status === 'Suspended' ? 'Suspended' : 'Active',
+                isOwner: Boolean(su.isOwner),
+                tenant_id: su.tenant_id || tId,
+              });
+            });
+            return Array.from(byCode.values());
+          });
+        }
+        if (cChats && cChats.length > 0) {
+          setPartnerMessages((prev) => {
+            const byId = new Map(prev.map((m) => [m.id, m]));
+            cChats.forEach((cm) => byId.set(cm.id, cm));
+            return Array.from(byId.values()).sort((a, b) => a.created_at.localeCompare(b.created_at));
+          });
+        }
         if (cAccounts && cAccounts.length > 0) setAccounts(cAccounts);
-        if (cVendors && cVendors.length > 0) setVendors(cVendors);
-        if (cKaragirs && cKaragirs.length > 0) setKaragirs(cKaragirs);
+        if (cCustomers && cCustomers.length > 0) setCustomers(cCustomers);
+        if (cVendors && cVendors.length > 0) {
+          setVendors((prev) => {
+            const byId = new Map(prev.map((v) => [v.id, v]));
+            cVendors.forEach((v) => byId.set(v.id, v));
+            return Array.from(byId.values());
+          });
+        }
+        if (cKaragirs && cKaragirs.length > 0) {
+          setKaragirs((prev) => {
+            const byId = new Map(prev.map((k) => [k.id, k]));
+            cKaragirs.forEach((k) => byId.set(k.id, k));
+            return Array.from(byId.values());
+          });
+        }
         if (cOrders && cOrders.length > 0) setOrders(cOrders);
         if (cPurchases && cPurchases.length > 0) setPurchases(cPurchases);
-        if (cStock && cStock.length > 0) setStockItems(cStock);
+        if (cStock && cStock.length > 0) {
+          setStockItems((prev) => {
+            const prevById = new Map(prev.map((s) => [s.id, s]));
+            const merged = cStock.map((cs) => {
+              const existing = prevById.get(cs.id);
+              return existing
+                ? {
+                  ...cs,
+                  image_url: cs.image_url || existing.image_url,
+                  catalogue_published:
+                    cs.catalogue_published !== undefined
+                      ? cs.catalogue_published
+                      : existing.catalogue_published,
+                  catalogue_price_override:
+                    cs.catalogue_price_override || existing.catalogue_price_override,
+                  catalogue_description:
+                    cs.catalogue_description || existing.catalogue_description,
+                  shop_id: cs.shop_id || existing.shop_id,
+                  branch_id: cs.branch_id || existing.branch_id,
+                }
+                : cs;
+            });
+            const seenIds = new Set(cStock.map((s) => s.id));
+            prev.forEach((s) => {
+              if (!seenIds.has(s.id)) merged.push(s);
+            });
+            return merged;
+          });
+        }
         if (cDaybook && cDaybook.length > 0) setDaybook(cDaybook);
       } catch (e) {
         console.warn('Supabase offline or initial schema pending, using in-memory state.');
       }
     }
     loadCloudData();
+    checkSupabaseConnection()
+      .then((res) => {
+        if (!cancelled) setCloudStatus({ connected: Boolean(res.connected), checked: true });
+      })
+      .catch(() => {
+        if (!cancelled) setCloudStatus({ connected: false, checked: true });
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [activeTenant.id]);
+
+  // Persist all core ERP & accounting tables to LocalDB across reloads
+  useEffect(() => {
+    db.accounts.saveAll(accounts);
+  }, [accounts]);
+  useEffect(() => {
+    db.staffUsers.saveAll(staffUsers);
+  }, [staffUsers]);
+  useEffect(() => {
+    db.customers.saveAll(customers);
+  }, [customers]);
+  useEffect(() => {
+    db.vendors.saveAll(vendors);
+  }, [vendors]);
+  useEffect(() => {
+    db.karagirs.saveAll(karagirs);
+  }, [karagirs]);
+  useEffect(() => {
+    db.orders.saveAll(orders);
+  }, [orders]);
+  useEffect(() => {
+    db.purchases.saveAll(purchases);
+  }, [purchases]);
+  useEffect(() => {
+    db.refineries.saveAll(refineries);
+  }, [refineries]);
+  useEffect(() => {
+    db.daybook.saveAll(daybook);
+  }, [daybook]);
+  useEffect(() => {
+    localDb.saveTable('erp_daybook_summary', daybookSummary);
+  }, [daybookSummary]);
+  useEffect(() => {
+    localDb.saveTable('erp_debtors', debtors);
+  }, [debtors]);
+  useEffect(() => {
+    localDb.saveTable('erp_debit_ledger', debitEntries);
+  }, [debitEntries]);
+  useEffect(() => {
+    localDb.saveTable('erp_credit_ledger', creditEntries);
+  }, [creditEntries]);
+  useEffect(() => {
+    localDb.saveTable('erp_sales_invoices', salesInvoices);
+  }, [salesInvoices]);
+  useEffect(() => {
+    localDb.saveTable('erp_gst_ledger', gstLedger);
+  }, [gstLedger]);
+  useEffect(() => {
+    localDb.saveTable('erp_returns', returns);
+  }, [returns]);
+  useEffect(() => {
+    localDb.saveTable('erp_vendor_orders', vendorOrders);
+  }, [vendorOrders]);
+  useEffect(() => {
+    db.stock.saveAll(stockItems);
+  }, [stockItems]);
+  useEffect(() => {
+    localDb.saveTable('erp_branches', branches);
+  }, [branches]);
+  useEffect(() => {
+    localDb.saveTable('erp_catalogue_shops', shopCatalogues);
+  }, [shopCatalogues]);
+  useEffect(() => {
+    localDb.saveTable('erp_catalogue_enquiries', catalogueEnquiries);
+  }, [catalogueEnquiries]);
+  useEffect(() => {
+    localDb.saveTable('erp_partner_chats', partnerMessages);
+  }, [partnerMessages]);
+
+  useEffect(() => {
+    const onStorage = (e: StorageEvent) => {
+      const k = e.key || '';
+      if (k === TABLE_NAMES.CUSTOMERS || k.endsWith(`:${TABLE_NAMES.CUSTOMERS}`)) setCustomers(db.customers.getAll());
+      else if (k === TABLE_NAMES.VENDORS || k.endsWith(`:${TABLE_NAMES.VENDORS}`)) setVendors(db.vendors.getAll());
+      else if (k === TABLE_NAMES.KARAGIRS || k.endsWith(`:${TABLE_NAMES.KARAGIRS}`)) setKaragirs(db.karagirs.getAll());
+      else if (k === TABLE_NAMES.ORDERS || k.endsWith(`:${TABLE_NAMES.ORDERS}`)) setOrders(db.orders.getAll());
+      else if (k === TABLE_NAMES.STOCK || k.endsWith(`:${TABLE_NAMES.STOCK}`)) setStockItems(db.stock.getAll());
+      else if ((k === 'erp_branches' || k.endsWith(':erp_branches')) && e.newValue) {
+        try {
+          setBranches(JSON.parse(e.newValue));
+        } catch { }
+      } else if ((k === 'erp_catalogue_shops' || k.endsWith(':erp_catalogue_shops')) && e.newValue) {
+        try {
+          setShopCatalogues(JSON.parse(e.newValue));
+        } catch { }
+      } else if ((k === 'erp_catalogue_enquiries' || k.endsWith(':erp_catalogue_enquiries')) && e.newValue) {
+        try {
+          setCatalogueEnquiries(JSON.parse(e.newValue));
+        } catch { }
+      } else if ((k === 'erp_vendor_orders' || k.endsWith(':erp_vendor_orders')) && e.newValue) {
+        try {
+          setVendorOrders(JSON.parse(e.newValue));
+        } catch { }
+      } else if ((k === 'swarna_stock_refill_items' || k.endsWith(':swarna_stock_refill_items')) && e.newValue) {
+        try {
+          setRefillItems(JSON.parse(e.newValue));
+        } catch { }
+      } else if ((k === 'erp_vendor_low_stock_notifications' || k.endsWith(':erp_vendor_low_stock_notifications')) && e.newValue) {
+        try {
+          setVendorLowStockNotifications(JSON.parse(e.newValue));
+        } catch { }
+      } else if ((k === 'erp_partner_chats' || k.endsWith(':erp_partner_chats')) && e.newValue) {
+        try {
+          setPartnerMessages(JSON.parse(e.newValue));
+        } catch { }
+      }
+    };
+    window.addEventListener('storage', onStorage);
+    return () => window.removeEventListener('storage', onStorage);
   }, []);
 
-  // Global Keyboard Shortcuts (F2-F12) when authenticated
+  const canAccessSection = (sec: NavSection, actionLabel?: string): boolean => {
+    if (!currentUser) return false;
+    const allowed = ROLE_NAV_PERMISSIONS[currentUser.role] || [];
+    if (allowed.includes(sec)) {
+      setRbacAlert(null);
+      return true;
+    }
+    setRbacAlert(
+      `Access Denied: Role "${currentUser.role}" is not permitted to open ${actionLabel || sec.toUpperCase()}.`
+    );
+    return false;
+  };
+
+  // Global Keyboard Shortcuts (F2-F12) when authenticated (RBAC Enforced)
   useEffect(() => {
     if (!currentUser) return;
 
@@ -224,6 +955,7 @@ export function App() {
       if (e.key === 'Escape') {
         setShowAiAssistant(false);
         setShowAnalytics(false);
+        setRbacAlert(null);
         return;
       }
       if ((e.ctrlKey && e.code === 'Space') || (e.altKey && (e.key === 'a' || e.key === 'A'))) {
@@ -231,50 +963,76 @@ export function App() {
         setShowAiAssistant((prev) => !prev);
       } else if (e.key === 'F1') {
         e.preventDefault();
-        setShowAnalytics((prev) => !prev);
+        if (canAccessSection('dashboard', 'Analytics (F1)') && (currentUser.role === 'Owner' || currentUser.role === 'Manager' || currentUser.role === 'Accountant')) {
+          setShowAnalytics((prev) => !prev);
+        } else {
+          setRbacAlert(`Access Denied: Role "${currentUser.role}" is not permitted to open Business Analytics (F1).`);
+        }
       } else if (e.key === 'F2') {
         e.preventDefault();
-        setCurrentSection('masters');
-        setMasterSubView('item_creation');
+        if (canAccessSection('masters', 'Item Master (F2)')) {
+          setCurrentSection('masters');
+          setMasterSubView('item_creation');
+        }
       } else if (e.key === 'F3') {
         e.preventDefault();
-        setCurrentSection('masters');
-        setMasterSubView('barcode');
+        if (canAccessSection('masters', 'Barcode Studio (F3)')) {
+          setCurrentSection('masters');
+          setMasterSubView('barcode');
+        }
       } else if (e.key === 'F4') {
         e.preventDefault();
-        setCurrentSection('transactions');
-        setTransSubView('sales_invoice');
+        if (canAccessSection('transactions', 'Sales Invoice (F4)')) {
+          setCurrentSection('transactions');
+          setTransSubView('sales_invoice');
+        }
       } else if (e.key === 'F5') {
         e.preventDefault();
-        setCurrentSection('transactions');
-        setTransSubView('purchase');
+        if (canAccessSection('transactions', 'Purchase Entry (F5)')) {
+          setCurrentSection('transactions');
+          setTransSubView('purchase');
+        }
       } else if (e.key === 'F6') {
         e.preventDefault();
-        setCurrentSection('transactions');
-        setTransSubView('refinery_in');
+        if (canAccessSection('transactions', 'Refinery In (F6)')) {
+          setCurrentSection('transactions');
+          setTransSubView('refinery_in');
+        }
       } else if (e.key === 'F7') {
         e.preventDefault();
-        setCurrentSection('transactions');
-        setTransSubView('new_order');
+        if (canAccessSection('transactions', 'Order Booking (F7)')) {
+          setCurrentSection('transactions');
+          setTransSubView('new_order');
+        }
       } else if (e.key === 'F8') {
         e.preventDefault();
-        setCurrentSection('accounts');
-        setAccSubView('account_display');
+        if (canAccessSection('accounts', 'Account Display (F8)')) {
+          setCurrentSection('accounts');
+          setAccSubView('account_display');
+        }
       } else if (e.key === 'F9') {
         e.preventDefault();
-        setCurrentSection('stock');
-        setStockSubView('stock_report');
+        if (canAccessSection('stock', 'Stock Report (F9)')) {
+          setCurrentSection('stock');
+          setStockSubView('stock_report');
+        }
       } else if (e.key === 'F10') {
         e.preventDefault();
-        setCurrentSection('accounts');
-        setAccSubView('day_book');
+        if (canAccessSection('accounts', 'Day Book (F10)')) {
+          setCurrentSection('accounts');
+          setAccSubView('day_book');
+        }
       } else if (e.key === 'F11') {
         e.preventDefault();
-        setCurrentSection('accounts');
-        setAccSubView('book_display');
+        if (canAccessSection('accounts', 'Book Display (F11)')) {
+          setCurrentSection('accounts');
+          setAccSubView('book_display');
+        }
       } else if (e.key === 'F12') {
         e.preventDefault();
-        setCurrentSection('backup');
+        if (canAccessSection('backup', 'Database Backup (F12)')) {
+          setCurrentSection('backup');
+        }
       }
     };
 
@@ -282,59 +1040,143 @@ export function App() {
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [currentUser]);
 
-  // Quick Action Router from Card clicks
+  // Quick Action Router from Card clicks (RBAC Enforced)
   const handleQuickAction = (actionId: string) => {
+    const isBranchLocked = Boolean(
+      currentUser &&
+        (currentUser.role === 'Cashier' || currentUser.role === 'Karagir' || currentUser.role === 'Vendor') &&
+        currentUser.branchId &&
+        currentUser.branchId !== 'all'
+    );
     switch (actionId) {
       case 'item_creation':
+        if (!canAccessSection('masters', 'Item Creation')) return;
         setCurrentSection('masters');
         setMasterSubView('item_creation');
         break;
       case 'barcode':
+        if (!canAccessSection('masters', 'Barcode Studio')) return;
         setCurrentSection('masters');
         setMasterSubView('barcode');
         break;
       case 'sales_invoice':
+        if (!canAccessSection('transactions', 'Sales Invoice')) return;
         setCurrentSection('transactions');
         setTransSubView('sales_invoice');
         break;
       case 'purchase':
+        if (!canAccessSection('transactions', 'Purchase Invoice')) return;
         setCurrentSection('transactions');
         setTransSubView('purchase');
         break;
       case 'refinery_in':
+        if (!canAccessSection('transactions', 'Refinery In')) return;
         setCurrentSection('transactions');
         setTransSubView('refinery_in');
         break;
       case 'new_order':
+        if (!canAccessSection('transactions', 'Order Booking')) return;
         setCurrentSection('transactions');
         setTransSubView('new_order');
         break;
       case 'account_display':
+        if (!canAccessSection('accounts', 'Account Display')) return;
         setCurrentSection('accounts');
         setAccSubView('account_display');
         break;
       case 'stock_report':
+        if (!canAccessSection('stock', 'Stock Report')) return;
         setCurrentSection('stock');
         setStockSubView('stock_report');
         break;
       case 'stock_refill':
+        if (!canAccessSection('stock', 'Stock Refill')) return;
         setCurrentSection('stock');
         setStockSubView('stock_refill');
         break;
+      case 'catalogue':
+        if (!canAccessSection('catalogue', 'Digital Catalogue')) return;
+        setCurrentSection('catalogue');
+        break;
       case 'day_book':
+        if (!canAccessSection('accounts', 'Day Book')) return;
         setCurrentSection('accounts');
         setAccSubView('day_book');
         break;
       case 'debtors':
+        if (!canAccessSection('accounts', 'Book Display & Debtors')) return;
         setCurrentSection('accounts');
         setAccSubView('book_display');
         break;
-      case 'usb_backup':
-        setCurrentSection('backup');
-        break;
       case 'ac_master':
+      case 'account_master':
+        if (!canAccessSection('masters', 'Account Master')) return;
         setCurrentSection('masters');
         setMasterSubView('account_master');
+        break;
+      case 'customer_master':
+        if (!canAccessSection('masters', 'Customer Master')) return;
+        setCurrentSection('masters');
+        setMasterSubView('customer_master');
+        break;
+      case 'vendor_master':
+        if (!canAccessSection('masters', 'Vendor Master')) return;
+        setCurrentSection('masters');
+        setMasterSubView('vendor_master');
+        break;
+      case 'karagir_master':
+        if (!canAccessSection('masters', 'Karagir Master')) return;
+        setCurrentSection('masters');
+        setMasterSubView('karagir_master');
+        break;
+      case 'audit':
+      case 'reports':
+        if (!canAccessSection('reports', 'MIS Reports')) return;
+        setCurrentSection('reports');
+        break;
+      case 'branches':
+      case 'branches_all':
+        if (!canAccessSection('branches', 'Branches Hub')) return;
+        if (actionId === 'branches_all' && !isBranchLocked) setSelectedBranch('all');
+        setCurrentSection('branches');
+        break;
+      case 'branches_wise':
+        if (!canAccessSection('branches', 'Branch-Wise View')) return;
+        if (!isBranchLocked && selectedBranch === 'all' && branches.length > 0) {
+          setSelectedBranch(branches[0].id);
+        }
+        setCurrentSection('branches');
+        break;
+      case 'gold_scheme':
+        if (!canAccessSection('gold_scheme', 'Gold Scheme')) return;
+        setCurrentSection('gold_scheme');
+        break;
+      case 'messenger':
+        if (!canAccessSection('messenger', 'Messenger')) return;
+        setCurrentSection('messenger');
+        break;
+      case 'teams_chat':
+        if (!canAccessSection('messenger', 'Teams Chat')) return;
+        setMessengerInitialChannelId('general::shop_partners');
+        setCurrentSection('messenger');
+        break;
+      case 'add_branch':
+        if (!canAccessSection('branches', 'Add New Branch')) return;
+        setTriggerOpenAddBranch(true);
+        setCurrentSection('branches');
+        break;
+      case 'backup':
+      case 'usb_backup':
+        if (!canAccessSection('backup', 'Database Backup')) return;
+        setCurrentSection('backup');
+        break;
+      case 'settings':
+        if (!canAccessSection('settings', 'System Settings')) return;
+        setCurrentSection('settings');
+        break;
+      case 'field_dictionary':
+        if (!canAccessSection('field_dictionary', 'Field Dictionary')) return;
+        setCurrentSection('field_dictionary');
         break;
       default:
         setCurrentSection('dashboard');
@@ -361,17 +1203,35 @@ export function App() {
   };
 
   const handleSaveVendor = (vendor: Vendor) => {
+    const fallbackBr = vendor.onboarded_branch_id || activeWriteBranchId;
+    const taggedVendor: Vendor = {
+      ...vendor,
+      tenant_id: vendor.tenant_id || activeTenant.id,
+      onboarded_branch_id: fallbackBr,
+      onboarded_branch_name:
+        vendor.onboarded_branch_name ||
+        branches.find((b) => b.id === fallbackBr)?.shortName ||
+        branches[0]?.shortName ||
+        'Head Office',
+      allowed_branch_ids:
+        vendor.allowed_branch_ids && vendor.allowed_branch_ids.length > 0
+          ? vendor.allowed_branch_ids
+          : [fallbackBr],
+      portal_access_enabled: vendor.portal_access_enabled !== false,
+    };
     setVendors((prev) => {
-      const idx = prev.findIndex((v) => v.id === vendor.id || v.vendor_code === vendor.vendor_code);
+      const idx = prev.findIndex(
+        (v) => v.id === taggedVendor.id || v.vendor_code === taggedVendor.vendor_code
+      );
       if (idx >= 0) {
         const next = [...prev];
-        next[idx] = vendor;
+        next[idx] = taggedVendor;
         return next;
       }
-      return [vendor, ...prev];
+      return [taggedVendor, ...prev];
     });
     // Async push to Supabase
-    cloudService.saveVendor(vendor);
+    cloudService.saveVendor(taggedVendor, activeTenant.id);
   };
 
   const handleDeleteVendor = (id: string) => {
@@ -398,98 +1258,580 @@ export function App() {
     cloudService.deleteKaragir(id);
   };
 
+  const handleSaveCustomer = (customer: CustomerRecord) => {
+    const taggedCustomer: CustomerRecord = {
+      ...customer,
+      branch_id: customer.branch_id || activeWriteBranchId,
+    };
+    setCustomers((prev) => {
+      const idx = prev.findIndex(
+        (c) => c.id === taggedCustomer.id || c.customer_code === taggedCustomer.customer_code
+      );
+      return idx >= 0 ? prev.map((c, i) => (i === idx ? taggedCustomer : c)) : [taggedCustomer, ...prev];
+    });
+    setDebtors((prev) => upsertCustomerToDebtors(prev, taggedCustomer));
+    cloudService.saveCustomer(taggedCustomer);
+  };
+
+  const handleDeleteCustomer = (idOrCode: string) => {
+    setCustomers((prev) =>
+      prev.filter((c) => c.id !== idOrCode && c.customer_code !== idOrCode)
+    );
+    setDebtors((prev) => prev.filter((d) => d.code !== idOrCode));
+    cloudService.deleteCustomer(idOrCode);
+  };
+
+  const handleSaveVendorOrder = (po: VendorOrderRecord) => {
+    const brId = po.branch_id || activeWriteBranchId;
+    const brObj = branches.find((b) => String(b.id) === String(brId));
+    const taggedPo: VendorOrderRecord = {
+      ...po,
+      tenant_id: po.tenant_id || activeTenant.id,
+      branch_id: brId,
+      branch_name: po.branch_name || brObj?.shortName || brObj?.name || 'Head Office',
+      branch_gstin: po.branch_gstin || brObj?.gstin,
+      branch_address: po.branch_address || brObj?.address,
+    };
+    setVendorOrders((prev) => {
+      const idx = prev.findIndex((p) => p.id === taggedPo.id);
+      return idx >= 0 ? prev.map((p, i) => (i === idx ? taggedPo : p)) : [taggedPo, ...prev];
+    });
+    cloudService.saveVendorOrder(taggedPo, activeTenant.id);
+  };
+
+  const handleKaragirReceiveOrder = (orderId: string) => {
+    const nowIso = new Date().toISOString();
+    setOrders((prev) =>
+      prev.map((o) =>
+        o.id === orderId
+          ? {
+            ...o,
+            status: 'In Progress',
+            karagir_assignment: o.karagir_assignment
+              ? {
+                ...o.karagir_assignment,
+                status: 'In Progress',
+                karagir_received_at: nowIso,
+              }
+              : undefined,
+          }
+          : o
+      )
+    );
+  };
+
+  const handleKaragirSubmitOrder = (
+    orderId: string,
+    payload: KaragirPortalSubmitPayload
+  ) => {
+    const target = orders.find((o) => o.id === orderId);
+    if (!target) return;
+    const nowIso = new Date().toISOString();
+    const updatedItems = target.items.map((it, idx) =>
+      idx === 0
+        ? {
+          ...it,
+          gross_wt: payload.received_gross_wt,
+          net_wt: payload.received_net_wt,
+          mkg_amt: payload.making_charges_claimed || it.mkg_amt,
+          item_amt: roundTo(
+            payload.received_net_wt * gold22kRate +
+            (payload.making_charges_claimed || it.mkg_amt) +
+            (it.stone_amt || 0) +
+            (it.hallm_charges || 45),
+            2
+          ),
+        }
+        : it
+    );
+    const updated: NewOrderBookingRecord = {
+      ...target,
+      items: updatedItems,
+      karagir_assignment: target.karagir_assignment
+        ? {
+          ...target.karagir_assignment,
+          status: 'Received',
+          received_gross_wt: payload.received_gross_wt,
+          received_net_wt: payload.received_net_wt,
+          return_scrap_wt: payload.return_scrap_wt,
+          received_date: nowIso.slice(0, 10),
+          karagir_submitted_at: nowIso,
+          karagir_notes: payload.notes,
+          claimed_making_charges: payload.making_charges_claimed,
+        }
+        : undefined,
+      status: 'Ready',
+    };
+    handleSaveOrder(updated);
+    handleReceiveFinishedOrder(updated, true);
+  };
+
   const handleSaveOrder = (order: NewOrderBookingRecord) => {
+    const taggedOrder: NewOrderBookingRecord = {
+      ...order,
+      branch_id: order.branch_id || activeWriteBranchId,
+    };
+    const isNewOrder = !orders.some((o) => o.id === taggedOrder.id);
     setOrders((prev) => {
-      const idx = prev.findIndex((o) => o.id === order.id);
+      const idx = prev.findIndex((o) => o.id === taggedOrder.id);
       if (idx >= 0) {
         const next = [...prev];
-        next[idx] = order;
+        next[idx] = taggedOrder;
         return next;
       }
-      return [order, ...prev];
+      return [taggedOrder, ...prev];
     });
-    // Async push to Supabase
-    cloudService.saveOrder(order);
+
+    if (isNewOrder) {
+      const effects = buildOrderAdvanceEffects(taggedOrder);
+      if (effects.dayBookEntry) {
+        setDaybook((prev) => [effects.dayBookEntry!, ...prev]);
+        setDaybookSummary((prev) => ({
+          ...prev,
+          total_cash_closing: roundTo(prev.total_cash_closing + effects.cashDelta, 2),
+          bank_closing: roundTo(prev.bank_closing + effects.bankDelta, 2),
+        }));
+      }
+      if (effects.debitEntries.length > 0) {
+        setDebitEntries((prev) => [...effects.debitEntries, ...prev]);
+      }
+      if (effects.creditEntries.length > 0) {
+        setCreditEntries((prev) => [...effects.creditEntries, ...prev]);
+      }
+
+      // Ensure customer exists in Master & Debtors
+      const existingCust = customers.find(
+        (c) =>
+          c.customer_name.toLowerCase() === order.header.customer_n.trim().toLowerCase() ||
+          (order.header.ph_no && c.phone === order.header.ph_no)
+      );
+      if (!existingCust && order.header.customer_n.trim()) {
+        const newCust: CustomerRecord = {
+          id: `cust-${Date.now()}`,
+          customer_code: `CUST-${String(customers.length + 101).padStart(3, '0')}`,
+          customer_name: order.header.customer_n.trim(),
+          phone: order.header.ph_no || '',
+          city: (order.header.state || 'Mumbai').split(' ')[0],
+          state: order.header.state || 'Maharashtra (27)',
+          opening_balance: order.payment.balance_amount || 0,
+          balance_type: 'Dr',
+          pending_wt: 0,
+          status: 'Active',
+          created_at: new Date().toISOString(),
+        };
+        handleSaveCustomer(newCust);
+      }
+    }
+
+    cloudService.saveOrder(taggedOrder);
+  };
+
+  const handleReceiveFinishedOrder = (
+    order: NewOrderBookingRecord,
+    addToStock: boolean
+  ) => {
+    if (addToStock && order.items.length > 0) {
+      const primary = order.items[0];
+      const tagNo = `ORD-${order.order_no.slice(-4)}`;
+      const finWt = roundTo((primary.net_wt * (primary.purity || 91.6)) / 100, 3);
+      const val = roundTo(primary.net_wt * gold22kRate + (primary.mkg_amt || 0), 2);
+      const finishedStock: StockItem = {
+        id: `stk-ord-${order.id}`,
+        branch_id: order.branch_id || activeWriteBranchId,
+        item_name: primary.item_name,
+        category: inferMetalCategory(primary.item_name, order.header.n5),
+        qty: primary.qty || 1,
+        gross_wt: primary.gross_wt,
+        net_wt: primary.net_wt,
+        purity: primary.purity || 91.6,
+        fine_wt: finWt,
+        rate_per_gm: gold22kRate,
+        total_value: val,
+        is_urd: false,
+        is_loose: false,
+        tag_no: tagNo,
+        huid: 'BIS916',
+      };
+      setStockItems((prev) => {
+        const filtered = prev.filter((s) => s.id !== finishedStock.id);
+        return [finishedStock, ...filtered];
+      });
+      cloudService.saveStockItem(finishedStock);
+    }
+
+    // Post making charges credit entry if karagir/vendor fee recorded
+    const mkgPayable = order.items[0]?.mkg_amt || 0;
+    if (order.assigned_karagir && mkgPayable > 0) {
+      setCreditEntries((prev) => [
+        {
+          date: new Date().toISOString().split('T')[0],
+          particulars: `Jobwork Making - ${order.assigned_karagir} (${order.order_no})`,
+          v_no: order.order_no,
+          rs: roundTo(mkgPayable, 2),
+        },
+        ...prev,
+      ]);
+    }
   };
 
   const handleDeleteOrder = (id: string) => {
     setOrders((prev) => prev.filter((o) => o.id !== id));
   };
 
-  const handleSavePurchase = (record: PurchaseRecord) => {
-    setPurchases((prev) => [record, ...prev]);
+  const handleSavePurchase = (record: PurchaseRecord, linkedPoId?: string) => {
+    const taggedRecord: PurchaseRecord = {
+      ...record,
+      tenant_id: record.tenant_id || activeTenant.id,
+      branch_id: record.branch_id || activeWriteBranchId,
+    };
+    setPurchases((prev) => [taggedRecord, ...prev]);
 
-    // Automatically convert purchased items into Loose Stock Inventory
-    const newStockEntries: StockItem[] = record.items.map((it, idx) => {
-      let category = 'Gold';
-      const nameUpper = it.item_name.toUpperCase();
-      if (nameUpper.includes('SILVER') || nameUpper.includes('PAYAL')) category = 'Silver';
-      else if (nameUpper.includes('DIAMOND') || nameUpper.includes('SOLITAIRE')) category = 'Diamond';
-      else if (nameUpper.includes('IMITATION') || nameUpper.includes('1GM') || nameUpper.includes('MICRO')) category = '1gm Imitation';
-      else if (nameUpper.includes('URD') || nameUpper.includes('OLD GOLD') || nameUpper.includes('MELTING')) category = 'URD Gold';
+    const effects = buildPurchaseAccountingEffects(taggedRecord, gold22kRate);
+    setStockItems((prev) => [...effects.newStockEntries, ...prev]);
 
-      const fineWeight = Number(((it.net_wt * (it.purity || 91.6)) / 100).toFixed(3));
-      const rate = it.rate || gold22kRate;
-      const val = it.total_amt || (it.net_wt * rate);
+    if (effects.dayBookEntry) {
+      setDaybook((prev) => [effects.dayBookEntry!, ...prev]);
+      setDaybookSummary((prev) => ({
+        ...prev,
+        total_cash_closing: roundTo(prev.total_cash_closing + effects.cashDelta, 2),
+        bank_closing: roundTo(prev.bank_closing + effects.bankDelta, 2),
+      }));
+    }
+    if (effects.debitEntries.length > 0) {
+      setDebitEntries((prev) => [...effects.debitEntries, ...prev]);
+    }
+    if (effects.creditEntries.length > 0) {
+      setCreditEntries((prev) => [...effects.creditEntries, ...prev]);
+    }
+    if (effects.gstEntry) {
+      setGstLedger((prev) => [effects.gstEntry!, ...prev]);
+    }
+    if (effects.accountPostings.length > 0) {
+      setAccounts((prev) => {
+        let next = prev;
+        effects.accountPostings.forEach((p) => {
+          next = upsertAccountBalance(next, {
+            code: p.code,
+            name: p.name,
+            type: p.type,
+            group: p.group,
+            delta: p.delta,
+            defaultSide: p.side,
+          });
+        });
+        return next;
+      });
+    }
+    setVendors((prev) =>
+      applyVendorBalanceDelta(prev, record.header.supplier_name, record.payment.net_balance || 0)
+    );
 
-      return {
-        id: `stk-pur-${record.id}-${idx}`,
-        item_name: it.item_name,
-        category: category,
-        qty: it.qty || 1,
-        gross_wt: it.gross_wt,
-        net_wt: it.net_wt,
-        purity: it.purity || 91.6,
-        fine_wt: fineWeight,
-        rate_per_gm: rate,
-        total_value: val,
-        is_urd: category.startsWith('URD'),
-        is_loose: true,
-        tag_no: '',
-        huid: it.huid || 'B9K8L1',
-      };
-    });
-
-    setStockItems((prev) => [...newStockEntries, ...prev]);
-
-    // Record DayBook Entry for purchase payment
-    if (record.payment && (record.payment.by_cash > 0 || record.payment.by_cheque > 0 || record.payment.bill_amount > 0)) {
-      const dayBookRecord: DayBookEntry = {
-        id: `db-pur-${record.id}`,
-        invoice_type: 'Purchase Bill',
-        invoice_no: record.header.invoice_no,
-        total_amt: record.payment.bill_amount || record.payment.purchase_amt,
-        urd_amt: 0,
-        net_amt: record.payment.bill_amount || record.payment.purchase_amt,
-        cash_received: 0,
-        cash_payment: record.payment.by_cash || 0,
-        bank_received: 0,
-        bank_payment: record.payment.by_cheque || 0,
-        date: record.header.invoice_date || new Date().toISOString().slice(0, 10),
-        details: `Supplier: ${record.header.supplier_name} (${record.items.length} lots, Gr: ${record.items.reduce((s, i) => s + i.gross_wt, 0).toFixed(3)}g)`,
-        total_amt_without_disc: record.payment.purchase_amt || 0,
-      };
-      setDaybook((prev) => [dayBookRecord, ...prev]);
+    if (linkedPoId) {
+      let matchedPo: VendorOrderRecord | undefined;
+      setVendorOrders((prev) =>
+        prev.map((po) => {
+          if (po.id !== linkedPoId) return po;
+          matchedPo = {
+            ...po,
+            status: 'Received (Billed)',
+            linked_purchase_invoice_no: record.header.invoice_no,
+          };
+          cloudService.saveVendorOrder(matchedPo, activeTenant.id);
+          return matchedPo;
+        })
+      );
+      setVendorLowStockNotifications((prev) => {
+        const now = new Date().toISOString();
+        const next = prev.map((n) => {
+          const matchesSupplier =
+            n.vendor_name.trim().toLowerCase() === record.header.supplier_name.trim().toLowerCase();
+          const matchesItem = record.items.some(
+            (it) => it.item_name.trim().toLowerCase() === n.item_name.trim().toLowerCase()
+          );
+          const matchesPoBranch = !matchedPo?.branch_id || !n.branch_id || matchedPo.branch_id === n.branch_id;
+          if (matchesSupplier && matchesItem && matchesPoBranch && n.status !== 'Resolved') {
+            return { ...n, status: 'Resolved' as const, updated_at: now };
+          }
+          return n;
+        });
+        localDb.saveTable('erp_vendor_low_stock_notifications', next);
+        return next;
+      });
     }
 
-    // Async push to Supabase
-    cloudService.savePurchase(record);
-    newStockEntries.forEach((stk) => cloudService.saveStockItem(stk));
+    cloudService.savePurchase(taggedRecord, activeTenant.id);
+    effects.newStockEntries.forEach((stk) => cloudService.saveStockItem(stk, activeTenant.id));
+  };
+
+  const handleSaveSale = (sale: SalesInvoiceRecord) => {
+    const taggedSale: SalesInvoiceRecord = {
+      ...sale,
+      tenant_id: sale.tenant_id || activeTenant.id,
+      branch_id: sale.branch_id || activeWriteBranchId,
+    };
+    setSalesInvoices((prev) => [taggedSale, ...prev]);
+    const effects = buildSaleAccountingEffects(taggedSale, stockItems, refillItems);
+
+    setStockItems(effects.updatedStock);
+    setRefillItems(effects.updatedRefills);
+    if (effects.dayBookEntry) {
+      setDaybook((prev) => [effects.dayBookEntry!, ...prev]);
+      setDaybookSummary((prev) => ({
+        ...prev,
+        total_cash_closing: roundTo(prev.total_cash_closing + effects.cashDelta, 2),
+        bank_closing: roundTo(prev.bank_closing + effects.bankDelta, 2),
+      }));
+    }
+    if (effects.debitEntries.length > 0) {
+      setDebitEntries((prev) => [...effects.debitEntries, ...prev]);
+    }
+    if (effects.creditEntries.length > 0) {
+      setCreditEntries((prev) => [...effects.creditEntries, ...prev]);
+    }
+    if (effects.gstEntry) {
+      setGstLedger((prev) => [effects.gstEntry!, ...prev]);
+    }
+    if (effects.accountPostings.length > 0) {
+      setAccounts((prev) => {
+        let next = prev;
+        effects.accountPostings.forEach((p) => {
+          next = upsertAccountBalance(next, {
+            code: p.code,
+            name: p.name,
+            type: p.type,
+            group: p.group,
+            delta: p.delta,
+            defaultSide: p.side,
+          });
+        });
+        return next;
+      });
+    }
+
+    // Update or insert linked customer receivable if credit due remains
+    if (sale.net_due > 0 && sale.customer_name && sale.customer_name !== 'Walk-in Customer') {
+      const settledOnInvoice = roundTo(
+        sale.cash_received + sale.bank_received + sale.urd_amount + sale.order_advance_adjusted,
+        2
+      );
+      setDebtors((prev) => {
+        const exists = prev.some(
+          (d) => d.customer_name.toLowerCase() === sale.customer_name.trim().toLowerCase()
+        );
+        if (exists) {
+          return prev.map((d) =>
+            d.customer_name.toLowerCase() === sale.customer_name.trim().toLowerCase()
+              ? {
+                ...d,
+                tot_amt_inc_opening: roundTo(d.tot_amt_inc_opening + sale.total_bill, 2),
+                received_amt: roundTo(d.received_amt + settledOnInvoice, 2),
+                balance: roundTo(d.balance + sale.net_due, 2),
+              }
+              : d
+          );
+        }
+        return [
+          ...prev,
+          {
+            sr_no: prev.length + 1,
+            code: sale.customer_code || `CUST-${prev.length + 1}`,
+            customer_name: sale.customer_name.trim(),
+            opening_bal: 0,
+            tot_amt_inc_opening: roundTo(sale.total_bill, 2),
+            received_amt: settledOnInvoice,
+            balance: roundTo(sale.net_due, 2),
+            pending_wt: 0,
+            phone: sale.customer_phone || '',
+            branch_id: taggedSale.branch_id,
+          },
+        ];
+      });
+    }
+
+    // Mark linked customer order as Delivered
+    if (sale.linked_order_id) {
+      setOrders((prev) =>
+        prev.map((o) => (o.id === sale.linked_order_id ? { ...o, status: 'Delivered' } : o))
+      );
+    }
+  };
+
+  const handleSaveReturn = (ret: ReturnRecord) => {
+    const taggedRet: ReturnRecord = {
+      ...ret,
+      branch_id: ret.branch_id || activeWriteBranchId,
+    };
+    setReturns((prev) => [taggedRet, ...prev]);
+
+    const effects =
+      taggedRet.return_type === 'Sales Return'
+        ? buildSalesReturnEffects(taggedRet, stockItems, gold22kRate)
+        : buildPurchaseReturnEffects(taggedRet, stockItems);
+
+    setStockItems(effects.updatedStock);
+    setDaybook((prev) => [effects.dayBookEntry, ...prev]);
+    setDaybookSummary((prev) => ({
+      ...prev,
+      total_cash_closing: roundTo(prev.total_cash_closing + effects.cashDelta, 2),
+      bank_closing: roundTo(prev.bank_closing + effects.bankDelta, 2),
+    }));
+    if (effects.debitEntries.length > 0) {
+      setDebitEntries((prev) => [...effects.debitEntries, ...prev]);
+    }
+    if (effects.creditEntries.length > 0) {
+      setCreditEntries((prev) => [...effects.creditEntries, ...prev]);
+    }
+    if (effects.gstEntry) {
+      setGstLedger((prev) => [effects.gstEntry!, ...prev]);
+    }
+
+    if (
+      taggedRet.return_type === 'Sales Return' &&
+      taggedRet.refund_mode === 'Ledger Adjustment' &&
+      taggedRet.party_name
+    ) {
+      setDebtors((prev) =>
+        prev.map((d) =>
+          d.customer_name.toLowerCase() === taggedRet.party_name.trim().toLowerCase()
+            ? { ...d, balance: Math.max(0, roundTo(d.balance - taggedRet.total_amount, 2)) }
+            : d
+        )
+      );
+    } else if (
+      taggedRet.return_type === 'Purchase Return' &&
+      taggedRet.refund_mode === 'Ledger Adjustment' &&
+      taggedRet.party_name
+    ) {
+      setVendors((prev) =>
+        applyVendorBalanceDelta(prev, taggedRet.party_name, -taggedRet.total_amount)
+      );
+    }
   };
 
   const handleSaveRefinery = (record: RefineryRecord) => {
-    setRefineries((prev) => [record, ...prev]);
+    const taggedRecord: RefineryRecord = {
+      ...record,
+      branch_id: record.branch_id || activeWriteBranchId,
+    };
+    setRefineries((prev) => [taggedRecord, ...prev]);
+    const effects = buildRefineryAccountingEffects(taggedRecord, gold24kRate);
+    if (effects.recoveredBullionStock) {
+      setStockItems((prev) => [effects.recoveredBullionStock!, ...prev]);
+      cloudService.saveStockItem(effects.recoveredBullionStock);
+    }
+    if (effects.dayBookEntry) {
+      setDaybook((prev) => [effects.dayBookEntry!, ...prev]);
+    }
+    if (effects.gstEntry) {
+      setGstLedger((prev) => [effects.gstEntry!, ...prev]);
+    }
+    if (effects.debitEntries.length > 0) {
+      setDebitEntries((prev) => [...effects.debitEntries, ...prev]);
+    }
+    if (effects.creditEntries.length > 0) {
+      setCreditEntries((prev) => [...effects.creditEntries, ...prev]);
+    }
   };
 
   const handleAddItemToStock = (item: StockItem) => {
-    setStockItems((prev) => [item, ...prev]);
+    const taggedItem: StockItem = { ...item, branch_id: item.branch_id || activeWriteBranchId };
+    setStockItems((prev) => [taggedItem, ...prev]);
     // Async push to Supabase
-    cloudService.saveStockItem(item);
+    cloudService.saveStockItem(taggedItem);
+  };
+
+  const handleSaveBarcodeBatch = (newTaggedItems: StockItem[], replacedLooseIds: string[] = []) => {
+    const taggedBatch = newTaggedItems.map((stk) => ({
+      ...stk,
+      branch_id: stk.branch_id || activeWriteBranchId,
+    }));
+    setStockItems((prev) => {
+      const remaining = replacedLooseIds.length > 0
+        ? prev.filter((s) => !replacedLooseIds.includes(s.id))
+        : prev;
+      return [...taggedBatch, ...remaining];
+    });
+    taggedBatch.forEach((stk) => cloudService.saveStockItem(stk));
+  };
+
+  const handleUpdateStockItemImage = (stockIdOrTagNo: string, imageUrl: string | undefined) => {
+    setStockItems((prev) =>
+      prev.map((s) =>
+        s.id === stockIdOrTagNo || (s.tag_no && s.tag_no === stockIdOrTagNo)
+          ? { ...s, image_url: imageUrl }
+          : s
+      )
+    );
   };
 
   const handleAddDayBookEntry = (entry: DayBookEntry) => {
-    setDaybook((prev) => [entry, ...prev]);
-    cloudService.saveDayBookEntry(entry);
+    const taggedEntry: DayBookEntry = { ...entry, branch_id: entry.branch_id || activeWriteBranchId };
+    setDaybook((prev) => [taggedEntry, ...prev]);
+    cloudService.saveDayBookEntry(taggedEntry);
+  };
+
+  const handleSaveBranch = (branch: BranchInfo, isNew: boolean) => {
+    const taggedBranch: BranchInfo = { ...branch, tenant_id: branch.tenant_id || activeTenant.id };
+    setBranches((prev) => {
+      const idx = prev.findIndex((b) => b.id === taggedBranch.id);
+      if (idx >= 0 && !isNew) {
+        return prev.map((b, i) => (i === idx ? taggedBranch : b));
+      }
+      return [...prev, taggedBranch];
+    });
+    cloudService.saveBranch(taggedBranch, activeTenant.id);
+    if (isNew) {
+      const newCatalogue = buildTenantCatalogues(activeTenant, [taggedBranch])[0];
+      if (newCatalogue) {
+        setShopCatalogues((prev) =>
+          prev.some((s) => s.shopId === newCatalogue.shopId) ? prev : [...prev, newCatalogue]
+        );
+      }
+    }
+  };
+
+  const handleSendPartnerMessage = (msg: PartnerChatMessage) => {
+    const taggedMsg: PartnerChatMessage = {
+      ...msg,
+      tenant_id: msg.tenant_id || activeTenant.id,
+    };
+    setPartnerMessages((prev) => {
+      const next = [...prev, taggedMsg];
+      localDb.saveTable('erp_partner_chats', next);
+      return next;
+    });
+    cloudService.savePartnerChat(taggedMsg, activeTenant.id);
+  };
+
+  const handleMarkPartnerChannelRead = (channelId: string, viewerRole: PartnerChatRole) => {
+    setPartnerMessages((prev) => {
+      let changed = false;
+      const next = prev.map((m) => {
+        if (m.channel_id !== channelId) return m;
+        if (viewerRole === 'Shop' && !m.read_by_shop) {
+          changed = true;
+          const upd = { ...m, read_by_shop: true };
+          cloudService.savePartnerChat(upd, activeTenant.id);
+          return upd;
+        }
+        if (viewerRole === 'Vendor' && !m.read_by_vendor) {
+          changed = true;
+          const upd = { ...m, read_by_vendor: true };
+          cloudService.savePartnerChat(upd, activeTenant.id);
+          return upd;
+        }
+        if (viewerRole === 'Karagir' && !m.read_by_karagir) {
+          changed = true;
+          const upd = { ...m, read_by_karagir: true };
+          cloudService.savePartnerChat(upd, activeTenant.id);
+          return upd;
+        }
+        return m;
+      });
+      if (!changed) return prev;
+      localDb.saveTable('erp_partner_chats', next);
+      return next;
+    });
   };
 
   const handleTriggerBackup = (media: BackupMediaOption) => {
@@ -497,11 +1839,69 @@ export function App() {
       prev.map((s) =>
         s.media === media
           ? {
-              ...s,
-              last_backup: 'Just now',
-              backup_date: new Date().toISOString().replace('T', ' ').slice(0, 19),
-              backup_status: 'Success',
-            }
+            ...s,
+            last_backup: 'Just now',
+            backup_date: new Date().toISOString().replace('T', ' ').slice(0, 19),
+            backup_status: 'Success',
+          }
+          : s
+      )
+    );
+  };
+
+  const handleRestoreBackup = (media: BackupMediaOption, snapshot?: DatabaseExportPayload | null) => {
+    if (snapshot?.tables) {
+      const t = snapshot.tables;
+      if (Array.isArray(t.erp_accounts)) {
+        db.accounts.saveAll(t.erp_accounts);
+        setAccounts(t.erp_accounts);
+      }
+      if (Array.isArray(t.erp_customers)) {
+        db.customers.saveAll(t.erp_customers);
+        setCustomers(t.erp_customers);
+      }
+      if (Array.isArray(t.erp_vendors)) {
+        db.vendors.saveAll(t.erp_vendors);
+        setVendors(t.erp_vendors);
+      }
+      if (Array.isArray(t.erp_karagirs)) {
+        db.karagirs.saveAll(t.erp_karagirs);
+        setKaragirs(t.erp_karagirs);
+      }
+      if (Array.isArray(t.erp_orders)) {
+        db.orders.saveAll(t.erp_orders);
+        setOrders(t.erp_orders);
+      }
+      if (Array.isArray(t.erp_purchases)) {
+        db.purchases.saveAll(t.erp_purchases);
+        setPurchases(t.erp_purchases);
+      }
+      if (Array.isArray(t.erp_refineries)) {
+        db.refineries.saveAll(t.erp_refineries);
+        setRefineries(t.erp_refineries);
+      }
+      if (Array.isArray(t.erp_daybook)) {
+        db.daybook.saveAll(t.erp_daybook);
+        setDaybook(t.erp_daybook);
+      }
+      if (Array.isArray(t.erp_stock)) {
+        db.stock.saveAll(t.erp_stock);
+        setStockItems(t.erp_stock);
+      }
+      if (Array.isArray(t.erp_staff_users)) {
+        db.staffUsers.saveAll(t.erp_staff_users);
+        setStaffUsers(t.erp_staff_users);
+      }
+    }
+    setBackupStatus((prev) =>
+      prev.map((s) =>
+        s.media === media
+          ? {
+            ...s,
+            last_backup: 'Restored just now',
+            backup_date: new Date().toISOString().replace('T', ' ').slice(0, 19),
+            backup_status: 'Success',
+          }
           : s
       )
     );
@@ -512,7 +1912,12 @@ export function App() {
     if (userCode === 'OWNER-01') return;
 
     setStaffUsers((prev) =>
-      prev.map((u) => (u.code === userCode ? { ...u, role: newRole } : u))
+      prev.map((u) => {
+        if (u.code !== userCode) return u;
+        const updated = { ...u, role: newRole };
+        cloudService.saveStaffUser(updated, activeTenant.id);
+        return updated;
+      })
     );
 
     // If currently logged-in user is this staff member, update active session too
@@ -522,7 +1927,13 @@ export function App() {
   };
 
   const handleAddNewStaff = (newUser: ManagedUser) => {
-    setStaffUsers((prev) => [...prev, newUser]);
+    const taggedUser: ManagedUser = {
+      ...newUser,
+      tenantId: activeTenant.id,
+      tenant_id: activeTenant.id,
+    };
+    setStaffUsers((prev) => [...prev, taggedUser]);
+    cloudService.saveStaffUser(taggedUser, activeTenant.id);
   };
 
   const handleSwitchActiveStaff = (targetUser: ManagedUser) => {
@@ -558,23 +1969,182 @@ export function App() {
     }
   };
 
-  // If not logged in, show clean Login Screen
+  // Public Customer-Facing Digital Jewellery Catalogue (Direct shareable link per shop, no staff login needed)
+  const activeCatalogueSlug = previewCatalogueSlug || parseCatalogueQueryParams().catalogueSlug;
+  if (activeCatalogueSlug) {
+    const matchedShop =
+      shopCatalogues.find(
+        (s) =>
+          s.shopSlug.toLowerCase() === activeCatalogueSlug.toLowerCase() ||
+          s.shopId.toLowerCase() === activeCatalogueSlug.toLowerCase()
+      ) || shopCatalogues[0];
+    return (
+      <DigitalCatalogueView
+        shop={matchedShop}
+        allShops={shopCatalogues}
+        stockItems={stockItems}
+        gold24kRate={gold24kRate}
+        gold22kRate={gold22kRate}
+        silverRate={silverRate}
+        highlightedItemId={previewCatalogueItemId || parseCatalogueQueryParams().itemId}
+        onSelectShopSlug={(slug) => {
+          setPreviewCatalogueSlug(slug);
+          setPreviewCatalogueItemId(undefined);
+          try {
+            window.history.replaceState({}, '', `/?catalogue=${encodeURIComponent(slug)}`);
+          } catch { }
+        }}
+        onSubmitEnquiry={(enq) => {
+          setCatalogueEnquiries((prev) => {
+            const next = [enq, ...prev];
+            localDb.saveTable('erp_catalogue_enquiries', next);
+            return next;
+          });
+        }}
+        onOpenNamabhItem={(itemId) => {
+          setPreviewCatalogueSlug(null);
+          setPreviewCatalogueItemId(undefined);
+          setInspectedNamabhItemId(itemId);
+          setCurrentSection('stock');
+          setStockSubView('stock_report');
+          try {
+            window.history.replaceState({}, '', `/?namabh_item=${encodeURIComponent(itemId)}`);
+          } catch { }
+        }}
+        onExitStorefront={
+          currentUser
+            ? () => {
+              setPreviewCatalogueSlug(null);
+              setPreviewCatalogueItemId(undefined);
+              try {
+                window.history.replaceState({}, '', '/');
+              } catch { }
+            }
+            : undefined
+        }
+      />
+    );
+  }
+
+  // If not logged in, show clean Login Screen (with tenant branding + registered mobile Partner Login)
+  const portalQuery = parsePortalQueryParams();
   if (!currentUser) {
     return (
       <LoginView
+        vendors={vendors}
+        karagirs={karagirs}
+        staffUsers={staffUsers}
+        activeTenant={activeTenant}
+        allTenants={allTenants}
+        lockedByDomain={lockedByDomain}
+        branches={branches}
+        onSwitchTenant={handleSwitchTenant}
+        onTenantProvisioned={handleTenantProvisioned}
         onLoginSuccess={(user) => {
           setCurrentUser(user);
+          setRbacAlert(null);
           if (user.branchId) setSelectedBranch(user.branchId);
 
-          // Check if 1st login of the day for stock refill alert popup
-          const todayStr = new Date().toISOString().slice(0, 10);
-          const lastAlertKey = `swarna_last_login_stock_alert_date_${user.code}`;
-          const lastAlertDate = localStorage.getItem(lastAlertKey);
+          if (user.role !== 'Vendor' && user.partnerType !== 'vendor' && user.partnerType !== 'karagir') {
+            const todayStr = new Date().toISOString().slice(0, 10);
+            const lastAlertKey = `swarna_${activeTenant.id}_last_login_stock_alert_date_${user.code}`;
+            const lastAlertDate = localStorage.getItem(lastAlertKey);
+            if (lastAlertDate !== todayStr) {
+              setIsStockRefillAlertOpen(true);
+              localStorage.setItem(lastAlertKey, todayStr);
+            }
+          }
+        }}
+      />
+    );
+  }
 
-          // If 1st login of the day, trigger the popup alert
-          if (lastAlertDate !== todayStr) {
-            setIsStockRefillAlertOpen(true);
-            localStorage.setItem(lastAlertKey, todayStr);
+  // Dedicated Vendor / Karagir Partner Portal View (from registered mobile login or shop preview)
+  if (
+    previewPartner ||
+    currentUser.role === 'Vendor' ||
+    currentUser.partnerType === 'vendor' ||
+    currentUser.partnerType === 'karagir'
+  ) {
+    const activePartnerType: 'vendor' | 'karagir' = previewPartner
+      ? previewPartner.partnerType
+      : currentUser.role === 'Vendor' || currentUser.partnerType === 'vendor'
+        ? 'vendor'
+        : 'karagir';
+
+    const matchedVendor =
+      previewPartner?.vendor ||
+      vendors.find(
+        (v) =>
+          v.id === currentUser.partnerId ||
+          (currentUser.phone && normalizeMobile10(v.phone) === normalizeMobile10(currentUser.phone))
+      ) ||
+      (activeTenant.is_demo
+        ? INITIAL_VENDORS.find(
+            (v) =>
+              v.id === currentUser.partnerId ||
+              (currentUser.phone && normalizeMobile10(v.phone) === normalizeMobile10(currentUser.phone))
+          )
+        : undefined);
+
+    const matchedKaragir =
+      previewPartner?.karagir ||
+      karagirs.find(
+        (k) =>
+          k.id === currentUser.partnerId ||
+          (currentUser.phone && normalizeMobile10(k.phone) === normalizeMobile10(currentUser.phone))
+      ) ||
+      (activeTenant.is_demo
+        ? INITIAL_KARAGIRS.find(
+            (k) =>
+              k.id === currentUser.partnerId ||
+              (currentUser.phone && normalizeMobile10(k.phone) === normalizeMobile10(currentUser.phone))
+          )
+        : undefined);
+
+    return (
+      <PartnerPortalView
+        currentUser={
+          previewPartner
+            ? {
+              ...currentUser,
+              name:
+                previewPartner.vendor?.vendor_name ||
+                previewPartner.karagir?.karagir_name ||
+                currentUser.name,
+              phone:
+                previewPartner.vendor?.phone ||
+                previewPartner.karagir?.phone ||
+                currentUser.phone,
+            }
+            : currentUser
+        }
+        partnerType={activePartnerType}
+        vendor={matchedVendor}
+        karagir={matchedKaragir}
+        tenant={activeTenant}
+        branches={branches}
+        vendorOrders={vendorOrders}
+        orders={orders}
+        gold24kRate={gold24kRate}
+        gold22kRate={gold22kRate}
+        silverRate={silverRate}
+        highlightedRef={previewPartner?.refNo || portalQuery.ref}
+        onSaveVendorOrder={handleSaveVendorOrder}
+        onKaragirReceiveOrder={handleKaragirReceiveOrder}
+        onKaragirSubmitOrder={handleKaragirSubmitOrder}
+        lowStockNotifications={vendorLowStockNotifications}
+        allVendors={vendors}
+        karagirs={karagirs}
+        partnerMessages={partnerMessages}
+        onSendPartnerMessage={handleSendPartnerMessage}
+        onMarkChannelRead={handleMarkPartnerChannelRead}
+        onAcknowledgeLowStock={handleAcknowledgeVendorNotification}
+        onLogout={() => {
+          if (previewPartner) {
+            setPreviewPartner(null);
+          } else {
+            setCurrentUser(null);
           }
         }}
       />
@@ -582,65 +2152,179 @@ export function App() {
   }
 
   const stockDeficitCount = refillItems.filter((i) => i.current_stock < i.desired_stock).length;
+  const shopUnreadChatCount = buildPartnerChatChannels({
+    vendors,
+    karagirs,
+    branches,
+    orders,
+    vendorOrders,
+    messages: partnerMessages,
+    shopName: activeTenant.company_name,
+  }).reduce((sum, ch) => sum + countUnreadChatsForChannel(partnerMessages, ch.channel_id, 'Shop'), 0);
+
+  // Consolidated ('all') vs Branch-Wise scoped views
+  const scopedStockItems = filterRecordsByBranch(stockItems, selectedBranch);
+  const scopedOrders = filterRecordsByBranch(orders, selectedBranch);
+  const scopedPurchases = filterRecordsByBranch(purchases, selectedBranch);
+  const scopedRefineries = filterRecordsByBranch(refineries, selectedBranch);
+  const scopedDaybook = filterRecordsByBranch(daybook, selectedBranch);
+  const scopedSalesInvoices = filterRecordsByBranch(salesInvoices, selectedBranch);
+  const scopedReturns = filterRecordsByBranch(returns, selectedBranch);
+  const scopedDaybookSummary = computeBranchDayBookSummary(
+    daybookSummary,
+    scopedDaybook,
+    daybook,
+    selectedBranch
+  );
 
   return (
     <div
-      className={`min-h-screen ${
-        isDark ? 'bg-[#0D1013] text-[#FFFFFF] selection:bg-[#E879F9]/30 selection:text-white' : 'bg-[#F8FAFC] text-[#1E293B] selection:bg-blue-100 selection:text-blue-900'
-      } flex flex-col font-sans transition-colors duration-150`}
+      className={`min-h-screen ${isDark ? 'bg-[#0D1013] text-[#FFFFFF] selection:bg-[#E879F9]/30 selection:text-white' : 'bg-white text-[#1E293B] selection:bg-blue-100 selection:text-blue-900'
+        } flex flex-col font-sans transition-colors duration-150`}
     >
       {/* Top Navbar */}
       <Navbar
         currentSection={currentSection}
-        onSelectSection={(sec) => setCurrentSection(sec)}
+        onSelectSection={(sec) => {
+          if (canAccessSection(sec)) setCurrentSection(sec);
+        }}
+        masterSubView={masterSubView}
+        transSubView={transSubView}
+        accSubView={accSubView}
+        stockSubView={stockSubView}
         gold24kRate={gold24kRate}
         gold22kRate={gold22kRate}
         silverRate={silverRate}
         currentUser={currentUser}
+        branches={branches}
         selectedBranch={selectedBranch}
-        onSelectBranch={(b) => setSelectedBranch(b)}
+        onSelectBranch={(b) => {
+          const isBranchLocked = Boolean(
+            currentUser &&
+              (currentUser.role === 'Cashier' || currentUser.role === 'Karagir' || currentUser.role === 'Vendor') &&
+              currentUser.branchId &&
+              currentUser.branchId !== 'all'
+          );
+          if (isBranchLocked) return;
+          setSelectedBranch(b);
+        }}
         onChangeUserRole={handleChangeUserRole}
-        onLogout={() => setCurrentUser(null)}
+        onLogout={() => {
+          setRbacAlert(null);
+          setCurrentUser(null);
+        }}
         onOpenAnalytics={() => setShowAnalytics(true)}
         onOpenBullionRates={() => setShowBullionRates(true)}
         onOpenAiAssistant={() => setShowAiAssistant(true)}
         onOpenStockRefill={() => setIsStockRefillAlertOpen(true)}
         onOpenUserRoleManagement={() => setShowUserRoleModal(true)}
+        onOpenAddBranch={() => {
+          if (!canAccessSection('branches', 'Add New Branch')) return;
+          setTriggerOpenAddBranch(true);
+          setCurrentSection('branches');
+        }}
+        onQuickAction={handleQuickAction}
         stockDeficitCount={stockDeficitCount}
-      />
-
-      {/* Sub-Header Navigation Tabs for Multi-view Sections */}
-      <SubNavbar
-        currentSection={currentSection}
-        masterSubView={masterSubView}
-        setMasterSubView={setMasterSubView}
-        transSubView={transSubView}
-        setTransSubView={setTransSubView}
-        accSubView={accSubView}
-        setAccSubView={setAccSubView}
-        stockSubView={stockSubView}
-        setStockSubView={setStockSubView}
-        currentUser={currentUser}
+        unreadChatCount={shopUnreadChatCount}
+        customers={customers}
+        stockItems={stockItems}
+        companyName={activeTenant.company_name}
+        tenantCode={activeTenant.shop_code}
+        onSelectCustomerShortcut={(cust) => {
+          if (!canAccessSection('transactions', 'Sales Invoice')) return;
+          setPreselectedCustomerForSale(cust);
+          setPreselectedOrderForSale(null);
+          setCurrentSection('transactions');
+          setTransSubView('sales_invoice');
+        }}
       />
 
       {/* Main Workspace Container */}
       <main className="flex-1 max-w-7xl w-full mx-auto p-4 sm:p-6 space-y-6">
-        {/* 1. DASHBOARD */}
-        {currentSection === 'dashboard' && (
-          <DashboardView
-            onQuickAction={handleQuickAction}
+        {rbacAlert && (
+          <div
+            data-testid="rbac-access-denied"
+            className="px-4 py-3 rounded-xl border border-rose-500/40 bg-rose-500/15 text-rose-600 text-xs font-bold flex items-center justify-between animate-in fade-in"
+          >
+            <span>{rbacAlert}</span>
+            <button
+              type="button"
+              onClick={() => setRbacAlert(null)}
+              className="px-2 py-0.5 rounded bg-rose-500/20 hover:bg-rose-500/30 text-xs cursor-pointer"
+            >
+              Dismiss
+            </button>
+          </div>
+        )}
+        {/* 1. DASHBOARD (Also shown behind popups or when a section's popup/subview is closed) */}
+        {(currentSection === 'dashboard' ||
+          (currentSection === 'masters' &&
+            (masterSubView === null || masterSubView === 'item_creation' || masterSubView === 'barcode')) ||
+          currentSection === 'transactions' ||
+          (currentSection === 'accounts' && accSubView === null) ||
+          (currentSection === 'stock' && stockSubView === null)) && (
+            <DashboardView
+              onQuickAction={handleQuickAction}
+              gold24kRate={gold24kRate}
+              gold22kRate={gold22kRate}
+              silverRate={silverRate}
+              orders={scopedOrders}
+              debtors={debtors}
+              stockItems={scopedStockItems}
+              refillItems={refillItems}
+              onOpenStockRefill={() => setIsStockRefillAlertOpen(true)}
+              currentUser={currentUser}
+              branches={branches}
+              selectedBranch={selectedBranch}
+              onSelectBranch={(b) => {
+                const isBranchLocked = Boolean(
+                  currentUser &&
+                    (currentUser.role === 'Cashier' || currentUser.role === 'Karagir' || currentUser.role === 'Vendor') &&
+                    currentUser.branchId &&
+                    currentUser.branchId !== 'all'
+                );
+                if (isBranchLocked) return;
+                setSelectedBranch(b);
+              }}
+              onOpenBullionRates={() => setShowBullionRates(true)}
+              onSelectSection={(sec) => {
+                if (canAccessSection(sec)) setCurrentSection(sec);
+              }}
+            />
+          )}
+
+        {/* 1B. ALL BRANCHES CONSOLIDATED & BRANCH-WISE DETAILS HUB */}
+        {currentSection === 'branches' && (
+          <BranchDetailsView
+            branches={branches}
+            selectedBranch={selectedBranch}
+            onSelectBranch={(b) => setSelectedBranch(b)}
+            onSaveBranch={handleSaveBranch}
+            initialOpenAddBranch={triggerOpenAddBranch}
+            onConsumeAddBranch={() => setTriggerOpenAddBranch(false)}
+            stockItems={stockItems}
+            orders={orders}
+            purchases={purchases}
+            daybook={daybook}
+            salesInvoices={salesInvoices}
+            refineries={refineries}
+            staffUsers={staffUsers}
+            shopCatalogues={shopCatalogues}
+            catalogueEnquiries={catalogueEnquiries}
             gold24kRate={gold24kRate}
             gold22kRate={gold22kRate}
             silverRate={silverRate}
-            orders={orders}
-            debtors={debtors}
-            stockItems={stockItems}
-            refillItems={refillItems}
-            onOpenStockRefill={() => setIsStockRefillAlertOpen(true)}
-            currentUser={currentUser}
-            selectedBranch={selectedBranch}
-            onSelectBranch={(b) => setSelectedBranch(b)}
-            onOpenBullionRates={() => setShowBullionRates(true)}
+            onNavigateSection={(actionId, bId) => {
+              if (bId) setSelectedBranch(bId);
+              if (actionId === 'catalogue' && bId && bId !== 'all') {
+                setSelectedCatalogueShopId(String(bId));
+              }
+              handleQuickAction(actionId);
+            }}
+            onOpenStorefrontPreview={(slug) => {
+              setPreviewCatalogueItemId(undefined);
+              setPreviewCatalogueSlug(slug);
+            }}
           />
         )}
 
@@ -652,7 +2336,26 @@ export function App() {
                 accounts={accounts}
                 onSaveAccount={handleSaveAccount}
                 onDeleteAccount={handleDeleteAccount}
-                onClose={() => setCurrentSection('dashboard')}
+                onClose={() => setMasterSubView(null)}
+              />
+            )}
+            {masterSubView === 'customer_master' && (
+              <CustomerMasterView
+                customers={customers}
+                onSaveCustomer={handleSaveCustomer}
+                onDeleteCustomer={handleDeleteCustomer}
+                onClose={() => setMasterSubView(null)}
+                onNavigateToOrder={(customer) => {
+                  setPreselectedCustomerForOrder(customer);
+                  setCurrentSection('transactions');
+                  setTransSubView('new_order');
+                }}
+                onNavigateToSale={(customer) => {
+                  setPreselectedCustomerForSale(customer);
+                  setPreselectedOrderForSale(null);
+                  setCurrentSection('transactions');
+                  setTransSubView('sales_invoice');
+                }}
               />
             )}
             {masterSubView === 'vendor_master' && (
@@ -660,8 +2363,29 @@ export function App() {
                 vendors={vendors}
                 onSaveVendor={handleSaveVendor}
                 onDeleteVendor={handleDeleteVendor}
-                onClose={() => setCurrentSection('dashboard')}
+                onClose={() => setMasterSubView(null)}
+                vendorOrders={vendorOrders}
+                onSaveVendorOrder={handleSaveVendorOrder}
+                gold24kRate={gold24kRate}
+                gold22kRate={gold22kRate}
+                silverRate={silverRate}
+                branches={branches}
+                activeBranchId={selectedBranch}
+                tenantId={activeTenant.id}
+                tenantSlug={activeTenant.slug}
+                companyName={activeTenant.company_name}
+                onPreviewVendorPortal={(v, po) =>
+                  setPreviewPartner({ partnerType: 'vendor', vendor: v, refNo: po.po_no })
+                }
+                onConvertVendorOrderToPurchase={(po) => {
+                  setPreselectedPoForPurchase(po);
+                  setPreselectedVendor(po.vendor_name);
+                  setCurrentSection('transactions');
+                  setTransSubView('purchase');
+                }}
                 onNavigateToPurchase={(vendor) => {
+                  setPreselectedPoForPurchase(null);
+                  setPreselectedVendor(vendor?.vendor_name);
                   setCurrentSection('transactions');
                   setTransSubView('purchase');
                 }}
@@ -672,7 +2396,7 @@ export function App() {
                 karagirs={karagirs}
                 onSaveKaragir={handleSaveKaragir}
                 onDeleteKaragir={handleDeleteKaragir}
-                onClose={() => setCurrentSection('dashboard')}
+                onClose={() => setMasterSubView(null)}
                 onNavigateToOrderBooking={(karagir: Karagir) => {
                   setCurrentSection('transactions');
                   setTransSubView('new_order');
@@ -682,63 +2406,163 @@ export function App() {
             {masterSubView === 'item_creation' && (
               <ItemCreationView
                 onAddItem={handleAddItemToStock}
-                onClose={() => setMasterSubView('account_master')}
+                onClose={() => setMasterSubView(null)}
                 goldRate={gold24kRate}
+                branchLabel={selectedBranchLabel}
               />
             )}
             {masterSubView === 'barcode' && (
-              <BarcodeView
-                stockItems={stockItems}
-                onClose={() => setMasterSubView('account_master')}
-              />
+              <FocusedInputPopup
+                title="Barcode Management"
+                subtitle="Inwarded Stock Barcoding, Item Photo Capture & Thermal Bulk Print Studio"
+                hotkey="F3"
+                branchLabel={selectedBranchLabel}
+                onClose={() => setMasterSubView(null)}
+                maxWidth="max-w-[96vw]"
+                fitContent={true}
+              >
+                <BarcodeView
+                  stockItems={scopedStockItems}
+                  purchases={scopedPurchases}
+                  onClose={() => setMasterSubView(null)}
+                  goldRate={gold22kRate}
+                  onSaveStockItem={handleAddItemToStock}
+                  onSaveBarcodeBatch={handleSaveBarcodeBatch}
+                  onUpdateStockItemImage={handleUpdateStockItemImage}
+                  onNavigateToSingleBarcode={() => setMasterSubView('item_creation')}
+                />
+              </FocusedInputPopup>
             )}
           </>
         )}
 
-        {/* 3. TRANSACTIONS */}
+        {/* 3. TRANSACTIONS (Focused Input Popups — zero-scroll workspace) */}
         {currentSection === 'transactions' && (
           <>
             {transSubView === 'new_order' && (
-              <NewOrderBookingView
-                orders={orders}
-                onSaveOrder={handleSaveOrder}
-                onDeleteOrder={handleDeleteOrder}
-                onClose={() => setCurrentSection('dashboard')}
-                goldRate={gold22kRate}
-                karagirs={karagirs}
-                onSaveKaragir={handleSaveKaragir}
-              />
+              <FocusedInputPopup
+                title="New Order Booking"
+                subtitle="Custom Ornament Booking, Karagir / Vendor Assignment & Advance Receipt"
+                hotkey="F7"
+                branchLabel={selectedBranchLabel}
+                onClose={() => setTransSubView(null)}
+                maxWidth="max-w-[1140px]"
+                fitContent={true}
+              >
+                <NewOrderBookingView
+                  orders={scopedOrders}
+                  onSaveOrder={handleSaveOrder}
+                  onDeleteOrder={handleDeleteOrder}
+                  onClose={() => setTransSubView(null)}
+                  goldRate={gold22kRate}
+                  karagirs={karagirs}
+                  onSaveKaragir={handleSaveKaragir}
+                  vendors={vendors}
+                  customers={customers}
+                  stockItems={scopedStockItems}
+                  onSaveCustomer={handleSaveCustomer}
+                  preselectedCustomer={preselectedCustomerForOrder}
+                  onReceiveFinishedOrder={handleReceiveFinishedOrder}
+                  branches={branches}
+                  activeBranchId={selectedBranch}
+                  tenantId={activeTenant.id}
+                  onConvertOrderToSale={(ord) => {
+                    setPreselectedOrderForSale(ord);
+                    setPreselectedCustomerForSale(null);
+                    setCurrentSection('transactions');
+                    setTransSubView('sales_invoice');
+                  }}
+                />
+              </FocusedInputPopup>
             )}
             {transSubView === 'purchase' && (
-              <PurchaseInvoiceView
-                purchases={purchases}
-                onSavePurchase={handleSavePurchase}
-                onDeletePurchase={() => {}}
-                onClose={() => setCurrentSection('dashboard')}
-                goldRate={gold24kRate}
-                accounts={accounts}
-                vendors={vendors}
-                onSaveVendor={handleSaveVendor}
-                stockItems={stockItems}
-                onNavigateToBarcode={() => {
-                  setCurrentSection('masters');
-                  setMasterSubView('barcode');
-                }}
-              />
+              <FocusedInputPopup
+                title="Purchase Invoice"
+                subtitle="Bullion & Jewellery Supplier Purchase Inward with GST & Tagging"
+                hotkey="F5"
+                branchLabel={selectedBranchLabel}
+                onClose={() => setTransSubView(null)}
+                maxWidth="max-w-[1140px]"
+                fitContent={true}
+              >
+                <PurchaseInvoiceView
+                  purchases={scopedPurchases}
+                  onSavePurchase={handleSavePurchase}
+                  onDeletePurchase={() => { }}
+                  onClose={() => setTransSubView(null)}
+                  goldRate={gold24kRate}
+                  gold22kRate={gold22kRate}
+                  silverRate={silverRate}
+                  accounts={accounts}
+                  vendors={vendors}
+                  onSaveVendor={handleSaveVendor}
+                  stockItems={scopedStockItems}
+                  vendorOrders={vendorOrders}
+                  onSaveVendorOrder={handleSaveVendorOrder}
+                  preselectedVendor={preselectedVendor}
+                  preselectedPo={preselectedPoForPurchase}
+                  branches={branches}
+                  activeBranchId={selectedBranch}
+                  tenantId={activeTenant.id}
+                  tenantSlug={activeTenant.slug}
+                  companyName={activeTenant.company_name}
+                  onPreviewVendorPortal={(v, po) =>
+                    setPreviewPartner({ partnerType: 'vendor', vendor: v, refNo: po.po_no })
+                  }
+                  onNavigateToBarcode={() => {
+                    setCurrentSection('masters');
+                    setMasterSubView('barcode');
+                  }}
+                />
+              </FocusedInputPopup>
             )}
             {transSubView === 'refinery_in' && (
-              <RefineryInView
-                refineries={refineries}
-                onSaveRefinery={handleSaveRefinery}
-                onClose={() => setCurrentSection('dashboard')}
-                goldRate={gold24kRate}
-              />
+              <FocusedInputPopup
+                title="Refinery / Melting Inward"
+                subtitle="Melting Scrap Recovery, Fine Weight Yield & Assayer Settlement"
+                hotkey="F6"
+                branchLabel={selectedBranchLabel}
+                onClose={() => setTransSubView(null)}
+                maxWidth="max-w-[1060px]"
+                fitContent={true}
+              >
+                <RefineryInView
+                  refineries={scopedRefineries}
+                  onSaveRefinery={handleSaveRefinery}
+                  onClose={() => setTransSubView(null)}
+                  goldRate={gold24kRate}
+                  stockItems={scopedStockItems}
+                />
+              </FocusedInputPopup>
             )}
             {transSubView === 'sales_invoice' && (
-              <SalesInvoiceView
-                onClose={() => setCurrentSection('dashboard')}
-                goldRate={gold22kRate}
-              />
+              <FocusedInputPopup
+                title="Sales Invoice (POS)"
+                subtitle="Counter Billing, Barcode Scan, HUID Verification & Old Gold Adjustment"
+                hotkey="F4"
+                branchLabel={selectedBranchLabel}
+                onClose={() => setTransSubView(null)}
+                maxWidth="max-w-[1040px]"
+                fitContent={true}
+              >
+                <SalesInvoiceView
+                  onClose={() => setTransSubView(null)}
+                  goldRate={gold22kRate}
+                  customers={customers}
+                  onSaveCustomer={handleSaveCustomer}
+                  stockItems={scopedStockItems}
+                  readyOrders={scopedOrders.filter((o) => o.status === 'Ready')}
+                  preselectedCustomer={preselectedCustomerForSale}
+                  preselectedOrder={preselectedOrderForSale}
+                  onSaveSale={handleSaveSale}
+                  currentUserCode={currentUser?.code || 'OWNER'}
+                  currentUserName={currentUser?.name || 'Staff'}
+                  branches={branches}
+                  activeBranchId={selectedBranch}
+                  tenantId={activeTenant.id}
+                  existingInvoiceNos={salesInvoices.map((s) => s.invoice_no)}
+                />
+              </FocusedInputPopup>
             )}
           </>
         )}
@@ -748,15 +2572,36 @@ export function App() {
           <>
             {accSubView === 'day_book' && (
               <DayBookView
-                entries={daybook}
-                summary={daybookSummary}
-                onClose={() => setCurrentSection('dashboard')}
+                entries={scopedDaybook}
+                summary={scopedDaybookSummary}
+                gstSummary={summarizeGstLedger(gstLedger)}
+                branchLabel={selectedBranchLabel}
+                onClose={() => setAccSubView(null)}
               />
             )}
             {accSubView === 'book_display' && (
               <BookDisplayView
                 debtors={debtors}
-                onClose={() => setCurrentSection('dashboard')}
+                vendors={vendors}
+                customers={customers}
+                orders={orders}
+                purchases={scopedPurchases}
+                salesInvoices={scopedSalesInvoices}
+                daybook={scopedDaybook}
+                returns={scopedReturns}
+                stockItems={scopedStockItems}
+                debitEntries={debitEntries}
+                creditEntries={creditEntries}
+                onSaveReturn={handleSaveReturn}
+                initialBookType={bookDisplayFilter?.bookType as any}
+                branchFilterIds={bookDisplayFilter?.branchIds}
+                branchFilterLabel={bookDisplayFilter?.branchLabel}
+                onClearBranchFilter={() => setBookDisplayFilter(null)}
+                branchLabel={selectedBranchLabel}
+                onClose={() => {
+                  setBookDisplayFilter(null);
+                  setAccSubView(null);
+                }}
               />
             )}
             {accSubView === 'account_display' && (
@@ -764,7 +2609,18 @@ export function App() {
                 accounts={accounts}
                 debitEntries={debitEntries}
                 creditEntries={creditEntries}
-                onClose={() => setCurrentSection('dashboard')}
+                gstLedger={gstLedger}
+                gstSummary={summarizeGstLedger(gstLedger)}
+                stockItems={scopedStockItems}
+                daybook={scopedDaybook}
+                daybookSummary={scopedDaybookSummary}
+                purchases={scopedPurchases}
+                salesInvoices={scopedSalesInvoices}
+                returns={scopedReturns}
+                debtors={debtors}
+                vendors={vendors}
+                branchLabel={selectedBranchLabel}
+                onClose={() => setAccSubView(null)}
               />
             )}
           </>
@@ -775,8 +2631,22 @@ export function App() {
           <>
             {stockSubView === 'stock_report' && (
               <StockReportView
-                stockItems={stockItems}
-                onClose={() => setCurrentSection('dashboard')}
+                stockItems={scopedStockItems}
+                branchLabel={selectedBranchLabel}
+                highlightedItemId={inspectedNamabhItemId}
+                onInspectItem={(id) => setInspectedNamabhItemId(id)}
+                onToggleCataloguePublish={(item) => {
+                  const currentlyPublished =
+                    !(item.is_urd && item.catalogue_published !== true) &&
+                    item.catalogue_published !== false;
+                  const updated: StockItem = {
+                    ...item,
+                    catalogue_published: !currentlyPublished,
+                  };
+                  setStockItems((prev) => prev.map((s) => (s.id === item.id ? updated : s)));
+                  cloudService.saveStockItem(updated);
+                }}
+                onClose={() => setStockSubView(null)}
               />
             )}
             {stockSubView === 'stock_refill' && (
@@ -786,6 +2656,7 @@ export function App() {
                 onAddRefillItem={handleAddRefillItem}
                 onDeleteRefillItem={handleDeleteRefillItem}
                 onOpenAlertModal={() => setIsStockRefillAlertOpen(true)}
+                lowStockNotifications={vendorLowStockNotifications}
                 currentUser={currentUser}
                 vendors={vendors}
                 karagirs={karagirs}
@@ -795,34 +2666,104 @@ export function App() {
             )}
             {stockSubView === 'audit' && (
               <StockReportView
-                stockItems={stockItems}
-                onClose={() => setCurrentSection('dashboard')}
+                stockItems={scopedStockItems}
+                branchLabel={selectedBranchLabel}
+                onClose={() => setStockSubView(null)}
               />
             )}
           </>
         )}
 
+        {/* 5B. DIGITAL JEWELLERY CATALOGUE & QR STOREFRONT MANAGER */}
+        {currentSection === 'catalogue' && (
+          <CatalogueManagerView
+            shops={shopCatalogues}
+            selectedShopId={selectedCatalogueShopId}
+            onSelectShopId={(id) => setSelectedCatalogueShopId(id)}
+            onSaveShop={(updatedShop) => {
+              setShopCatalogues((prev) =>
+                prev.map((s) => (s.shopId === updatedShop.shopId ? updatedShop : s))
+              );
+            }}
+            onAddShop={(created) => {
+              setShopCatalogues((prev) => [created, ...prev]);
+            }}
+            stockItems={stockItems}
+            onUpdateStockItem={(updated) => {
+              setStockItems((prev) =>
+                prev.map((s) => (s.id === updated.id ? updated : s))
+              );
+              cloudService.saveStockItem(updated);
+            }}
+            onBulkSetPublish={(published) => {
+              setStockItems((prev) =>
+                prev.map((s) =>
+                  s.is_urd ? s : { ...s, catalogue_published: published }
+                )
+              );
+            }}
+            enquiries={catalogueEnquiries}
+            onUpdateEnquiryStatus={(id, status) => {
+              setCatalogueEnquiries((prev) =>
+                prev.map((e) => (e.id === id ? { ...e, status } : e))
+              );
+            }}
+            onOpenStorefrontPreview={(slug) => {
+              setPreviewCatalogueItemId(undefined);
+              setPreviewCatalogueSlug(slug);
+            }}
+            onOpenNamabhItem={(itemId) => setInspectedNamabhItemId(itemId)}
+            gold24kRate={gold24kRate}
+            gold22kRate={gold22kRate}
+            silverRate={silverRate}
+          />
+        )}
+
         {/* 6. REPORTS (Day Book & MIS) */}
         {currentSection === 'reports' && (
           <DayBookView
-            entries={daybook}
-            summary={daybookSummary}
+            entries={scopedDaybook}
+            summary={scopedDaybookSummary}
+            gstSummary={summarizeGstLedger(gstLedger)}
+            branchLabel={selectedBranchLabel}
             onClose={() => setCurrentSection('dashboard')}
           />
         )}
 
         {/* 7. GOLD SCHEME */}
-        {currentSection === 'gold_scheme' && <GoldSchemeView />}
+        {currentSection === 'gold_scheme' && (
+          <GoldSchemeView
+            customers={customers}
+            goldRate={gold22kRate}
+            currentUserName={currentUser?.name || 'Owner'}
+          />
+        )}
 
-        {/* 8. MESSENGER */}
-        {currentSection === 'messenger' && <MessengerView />}
+        {/* 8. MESSENGER & TEAMS CHAT */}
+        {currentSection === 'messenger' && (
+          <MessengerView
+            tenantId={activeTenant.id}
+            shopName={activeTenant.company_name}
+            currentUserCode={currentUser.code}
+            currentUserName={currentUser.name}
+            vendors={vendors}
+            karagirs={karagirs}
+            branches={branches}
+            orders={orders}
+            vendorOrders={vendorOrders}
+            partnerMessages={partnerMessages}
+            onSendPartnerMessage={handleSendPartnerMessage}
+            onMarkChannelRead={handleMarkPartnerChannelRead}
+            initialChannelId={messengerInitialChannelId}
+          />
+        )}
 
         {/* 9. BACKUP */}
         {currentSection === 'backup' && (
           <BackupManagerView
             statusList={backupStatus}
             onTriggerBackup={handleTriggerBackup}
-            onRestore={() => {}}
+            onRestore={handleRestoreBackup}
             onClose={() => setCurrentSection('dashboard')}
           />
         )}
@@ -839,6 +2780,17 @@ export function App() {
               setSilverRate(sil);
             }}
             onOpenUserRoleManagement={() => setShowUserRoleModal(true)}
+            activeTenant={activeTenant}
+            allTenants={allTenants}
+            branches={branches}
+            onSaveTenantProfile={handleSaveTenantProfile}
+            onOpenTenantOnboarding={() => setShowTenantOnboarding(true)}
+            onOpenAddBranch={() => {
+              if (!canAccessSection('branches', 'Add New Branch')) return;
+              setTriggerOpenAddBranch(true);
+              setCurrentSection('branches');
+            }}
+            onSwitchTenant={handleSwitchTenant}
           />
         )}
 
@@ -847,23 +2799,41 @@ export function App() {
       </main>
 
       {/* Enterprise Status Footer */}
-      <footer className={`px-4 py-2 text-xs flex flex-wrap items-center justify-between gap-2 no-print border-t ${
-        isDark
-          ? 'bg-[#13171A] border-[#23282D] text-[#8492A6]'
-          : 'bg-white border-slate-300 text-slate-600'
-      }`}>
+      <footer className={`px-4 py-2 text-xs flex flex-wrap items-center justify-between gap-2 no-print border-t ${isDark
+        ? 'bg-[#13171A] border-[#23282D] text-[#8492A6]'
+        : 'bg-white border-slate-300 text-slate-600'
+        }`}>
         <div className="flex items-center space-x-3">
-          <span className={`flex items-center space-x-1.5 font-medium ${isDark ? 'text-[#34D399]' : 'text-emerald-700'}`}>
-            <span className={`w-2 h-2 rounded-full inline-block ${isDark ? 'bg-[#34D399]' : 'bg-emerald-500'}`}></span>
-            <span>Cloud Database: Connected (fbmbvnvnfypkkrpslnag.supabase.co)</span>
+          <span
+            data-testid="cloud-status-badge"
+            className={`flex items-center space-x-1.5 font-medium ${
+              cloudStatus.connected
+                ? isDark ? 'text-[#34D399]' : 'text-emerald-700'
+                : isDark ? 'text-amber-400' : 'text-amber-700'
+            }`}
+          >
+            <span
+              className={`w-2 h-2 rounded-full inline-block ${
+                cloudStatus.connected
+                  ? isDark ? 'bg-[#34D399]' : 'bg-emerald-500'
+                  : 'bg-amber-500'
+              }`}
+            ></span>
+            <span>
+              {cloudStatus.connected
+                ? 'Cloud Database: Connected (fbmbvnvnfypkkrpslnag.supabase.co)'
+                : cloudStatus.checked
+                ? 'Cloud Database: Offline (Local DB Active)'
+                : 'Cloud Database: Checking...'}
+            </span>
           </span>
           <span className={isDark ? 'text-[#23282D]' : 'text-slate-300'}>|</span>
           <span className={`font-mono font-medium ${isDark ? 'text-[#CBD5E1]' : 'text-slate-700'}`}>
-            Branch: {currentUser.branch}
+            Active Scope: {selectedBranchLabel}
           </span>
           <span className={`${isDark ? 'text-[#23282D]' : 'text-slate-300'} hidden sm:inline`}>|</span>
           <span className={`font-mono ${isDark ? 'text-[#8492A6]' : 'text-slate-600'} hidden sm:inline`}>
-            HM-916-MH-4421
+            {activeTenant.huid_license}
           </span>
         </div>
 
@@ -875,22 +2845,37 @@ export function App() {
             Field Preservation Audit (Spec #40-41)
           </button>
           <span>•</span>
-          <span className={isDark ? 'text-[#8492A6]' : 'text-slate-500'}>Domain: ogaworld.in</span>
+          <span className={isDark ? 'text-[#8492A6]' : 'text-slate-500'}>
+            Tenant: {activeTenant.custom_domain || `${activeTenant.slug}.ogaworld.in`}
+          </span>
         </div>
       </footer>
 
       {/* Global Executive Analytics Modal */}
-      <AnalyticsModal isOpen={showAnalytics} onClose={() => setShowAnalytics(false)} />
+      <AnalyticsModal
+        isOpen={showAnalytics}
+        onClose={() => setShowAnalytics(false)}
+        orders={orders}
+        purchases={purchases}
+        stockItems={stockItems}
+        daybook={daybook}
+        salesInvoices={salesInvoices}
+        gold24kRate={gold24kRate}
+        gold22kRate={gold22kRate}
+        silverRate={silverRate}
+        branches={branches}
+        selectedBranch={selectedBranch}
+        onSelectBranch={(b) => setSelectedBranch(b)}
+      />
 
       {/* Floating AI Copilot Trigger Button (Bottom-Right, non-intrusive positioning) */}
       {!showAiAssistant && (
         <button
           onClick={() => setShowAiAssistant(true)}
-          className={`fixed bottom-4 right-4 z-30 px-3.5 py-2.5 rounded-full font-semibold shadow-xl hover:scale-105 active:scale-95 transition-all duration-200 cursor-pointer flex items-center space-x-2 border group no-print ${
-            isDark
-              ? 'bg-[#E879F9] hover:bg-[#F0ABFC] text-[#15031E] border-[#E879F9]/60 shadow-[0_4px_20px_rgba(232,121,249,0.35)]'
-              : 'bg-blue-700 hover:bg-blue-800 text-white border-blue-600 shadow-lg'
-          }`}
+          className={`fixed bottom-4 right-4 z-30 px-3.5 py-2.5 rounded-full font-semibold shadow-xl hover:scale-105 active:scale-95 transition-all duration-200 cursor-pointer flex items-center space-x-2 border group no-print ${isDark
+            ? 'bg-[#E879F9] hover:bg-[#F0ABFC] text-[#15031E] border-[#E879F9]/60 shadow-[0_4px_20px_rgba(232,121,249,0.35)]'
+            : 'bg-blue-700 hover:bg-blue-800 text-white border-blue-600 shadow-lg'
+            }`}
           title="Swarna AI ERP Copilot (Ctrl+Space)"
         >
           <span className="relative flex h-2.5 w-2.5">
@@ -922,17 +2907,62 @@ export function App() {
           gold22kRate,
           silverRate,
           branchName: currentUser.branch,
+          userBranchId: currentUser.branchId,
+          userName: currentUser.name,
           vendors,
           karagirs,
+          branches,
+          selectedBranch,
+          customers,
+          salesInvoices,
+          returns,
+          gstLedger,
+          refillItems,
+          shopCatalogues,
+          catalogueEnquiries,
+          vendorOrders,
         }}
         onSavePurchase={handleSavePurchase}
         onSaveOrder={handleSaveOrder}
         onSaveAccount={handleSaveAccount}
         onSaveRefinery={handleSaveRefinery}
         onAddItemToStock={handleAddItemToStock}
+        onSaveSale={handleSaveSale}
+        onSaveCustomer={handleSaveCustomer}
         onAddDayBookEntry={handleAddDayBookEntry}
-        onNavigate={(section, subView) => {
-          setCurrentSection(section as NavSection);
+        onOpenDigitalLink={(url) => {
+          try {
+            const parsedUrl = new URL(url, window.location.origin);
+            const cat = parseCatalogueQueryParams(parsedUrl.search);
+            if (cat.namabhItemId) {
+              setShowAiAssistant(false);
+              if (cat.shopId) setSelectedCatalogueShopId(cat.shopId);
+              setInspectedNamabhItemId(cat.namabhItemId);
+              return;
+            }
+            if (cat.catalogueSlug) {
+              setShowAiAssistant(false);
+              setPreviewCatalogueItemId(cat.itemId);
+              setPreviewCatalogueSlug(cat.catalogueSlug);
+              return;
+            }
+          } catch { }
+          window.open(url, '_blank', 'noopener,noreferrer');
+        }}
+        onNavigate={(section, subView, params) => {
+          const targetSec = section as NavSection;
+          if (!canAccessSection(targetSec)) return;
+          if (params && (params.bookType || params.branchIds)) {
+            setBookDisplayFilter({
+              bookType: params.bookType,
+              branchIds: params.branchIds,
+              branchLabel: params.branchLabel,
+            });
+            setShowAiAssistant(false);
+          } else {
+            setBookDisplayFilter(null);
+          }
+          setCurrentSection(targetSec);
           if (subView) {
             if (section === 'masters') setMasterSubView(subView as MasterSubView);
             else if (section === 'transactions') setTransSubView(subView as TransactionSubView);
@@ -969,9 +2999,70 @@ export function App() {
         onClose={() => setShowUserRoleModal(false)}
         currentUser={currentUser}
         usersList={staffUsers}
+        branches={branches}
+        tenantId={activeTenant.id}
         onUpdateUserRole={handleUpdateStaffRole}
         onAddNewUser={handleAddNewStaff}
         onSwitchUser={handleSwitchActiveStaff}
+      />
+
+      {/* Tenant Onboarding Modal (triggered from Settings or Platform switcher) */}
+      <TenantOnboardingModal
+        isOpen={showTenantOnboarding}
+        onClose={() => setShowTenantOnboarding(false)}
+        sellerStaff={staffUsers}
+        onTenantProvisioned={(res, opts) => {
+          handleTenantProvisioned(res, opts);
+        }}
+      />
+
+      {/* Salesman Exact Item Deep-Link Inspector in Namabh */}
+      <NamabhItemDetailModal
+        item={
+          inspectedNamabhItemId
+            ? stockItems.find(
+              (s) => s.id === inspectedNamabhItemId || s.tag_no === inspectedNamabhItemId
+            ) || null
+            : null
+        }
+        shop={
+          shopCatalogues.find((s) => s.shopId === selectedCatalogueShopId) || shopCatalogues[0]
+        }
+        gold24kRate={gold24kRate}
+        gold22kRate={gold22kRate}
+        silverRate={silverRate}
+        onClose={() => {
+          setInspectedNamabhItemId(null);
+          try {
+            if (window.location.search.includes('namabh_item=')) {
+              window.history.replaceState({}, '', '/');
+            }
+          } catch { }
+        }}
+        onTogglePublish={(itemId) => {
+          setStockItems((prev) =>
+            prev.map((s) => {
+              if (s.id !== itemId) return s;
+              const cur = !(s.is_urd && s.catalogue_published !== true) && s.catalogue_published !== false;
+              const updated = { ...s, catalogue_published: !cur };
+              cloudService.saveStockItem(updated);
+              return updated;
+            })
+          );
+        }}
+        onOpenVaultInventory={() => {
+          setCurrentSection('stock');
+          setStockSubView('stock_report');
+        }}
+        onOpenPublicItem={(slug, itemId) => {
+          setInspectedNamabhItemId(null);
+          setPreviewCatalogueItemId(itemId);
+          setPreviewCatalogueSlug(slug);
+        }}
+        onSellInPos={() => {
+          setCurrentSection('transactions');
+          setTransSubView('sales_invoice');
+        }}
       />
     </div>
   );

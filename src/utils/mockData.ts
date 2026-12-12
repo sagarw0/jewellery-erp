@@ -2,18 +2,26 @@ import {
   AccountMaster,
   Vendor,
   Karagir,
+  CustomerRecord,
   NewOrderBookingRecord,
   RefineryRecord,
   PurchaseRecord,
   DayBookEntry,
   DayBookSummary,
   SundryDebtorRow,
+  SalesInvoiceRecord,
   StockItem,
   StockRefillItem,
   DebitLedgerEntry,
   CreditLedgerEntry,
   BackupStatusInfo
 } from '../types/erp';
+import { buildSampleScenarioDataset } from './sampleScenarioData';
+
+const SAMPLE_SCENARIOS = buildSampleScenarioDataset();
+
+export const INITIAL_SAMPLE_CUSTOMERS: CustomerRecord[] = SAMPLE_SCENARIOS.customers;
+export const INITIAL_SALES_INVOICES: SalesInvoiceRecord[] = SAMPLE_SCENARIOS.salesInvoices;
 
 export const INITIAL_VENDORS: Vendor[] = [
   {
@@ -40,6 +48,11 @@ export const INITIAL_VENDORS: Vendor[] = [
     bank_account_no: '50200089211244',
     ifsc_code: 'HDFC0000145',
     branch_name: 'Fort Mumbai',
+    tenant_id: 'ten_akshay',
+    onboarded_branch_id: 'mumbai',
+    onboarded_branch_name: 'Mumbai Flagship Showroom',
+    allowed_branch_ids: ['mumbai', 'pune', 'thane'],
+    portal_access_enabled: true,
     status: 'Active',
     notes: 'Primary 24K 999 gold bar & LBMA certified coin supplier',
     created_at: '2026-01-10',
@@ -68,6 +81,11 @@ export const INITIAL_VENDORS: Vendor[] = [
     bank_account_no: '30982210045',
     ifsc_code: 'SBIN0001245',
     branch_name: 'Connaught Place',
+    tenant_id: 'ten_akshay',
+    onboarded_branch_id: 'pune',
+    onboarded_branch_name: 'Pune Camp Showroom',
+    allowed_branch_ids: ['pune'],
+    portal_access_enabled: true,
     status: 'Active',
     notes: 'Minted gold bars and URD old gold assay refinery partner',
     created_at: '2026-01-15',
@@ -96,6 +114,11 @@ export const INITIAL_VENDORS: Vendor[] = [
     bank_account_no: '001205011982',
     ifsc_code: 'ICIC0000012',
     branch_name: 'Coimbatore Main',
+    tenant_id: 'ten_akshay',
+    onboarded_branch_id: 'pune',
+    onboarded_branch_name: 'Pune Camp Showroom',
+    allowed_branch_ids: ['pune', 'thane'],
+    portal_access_enabled: true,
     status: 'Active',
     notes: 'High precision machine casted lightweight jewellery & chains',
     created_at: '2026-02-01',
@@ -124,6 +147,11 @@ export const INITIAL_VENDORS: Vendor[] = [
     bank_account_no: '91402008892113',
     ifsc_code: 'UTIB0000341',
     branch_name: 'Rajkot Soni Bazar',
+    tenant_id: 'ten_akshay',
+    onboarded_branch_id: 'mumbai',
+    onboarded_branch_name: 'Mumbai Flagship Showroom',
+    allowed_branch_ids: ['mumbai'],
+    portal_access_enabled: true,
     status: 'Active',
     notes: '22K 916 CNC Laser cut bangles and hollow kadas specialist',
     created_at: '2026-02-12',
@@ -152,6 +180,11 @@ export const INITIAL_VENDORS: Vendor[] = [
     bank_account_no: '441122339900',
     ifsc_code: 'KKBK0000921',
     branch_name: 'Surat Diamond Market',
+    tenant_id: 'ten_akshay',
+    onboarded_branch_id: 'mumbai',
+    onboarded_branch_name: 'Mumbai Flagship Showroom',
+    allowed_branch_ids: ['mumbai'],
+    portal_access_enabled: true,
     status: 'Active',
     notes: 'IGI & GIA certified loose diamonds, VVS-EF colour solitaire supplier',
     created_at: '2026-02-20',
@@ -180,6 +213,11 @@ export const INITIAL_VENDORS: Vendor[] = [
     bank_account_no: '60124455889',
     ifsc_code: 'MAHB0000102',
     branch_name: 'Gujari Kolhapur',
+    tenant_id: 'ten_akshay',
+    onboarded_branch_id: 'mumbai',
+    onboarded_branch_name: 'Mumbai Flagship Showroom',
+    allowed_branch_ids: ['mumbai', 'pune'],
+    portal_access_enabled: true,
     status: 'Active',
     notes: 'Traditional Thushi, Kolhapuri Saaj, and antique nakshi bridal chokers',
     created_at: '2026-03-01',
@@ -208,6 +246,11 @@ export const INITIAL_VENDORS: Vendor[] = [
     bank_account_no: '00230021008892',
     ifsc_code: 'PUNB0002300',
     branch_name: 'Kinari Bazar Agra',
+    tenant_id: 'ten_akshay',
+    onboarded_branch_id: 'pune',
+    onboarded_branch_name: 'Pune Camp Showroom',
+    allowed_branch_ids: ['pune'],
+    portal_access_enabled: true,
     status: 'Active',
     notes: 'Pure 92.5 silver payals, bichhiya, chains, and pooja silver utensils',
     created_at: '2026-03-05',
@@ -490,6 +533,7 @@ export const INITIAL_ORDERS: NewOrderBookingRecord[] = [
   {
     id: 'ord-101',
     order_no: 'ORD-2026-084',
+    branch_id: 'mumbai',
     header: {
       customer_n: 'Pooja Mehta',
       address: 'B-402, Lotus Grandeur, Subhash Road, Vile Parle East, Mumbai',
@@ -592,6 +636,7 @@ export const INITIAL_ORDERS: NewOrderBookingRecord[] = [
   {
     id: 'ord-102',
     order_no: 'ORD-2026-085',
+    branch_id: 'pune',
     header: {
       customer_n: 'Rajesh Sharma',
       address: 'Flat 12A, Sea View Apartments, Bandra West, Mumbai',
@@ -669,12 +714,14 @@ export const INITIAL_ORDERS: NewOrderBookingRecord[] = [
     status: 'Booked',
     design_photo: 'https://images.unsplash.com/photo-1611591475155-4286fa7c2e7f?w=600&auto=format&fit=crop&q=80',
     created_at: '2026-08-25T14:45:00Z'
-  }
+  },
+  ...SAMPLE_SCENARIOS.orders
 ];
 
 export const INITIAL_REFINERY: RefineryRecord[] = [
   {
     id: 'ref-01',
+    branch_id: 'mumbai',
     header: {
       refinery_name: 'Shirpur Gold Refinery & Assayers Ltd',
       remark: 'Monthly scrap melting lot from counter exchange and workshop filings',
@@ -759,6 +806,7 @@ export const INITIAL_REFINERY: RefineryRecord[] = [
 export const INITIAL_PURCHASES: PurchaseRecord[] = [
   {
     id: 'pur-01',
+    branch_id: 'mumbai',
     header: {
       supplier_name: 'MMTC-PAMP India Bullion Ltd',
       remark: 'Stock replenishment for festival season - 22K 916 Casted Bangles',
@@ -840,6 +888,7 @@ export const INITIAL_PURCHASES: PurchaseRecord[] = [
 export const INITIAL_DAYBOOK: DayBookEntry[] = [
   {
     id: 'db-1',
+    branch_id: 'mumbai',
     invoice_type: 'Sales Invoice',
     invoice_no: 'INV-2026-441',
     total_amt: 142500,
@@ -855,6 +904,7 @@ export const INITIAL_DAYBOOK: DayBookEntry[] = [
   },
   {
     id: 'db-2',
+    branch_id: 'pune',
     invoice_type: 'New Order Advance',
     invoice_no: 'ORD-2026-084',
     total_amt: 50000,
@@ -870,6 +920,7 @@ export const INITIAL_DAYBOOK: DayBookEntry[] = [
   },
   {
     id: 'db-3',
+    branch_id: 'mumbai',
     invoice_type: 'Purchase Payment',
     invoice_no: 'PUR-2026-104',
     total_amt: 50000,
@@ -885,6 +936,7 @@ export const INITIAL_DAYBOOK: DayBookEntry[] = [
   },
   {
     id: 'db-4',
+    branch_id: 'thane',
     invoice_type: 'Karagir Labor Settlement',
     invoice_no: 'KARA-PAY-19',
     total_amt: 15400,
@@ -897,7 +949,8 @@ export const INITIAL_DAYBOOK: DayBookEntry[] = [
     date: '2026-08-27',
     details: 'Making labor disbursed to Soni Govindbhai for setting jobwork',
     total_amt_without_disc: 15400
-  }
+  },
+  ...SAMPLE_SCENARIOS.urdDaybook
 ];
 
 export const INITIAL_DAYBOOK_SUMMARY: DayBookSummary = {
@@ -951,12 +1004,14 @@ export const INITIAL_DEBTORS: SundryDebtorRow[] = [
     balance: 43000,
     pending_wt: 5.920,
     phone: '9890122334'
-  }
+  },
+  ...SAMPLE_SCENARIOS.debtors
 ];
 
 export const INITIAL_STOCK: StockItem[] = [
   {
     id: 'stk-1',
+    branch_id: 'mumbai',
     item_name: '22K 916 Casted Floral Bangle Pair',
     qty: 6,
     gross_wt: 74.400,
@@ -971,6 +1026,7 @@ export const INITIAL_STOCK: StockItem[] = [
   },
   {
     id: 'stk-2',
+    branch_id: 'mumbai',
     item_name: '22K Royal Peacock Choker Necklace',
     qty: 2,
     gross_wt: 68.200,
@@ -985,6 +1041,7 @@ export const INITIAL_STOCK: StockItem[] = [
   },
   {
     id: 'stk-3',
+    branch_id: 'mumbai',
     item_name: '24K Fine Pure Bullion Ingot (999.9)',
     qty: 5,
     gross_wt: 50.000,
@@ -999,6 +1056,7 @@ export const INITIAL_STOCK: StockItem[] = [
   },
   {
     id: 'stk-4',
+    branch_id: 'mumbai',
     item_name: '18K Diamond Solitaire Engagement Ring',
     qty: 4,
     gross_wt: 14.800,
@@ -1013,6 +1071,7 @@ export const INITIAL_STOCK: StockItem[] = [
   },
   {
     id: 'stk-5',
+    branch_id: 'pune',
     item_name: '92.5 Sterling Silver Antique Payal Pair',
     qty: 10,
     gross_wt: 240.000,
@@ -1027,6 +1086,7 @@ export const INITIAL_STOCK: StockItem[] = [
   },
   {
     id: 'stk-6',
+    branch_id: 'mumbai',
     item_name: 'Customer Old Gold Scrap Melt Bars (URD)',
     qty: 3,
     gross_wt: 88.500,
@@ -1041,6 +1101,7 @@ export const INITIAL_STOCK: StockItem[] = [
   },
   {
     id: 'stk-7',
+    branch_id: 'mumbai',
     item_name: '22K 916 Men\'s Royal Signet Gold Ring',
     qty: 8,
     gross_wt: 64.000,
@@ -1055,6 +1116,7 @@ export const INITIAL_STOCK: StockItem[] = [
   },
   {
     id: 'stk-8',
+    branch_id: 'pune',
     item_name: '22K 916 Ladies Floral CZ Cocktail Ring',
     qty: 12,
     gross_wt: 54.000,
@@ -1069,6 +1131,7 @@ export const INITIAL_STOCK: StockItem[] = [
   },
   {
     id: 'stk-9',
+    branch_id: 'pune',
     item_name: '22K 916 Temple Antique Jhumkas / Earrings',
     qty: 5,
     gross_wt: 62.500,
@@ -1083,6 +1146,7 @@ export const INITIAL_STOCK: StockItem[] = [
   },
   {
     id: 'stk-10',
+    branch_id: 'pune',
     item_name: '22K 916 Traditional Floral Mangalsutra',
     qty: 3,
     gross_wt: 78.600,
@@ -1097,6 +1161,7 @@ export const INITIAL_STOCK: StockItem[] = [
   },
   {
     id: 'stk-11',
+    branch_id: 'thane',
     item_name: '22K 916 Hollow Daily Wear Gold Chain',
     qty: 6,
     gross_wt: 92.400,
@@ -1111,6 +1176,7 @@ export const INITIAL_STOCK: StockItem[] = [
   },
   {
     id: 'stk-12',
+    branch_id: 'thane',
     item_name: '22K 916 Men\'s Solid Casted Kada / Bracelet',
     qty: 2,
     gross_wt: 85.000,
@@ -1125,6 +1191,7 @@ export const INITIAL_STOCK: StockItem[] = [
   },
   {
     id: 'stk-13',
+    branch_id: 'thane',
     item_name: '24K Pure Bullion Lakshmi Gold Coin (10g)',
     qty: 15,
     gross_wt: 150.000,
@@ -1191,6 +1258,8 @@ export const INITIAL_BACKUP_STATUS: BackupStatusInfo[] = [
 export const INITIAL_STOCK_REFILL_ITEMS: StockRefillItem[] = [
   {
     id: 'stk-1',
+    tenant_id: 'ten_akshay',
+    branch_id: 'mumbai',
     item_name: '22K 916 Casted Floral Bangle Pair',
     category: 'Gold',
     purity: 91.6,
@@ -1198,15 +1267,17 @@ export const INITIAL_STOCK_REFILL_ITEMS: StockRefillItem[] = [
     sold_stock: 9,
     current_stock: 6,
     gross_wt_per_unit: 12.4,
-    vendor_id: 'kara-1',
-    vendor_name: 'Shree Ganesh Karagir Works',
-    vendor_phone: '9820123456',
+    vendor_id: 'ven-4',
+    vendor_name: 'Rajkot 916 CNC Bangles Syndicate',
+    vendor_phone: '+91 98250 44321',
     status: 'low',
     urgency: 'HIGH',
     is_ordered: false,
   },
   {
     id: 'stk-2',
+    tenant_id: 'ten_akshay',
+    branch_id: 'mumbai',
     item_name: '22K Royal Peacock Choker Necklace',
     category: 'Gold',
     purity: 91.6,
@@ -1214,15 +1285,17 @@ export const INITIAL_STOCK_REFILL_ITEMS: StockRefillItem[] = [
     sold_stock: 6,
     current_stock: 2,
     gross_wt_per_unit: 34.1,
-    vendor_id: 'kara-2',
-    vendor_name: 'Manubhai Bullion & Casting',
-    vendor_phone: '9890122334',
+    vendor_id: 'ven-6',
+    vendor_name: 'Kolhapur Antique & Temple Art Jewel',
+    vendor_phone: '+91 98220 88990',
     status: 'critical',
     urgency: 'HIGH',
     is_ordered: false,
   },
   {
     id: 'stk-4',
+    tenant_id: 'ten_akshay',
+    branch_id: 'mumbai',
     item_name: '18K Diamond Solitaire Engagement Ring',
     category: 'Diamond',
     purity: 75.0,
@@ -1230,15 +1303,17 @@ export const INITIAL_STOCK_REFILL_ITEMS: StockRefillItem[] = [
     sold_stock: 6,
     current_stock: 4,
     gross_wt_per_unit: 3.7,
-    vendor_id: 'ven-3',
-    vendor_name: 'Surat Diamond Craft',
-    vendor_phone: '9822334455',
+    vendor_id: 'ven-5',
+    vendor_name: 'Surat Diamond Craft & Solitaires',
+    vendor_phone: '+91 98980 66778',
     status: 'low',
     urgency: 'HIGH',
     is_ordered: false,
   },
   {
     id: 'stk-10',
+    tenant_id: 'ten_akshay',
+    branch_id: 'pune',
     item_name: '22K 916 Traditional Floral Mangalsutra',
     category: 'Gold',
     purity: 91.6,
@@ -1247,14 +1322,16 @@ export const INITIAL_STOCK_REFILL_ITEMS: StockRefillItem[] = [
     current_stock: 3,
     gross_wt_per_unit: 26.2,
     vendor_id: 'ven-2',
-    vendor_name: 'Kalyan Jewellers Bullion & Ornaments',
-    vendor_phone: '9819876543',
+    vendor_name: 'Kundan Gold Refinery & Mint',
+    vendor_phone: '+91 98110 55432',
     status: 'critical',
     urgency: 'HIGH',
     is_ordered: false,
   },
   {
     id: 'stk-12',
+    tenant_id: 'ten_akshay',
+    branch_id: 'thane',
     item_name: "22K 916 Men's Solid Casted Kada / Bracelet",
     category: 'Gold',
     purity: 91.6,
@@ -1262,15 +1339,17 @@ export const INITIAL_STOCK_REFILL_ITEMS: StockRefillItem[] = [
     sold_stock: 6,
     current_stock: 2,
     gross_wt_per_unit: 42.5,
-    vendor_id: 'kara-1',
-    vendor_name: 'Shree Ganesh Karagir Works',
-    vendor_phone: '9820123456',
+    vendor_id: 'ven-4',
+    vendor_name: 'Rajkot 916 CNC Bangles Syndicate',
+    vendor_phone: '+91 98250 44321',
     status: 'critical',
     urgency: 'HIGH',
     is_ordered: false,
   },
   {
     id: 'stk-9',
+    tenant_id: 'ten_akshay',
+    branch_id: 'pune',
     item_name: '22K 916 Temple Antique Jhumkas / Earrings',
     category: 'Gold',
     purity: 91.6,
@@ -1278,15 +1357,17 @@ export const INITIAL_STOCK_REFILL_ITEMS: StockRefillItem[] = [
     sold_stock: 7,
     current_stock: 5,
     gross_wt_per_unit: 12.5,
-    vendor_id: 'ven-2',
-    vendor_name: 'Kalyan Jewellers Bullion & Ornaments',
-    vendor_phone: '9819876543',
+    vendor_id: 'ven-3',
+    vendor_name: 'Emerald Jewel Industry India Ltd',
+    vendor_phone: '+91 98422 99881',
     status: 'low',
     urgency: 'MEDIUM',
     is_ordered: false,
   },
   {
     id: 'stk-11',
+    tenant_id: 'ten_akshay',
+    branch_id: 'thane',
     item_name: '22K 916 Hollow Daily Wear Gold Chain',
     category: 'Gold',
     purity: 91.6,
@@ -1294,15 +1375,17 @@ export const INITIAL_STOCK_REFILL_ITEMS: StockRefillItem[] = [
     sold_stock: 9,
     current_stock: 6,
     gross_wt_per_unit: 15.4,
-    vendor_id: 'kara-2',
-    vendor_name: 'Manubhai Bullion & Casting',
-    vendor_phone: '9890122334',
+    vendor_id: 'ven-3',
+    vendor_name: 'Emerald Jewel Industry India Ltd',
+    vendor_phone: '+91 98422 99881',
     status: 'low',
     urgency: 'MEDIUM',
     is_ordered: false,
   },
   {
     id: 'stk-3',
+    tenant_id: 'ten_akshay',
+    branch_id: 'mumbai',
     item_name: '24K Fine Pure Bullion Ingot (999.9)',
     category: 'Gold',
     purity: 99.99,
@@ -1312,13 +1395,15 @@ export const INITIAL_STOCK_REFILL_ITEMS: StockRefillItem[] = [
     gross_wt_per_unit: 10.0,
     vendor_id: 'ven-1',
     vendor_name: 'MMTC-PAMP India Bullion Ltd',
-    vendor_phone: '9820011223',
+    vendor_phone: '+91 98200 11223',
     status: 'adequate',
     urgency: 'NORMAL',
     is_ordered: false,
   },
   {
     id: 'stk-5',
+    tenant_id: 'ten_akshay',
+    branch_id: 'pune',
     item_name: '92.5 Sterling Silver Antique Payal Pair',
     category: 'Silver',
     purity: 92.5,
@@ -1326,15 +1411,17 @@ export const INITIAL_STOCK_REFILL_ITEMS: StockRefillItem[] = [
     sold_stock: 0,
     current_stock: 10,
     gross_wt_per_unit: 24.0,
-    vendor_id: 'ven-4',
-    vendor_name: 'Zaveri Silver Refining House',
-    vendor_phone: '9833445566',
+    vendor_id: 'ven-7',
+    vendor_name: 'Agra 92.5 Sterling Payal House',
+    vendor_phone: '+91 94122 33445',
     status: 'adequate',
     urgency: 'NORMAL',
     is_ordered: false,
   },
   {
     id: 'stk-13',
+    tenant_id: 'ten_akshay',
+    branch_id: 'thane',
     item_name: '24K Pure Bullion Lakshmi Gold Coin (10g)',
     category: 'Gold',
     purity: 99.9,
@@ -1344,7 +1431,7 @@ export const INITIAL_STOCK_REFILL_ITEMS: StockRefillItem[] = [
     gross_wt_per_unit: 10.0,
     vendor_id: 'ven-1',
     vendor_name: 'MMTC-PAMP India Bullion Ltd',
-    vendor_phone: '9820011223',
+    vendor_phone: '+91 98200 11223',
     status: 'adequate',
     urgency: 'NORMAL',
     is_ordered: false,

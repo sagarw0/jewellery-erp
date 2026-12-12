@@ -123,7 +123,7 @@ export const AccountMasterView: React.FC<AccountMasterViewProps> = ({
     <div className="space-y-4 animate-in fade-in duration-200">
       {/* Top Toolbar */}
       <div className={`border rounded-xl p-3.5 flex flex-wrap items-center justify-between gap-3 shadow-sm transition-all ${
-        'bg-white border-slate-300 text-slate-800 shadow-xs'
+        isDark ? 'bg-[#121a2d] border-white/10 text-slate-100 shadow-xs' : 'bg-white border-slate-300 text-slate-800 shadow-xs'
       }`}>
         <div className="flex items-center space-x-3">
           <div className={`p-2 rounded-lg border ${
@@ -195,7 +195,7 @@ export const AccountMasterView: React.FC<AccountMasterViewProps> = ({
       <div className="grid grid-cols-1 md:grid-cols-12 gap-4">
         {/* Left: Searchable Directory */}
         <div className={`md:col-span-4 border rounded-xl p-4 shadow-sm space-y-3 transition-all ${
-          'bg-white border-slate-300 text-slate-800 shadow-xs'
+          isDark ? 'bg-[#121a2d] border-white/10 text-slate-100 shadow-xs' : 'bg-white border-slate-300 text-slate-800 shadow-xs'
         }`}>
           <div className="relative">
             <Search className={`w-3.5 h-3.5 absolute left-2.5 top-2.5 ${isDark ? 'text-slate-400' : 'text-slate-400'}`} />
@@ -205,7 +205,7 @@ export const AccountMasterView: React.FC<AccountMasterViewProps> = ({
               value={searchTerm}
               onChange={(e) => setSearchTerm(e.target.value)}
               className={`w-full pl-8 pr-3 py-1.5 rounded-lg text-xs outline-hidden border transition-all ${
-                'bg-white border-slate-300 text-slate-900 font-medium'
+                isDark ? 'bg-[#081020] border-white/20 text-white placeholder-slate-500 font-medium' : 'bg-white border-slate-300 text-slate-900 font-medium'
               }`}
             />
           </div>
@@ -220,7 +220,7 @@ export const AccountMasterView: React.FC<AccountMasterViewProps> = ({
                     ? isDark
                       ? 'bg-amber-400/20 border-amber-400/50 text-white shadow-2xs'
                       : 'bg-blue-50/80 border-blue-400 text-blue-900 shadow-2xs'
-                    : 'bg-white border-slate-300 text-slate-900 font-medium'
+                    : isDark ? 'bg-[#081020] border-white/20 text-white placeholder-slate-500 font-medium' : 'bg-white border-slate-300 text-slate-900 font-medium'
                 }`}
               >
                 <div className="flex justify-between items-center">
@@ -246,7 +246,7 @@ export const AccountMasterView: React.FC<AccountMasterViewProps> = ({
 
         {/* Right: Master Fields Form */}
         <div className={`md:col-span-8 border rounded-xl p-5 shadow-sm space-y-4 transition-all ${
-          'bg-white border-slate-300 text-slate-800 shadow-xs'
+          isDark ? 'bg-[#121a2d] border-white/10 text-slate-100 shadow-xs' : 'bg-white border-slate-300 text-slate-800 shadow-xs'
         }`}>
           <div className={`border-b pb-2 ${isDark ? 'border-white/10' : 'border-slate-100'}`}>
             <span className={`font-bold text-xs uppercase tracking-wider ${
@@ -266,7 +266,7 @@ export const AccountMasterView: React.FC<AccountMasterViewProps> = ({
                 value={formData.account_code}
                 onChange={(e) => setFormData({ ...formData, account_code: e.target.value })}
                 className={`w-full px-3 py-1.5 rounded-lg font-mono font-bold border outline-hidden ${
-                  'bg-white border-slate-300 text-slate-900 font-medium'
+                  isDark ? 'bg-[#081020] border-white/20 text-white placeholder-slate-500 font-medium' : 'bg-white border-slate-300 text-slate-900 font-medium'
                 }`}
               />
             </div>
@@ -280,7 +280,7 @@ export const AccountMasterView: React.FC<AccountMasterViewProps> = ({
                 value={formData.account_name}
                 onChange={(e) => setFormData({ ...formData, account_name: e.target.value })}
                 className={`w-full px-3 py-1.5 rounded-lg font-semibold border outline-hidden ${
-                  'bg-white border-slate-300 text-slate-900 font-medium'
+                  isDark ? 'bg-[#081020] border-white/20 text-white placeholder-slate-500 font-medium' : 'bg-white border-slate-300 text-slate-900 font-medium'
                 }`}
               />
             </div>
@@ -293,7 +293,7 @@ export const AccountMasterView: React.FC<AccountMasterViewProps> = ({
                 value={formData.account_type}
                 onChange={(e) => setFormData({ ...formData, account_type: e.target.value })}
                 className={`w-full px-3 py-1.5 rounded-lg border outline-hidden ${
-                  'bg-white border-slate-300 text-slate-900 font-medium'
+                  isDark ? 'bg-[#081020] border-white/20 text-white placeholder-slate-500 font-medium' : 'bg-white border-slate-300 text-slate-900 font-medium'
                 }`}
               >
                 <option value="Retail Customer">Retail Customer</option>
@@ -314,7 +314,7 @@ export const AccountMasterView: React.FC<AccountMasterViewProps> = ({
                 value={formData.account_group}
                 onChange={(e) => setFormData({ ...formData, account_group: e.target.value })}
                 className={`w-full px-3 py-1.5 rounded-lg border outline-hidden ${
-                  'bg-white border-slate-300 text-slate-900 font-medium'
+                  isDark ? 'bg-[#081020] border-white/20 text-white placeholder-slate-500 font-medium' : 'bg-white border-slate-300 text-slate-900 font-medium'
                 }`}
               >
                 {ACCOUNT_GROUPS.map((grp) => (
@@ -335,14 +335,14 @@ export const AccountMasterView: React.FC<AccountMasterViewProps> = ({
                   value={formData.opening_balance}
                   onChange={(e) => setFormData({ ...formData, opening_balance: parseFloat(e.target.value) || 0 })}
                   className={`w-2/3 px-3 py-1.5 rounded-lg font-mono text-right border outline-hidden ${
-                    'bg-white border-slate-300 text-slate-900 font-medium'
+                    isDark ? 'bg-[#081020] border-white/20 text-white placeholder-slate-500 font-medium' : 'bg-white border-slate-300 text-slate-900 font-medium'
                   }`}
                 />
                 <select
                   value={formData.balance_type}
                   onChange={(e) => setFormData({ ...formData, balance_type: e.target.value as 'Dr' | 'Cr' })}
                   className={`w-1/3 px-2 py-1.5 rounded-lg font-bold border outline-hidden ${
-                    'bg-white border-slate-300 text-slate-900 font-medium'
+                    isDark ? 'bg-[#081020] border-white/20 text-white placeholder-slate-500 font-medium' : 'bg-white border-slate-300 text-slate-900 font-medium'
                   }`}
                 >
                   <option value="Dr">Dr</option>

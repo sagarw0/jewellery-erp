@@ -4,7 +4,7 @@ import { ChatTableData } from '../../services/aiChatbotService';
 
 interface AiDataGridProps {
   tableData: ChatTableData;
-  onNavigate?: (section: string, subView?: string) => void;
+  onNavigate?: (section: string, subView?: string, params?: Record<string, any>) => void;
 }
 
 export const AiDataGrid: React.FC<AiDataGridProps> = ({ tableData, onNavigate }) => {
@@ -101,7 +101,7 @@ export const AiDataGrid: React.FC<AiDataGridProps> = ({ tableData, onNavigate })
           {/* Deep Navigation Action */}
           {tableData.navigationAction && onNavigate && (
             <button
-              onClick={() => onNavigate(tableData.navigationAction!.section, tableData.navigationAction!.subView)}
+              onClick={() => onNavigate(tableData.navigationAction!.section, tableData.navigationAction!.subView, tableData.navigationAction!.params)}
               className="inline-flex items-center space-x-1 px-2.5 py-1 rounded-lg bg-blue-50 hover:bg-blue-100 border border-blue-200 text-blue-700 text-[10.5px] font-bold shadow-2xs transition-all cursor-pointer"
             >
               <ExternalLink className="w-3 h-3" />

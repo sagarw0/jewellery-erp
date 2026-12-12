@@ -1,4 +1,5 @@
 import React from 'react';
+import { createPortal } from 'react-dom';
 import {
   Palette,
   Check,
@@ -24,8 +25,11 @@ export const ThemeCustomizerModal: React.FC<ThemeCustomizerModalProps> = ({ isOp
 
   if (!isOpen) return null;
 
-  return (
-    <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4 animate-in fade-in duration-150">
+  return createPortal(
+    <div
+      style={{ top: 0, left: 0, right: 0, bottom: 0, margin: 0 }}
+      className="fixed inset-0 z-[100] bg-black/75 flex items-center justify-center p-4 animate-in fade-in duration-150"
+    >
       <div className={`w-full max-w-lg rounded-xl border overflow-hidden animate-in zoom-in-95 duration-150 shadow-2xl transition-all ${
         isDark ? 'bg-[#181C20] border-[#2E363D] text-white' : 'bg-white border-slate-300 text-slate-800'
       }`}>
@@ -79,7 +83,7 @@ export const ThemeCustomizerModal: React.FC<ThemeCustomizerModalProps> = ({ isOp
                 )}
                 <div className="flex items-center space-x-2 mb-1.5">
                   <Sun className="w-4 h-4 text-amber-500" />
-                  <span className={`font-bold text-xs ${isDark ? 'text-white' : 'text-slate-900'}`}>Existing Theme</span>
+                  <span className={`font-bold text-xs ${isDark ? 'text-white' : 'text-slate-900'}`}>White Theme</span>
                 </div>
                 <p className={`text-[10.5px] leading-snug mb-2.5 ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
                   Standard enterprise light theme with solid pure white cards and royal blue brand accents.
@@ -110,7 +114,7 @@ export const ThemeCustomizerModal: React.FC<ThemeCustomizerModalProps> = ({ isOp
                 <div className="flex items-center space-x-2 mb-1.5">
                   <Moon className="w-4 h-4 text-[#E879F9]" />
                   <span className={`font-bold text-xs ${themeMode === 'modern-dark' ? 'text-white' : 'text-slate-900'}`}>
-                    Modern Dark
+                    Dark Theme
                   </span>
                 </div>
                 <p className={`text-[10.5px] leading-snug mb-2.5 ${themeMode === 'modern-dark' ? 'text-slate-300' : 'text-slate-500'}`}>
@@ -241,6 +245,7 @@ export const ThemeCustomizerModal: React.FC<ThemeCustomizerModalProps> = ({ isOp
           </button>
         </div>
       </div>
-    </div>
+    </div>,
+    document.body
   );
 };

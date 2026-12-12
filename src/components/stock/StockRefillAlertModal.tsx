@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   AlertTriangle,
   Send,
@@ -50,19 +51,19 @@ export const StockRefillAlertModal: React.FC<StockRefillAlertModalProps> = ({
 
   if (!isOpen) return null;
 
-  // STRICT REQUIREMENT: Only display items where current_stock < desired_stock
+  // Trigger whenever available stock reaches or falls below the configured minimum limit
   const deficitItems = refillItems.filter(
-    (item) => item.current_stock < item.desired_stock
+    (item) => item.desired_stock > 0 && item.current_stock <= item.desired_stock
   );
 
   const totalDeficitPcs = deficitItems.reduce(
-    (sum, it) => sum + (it.desired_stock - it.current_stock),
+    (sum, it) => sum + Math.max(1, it.desired_stock - it.current_stock),
     0
   );
 
   const totalDeficitEstWt = deficitItems.reduce(
     (sum, it) =>
-      sum + (it.desired_stock - it.current_stock) * (it.gross_wt_per_unit || 15),
+      sum + Math.max(1, it.desired_stock - it.current_stock) * (it.gross_wt_per_unit || 15),
     0
   );
 
@@ -73,7 +74,8 @@ export const StockRefillAlertModal: React.FC<StockRefillAlertModalProps> = ({
   };
 
   const generateWhatsAppMessage = (item: StockRefillItem, customQty?: number) => {
-    const deficitQty = customQty !== undefined ? customQty : (item.desired_stock - item.current_stock);
+    const deficitQty =
+      customQty !== undefined ? customQty : Math.max(1, item.desired_stock - item.current_stock);
     const estTotalWt = (deficitQty * (item.gross_wt_per_unit || 15)).toFixed(3);
     const today = new Date().toLocaleDateString('en-IN', {
       day: '2-digit',
@@ -162,8 +164,11 @@ _Authorized by: ${currentUser?.name || 'Inventory Manager'} (Swarna ERP v2.6)_`;
     window.open(waUrl, '_blank');
   };
 
-  return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-5 bg-black/60 backdrop-blur-md animate-in fade-in duration-200">
+  return createPortal(
+    <div
+      style={{ top: 0, left: 0, right: 0, bottom: 0, margin: 0 }}
+      className="fixed inset-0 z-[100] flex items-center justify-center p-3 sm:p-5 bg-black/60 backdrop-blur-md animate-in fade-in duration-200"
+    >
       <div
         className={`w-full max-w-5xl max-h-[92vh] flex flex-col rounded-3xl border shadow-2xl overflow-hidden transition-all duration-300 ${
           isDark ? 'bg-[#181C20] border-[#23282D] text-white shadow-2xl' : 'bg-white border-slate-300 text-slate-800 shadow-xs'
@@ -348,7 +353,9 @@ _Authorized by: ${currentUser?.name || 'Inventory Manager'} (Swarna ERP v2.6)_`;
                             className={`px-2.5 py-0.5 rounded-full text-[10px] font-semibold uppercase tracking-wider ${
                               item.status === 'critical'
                                 ? 'bg-rose-500/20 text-rose-700 border border-rose-400/50'
-                                : 'bg-amber-500/20 text-amber-900 dark:text-amber-200 border border-amber-400/50'
+                                : isDark
+                                  ? 'bg-amber-500/20 text-amber-200 border border-amber-400/50'
+                                  : 'bg-amber-500/20 text-amber-900 border border-amber-400/50'
                             }`}
                           >
                             {item.status === 'critical' ? '🔴 Critical Deficit' : '🟡 Low Stock'}
@@ -543,6 +550,7 @@ _Authorized by: ${currentUser?.name || 'Inventory Manager'} (Swarna ERP v2.6)_`;
           </div>
         </div>
       </div>
-    </div>
+    </div>,
+    document.body
   );
 };

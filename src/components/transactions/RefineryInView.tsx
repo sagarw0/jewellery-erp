@@ -1,82 +1,54 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   RefineryRecord,
   RefineryHeader,
   RefineryMaterialInItem,
   RefineryWeightSummary,
   RefineryCalculation,
-  RefineryTab,
-  ColumnSetting
+  StockItem,
 } from '../../types/erp';
-import {
-  Save,
-  Printer,
-  XCircle,
-  Plus,
-  HelpCircle,
-  MessageCircle,
-  Sliders,
-  Flame,
-  Scale
-} from 'lucide-react';
+import { Save, Printer, XCircle, Plus, Scale, Trash2, Sparkles } from 'lucide-react';
 import {
   calculateFineWeight,
   calculateTaxes,
   formatCurrency,
   formatWeight,
-  roundTo
+  isInterStateSupply,
+  roundTo,
+  scaleLineWeightsOnQtyChange,
 } from '../../utils/calculations';
-import { ColumnSettingsModal } from '../common/ColumnSettingsModal';
-import { FieldHelpModal } from '../common/FieldHelpModal';
 import { PrintVoucherModal } from '../common/PrintVoucherModal';
-import { WhatsAppShareModal } from '../common/WhatsAppShareModal';
 import { useTheme } from '../../context/ThemeContext';
+import { SmartAutocompleteInput } from '../common/SmartAutocompleteInput';
+import { buildGlobalItemOptions } from '../../utils/autocompleteHelpers';
+
+const GST_STATES = ['Maharashtra (27)', 'Gujarat (24)', 'Delhi (07)', 'Karnataka (29)', 'Tamil Nadu (33)'];
 
 interface RefineryInViewProps {
   refineries: RefineryRecord[];
   onSaveRefinery: (record: RefineryRecord) => void;
   onClose: () => void;
   goldRate: number;
+  stockItems?: StockItem[];
 }
 
-const DEFAULT_REFINERY_COLUMNS: ColumnSetting[] = [
-  { id: 'no', label: 'No', visible: true, width: 50, order: 0 },
-  { id: 'trans_type', label: 'TransType', visible: true, width: 120, order: 1 },
-  { id: 'item_name', label: 'Itemname', visible: true, width: 200, order: 2 },
-  { id: 'gross_wt', label: 'GrossWt', visible: true, width: 90, order: 3 },
-  { id: 'net_wt', label: 'NetWt', visible: true, width: 90, order: 4 },
-  { id: 'purity', label: 'Purity', visible: true, width: 75, order: 5 },
-  { id: 'fin_wt', label: 'FinWt', visible: true, width: 90, order: 6 },
-  { id: 'rate', label: 'Rate', visible: true, width: 85, order: 7 },
-  { id: 'amount', label: 'Amount', visible: true, width: 100, order: 8 },
-  { id: 'refinery_loss', label: 'RefineryLoss', visible: true, width: 95, order: 9 },
-  { id: 'refinery_profit', label: 'RefineryProfit', visible: true, width: 95, order: 10 },
-  { id: 'total_amt', label: 'Total.Amt', visible: true, width: 110, order: 11 },
-];
-
 export const RefineryInView: React.FC<RefineryInViewProps> = ({
-  refineries,
   onSaveRefinery,
   onClose,
   goldRate,
+  stockItems = [],
 }) => {
-  const { currentTheme, isDark } = useTheme();
-  const [activeTab, setActiveTab] = useState<RefineryTab>('refinery_in');
-  const [columns, setColumns] = useState<ColumnSetting[]>(DEFAULT_REFINERY_COLUMNS);
-
-  const [showColumnSettings, setShowColumnSettings] = useState(false);
-  const [showHelp, setShowHelp] = useState(false);
+  const { isDark } = useTheme();
   const [showPrint, setShowPrint] = useState(false);
-  const [showWhatsApp, setShowWhatsApp] = useState(false);
 
   const [header, setHeader] = useState<RefineryHeader>({
     refinery_name: 'National Bullion Refinery Pvt Ltd',
-    remark: 'Scrap lot melting: customer exchange & bench scrap',
+    remark: 'Old gold melting recovery lot',
     payment_mode: 'Credit',
     invoice_prefix: 'REF',
-    manual_no: 'RF-2026-089',
+    manual_no: '',
     invoice_date: new Date().toISOString().split('T')[0],
-    invoice_no: 'REF-2026-089',
+    invoice_no: `REF-2026-${Math.floor(100 + Math.random() * 899)}`,
     state: 'Maharashtra (27)',
     gst_not_required: false,
   });
@@ -85,93 +57,121 @@ export const RefineryInView: React.FC<RefineryInViewProps> = ({
     {
       id: 'ri-1',
       no: 1,
-      trans_type: 'Old Gold Scrap 22K',
-      item_name: 'Scrap Bangles & Chains',
-      gross_wt: 120.5,
-      net_wt: 118.2,
-      purity: 91.6,
-      fin_wt: 108.271,
-      rate: 7650,
-      amount: 828273.15,
-      refinery_loss: 0.95,
+      trans_type: 'Old Gold Scrap',
+      item_name: 'Scrap Bangles & URD Exchange',
+      qty: 1,
+      gross_wt: 80.0,
+      net_wt: 78.5,
+      purity: 88.0,
+      fin_wt: 69.08,
+      rate: goldRate || 7650,
+      amount: roundTo(69.08 * (goldRate || 7650), 2),
+      refinery_loss: 0.45,
       refinery_profit: 0,
-      making_on_qty: 1200,
-      total_amt: 829473.15,
-    },
-    {
-      id: 'ri-2',
-      no: 2,
-      trans_type: 'Old Melting Bits 18K',
-      item_name: 'Broken Rings & Castings',
-      gross_wt: 75.8,
-      net_wt: 74.5,
-      purity: 75.0,
-      fin_wt: 55.875,
-      rate: 6500,
-      amount: 363187.5,
-      refinery_loss: 0.65,
-      refinery_profit: 0,
-      making_on_qty: 850,
-      total_amt: 364037.5,
+      making_on_qty: 950,
+      total_amt: roundTo(69.08 * (goldRate || 7650) + 950, 2),
     },
   ]);
 
-  const [weightSummary, setWeightSummary] = useState<RefineryWeightSummary>({
-    balance_wgt_grswt: 196.3,
-    net_wgt: 192.7,
-    fin_wgt: 164.355,
-  });
+  const [cashPaid, setCashPaid] = useState(0);
+  const [bankPaid, setBankPaid] = useState(0);
+  const refineryItemOptions = useMemo(
+    () => buildGlobalItemOptions(stockItems, goldRate || 7650, { includeUrd: true }),
+    [stockItems, goldRate]
+  );
 
-  const [calculation, setCalculation] = useState<RefineryCalculation>({
-    against_refout_bill_no: 'REFOUT-2026-44',
-    by_cash: 25000,
+  const totGross = roundTo(items.reduce((s, it) => s + (it.gross_wt || 0), 0), 3);
+  const totNet = roundTo(items.reduce((s, it) => s + (it.net_wt || 0), 0), 3);
+  const totLoss = roundTo(items.reduce((s, it) => s + (it.refinery_loss || 0), 0), 3);
+  const recoveredFineWt = Math.max(0, roundTo(items.reduce((s, it) => s + (it.fin_wt || 0), 0) - totLoss, 3));
+  const taxableAmt = roundTo(items.reduce((s, it) => s + (it.total_amt || 0), 0), 2);
+  const interState = isInterStateSupply(header.state);
+  const taxCalc = calculateTaxes(taxableAmt, header.gst_not_required, 3.0, 0, 0, interState);
+  const grandBill = roundTo(taxableAmt + taxCalc.gstAmt, 2);
+
+  const weightSummary: RefineryWeightSummary = {
+    balance_wgt_grswt: totGross,
+    net_wgt: totNet,
+    fin_wgt: recoveredFineWt,
+  };
+
+  const calculation: RefineryCalculation = {
+    against_refout_bill_no: header.invoice_no,
+    by_cash: cashPaid,
     payment_type: 'Refinery Settlement',
-    by_cheque: 1000000,
+    by_cheque: bankPaid,
     bank_name: 'HDFC Current Account',
-    cheque_no: 'CHQ-445588',
-    cheque_date: new Date().toISOString().split('T')[0],
-    details: 'RTGS Advance against 999.9 Bullion Bar Receipt',
-    gst_pct: 3.0,
-    hgst_pct: 1.5,
-    mgst_pct: 1.5,
-    tds_pct: 0.1,
-    gst_amt: 35747.21,
-    hgst_amt: 17873.61,
-    mgst_amt: 17873.61,
-    tds_amt: 1191.57,
-    purchase_amt: 1191573.75,
-    discount: 1573.75,
+    cheque_no: '',
+    cheque_date: header.invoice_date,
+    details: '999 Pure Bullion Yield',
+    gst_pct: taxCalc.gstPct,
+    hgst_pct: taxCalc.hgstPct,
+    mgst_pct: taxCalc.mgstPct,
+    tds_pct: 0,
+    gst_amt: taxCalc.gstAmt,
+    hgst_amt: taxCalc.hgstAmt,
+    mgst_amt: taxCalc.mgstAmt,
+    tds_amt: 0,
+    purchase_amt: taxableAmt,
+    discount: 0,
     sales_amt: 0,
-    bill_amount: 1227320.96,
-    sub_tax: 35747.21,
+    bill_amount: grandBill,
+    sub_tax: taxCalc.gstAmt,
     tcs_tax_pct: 0,
     tcs_tax_amt: 0,
-    paid_amount: 1025000,
-    net_balance: 202320.96,
-  });
+    paid_amount: cashPaid + bankPaid,
+    net_balance: Math.max(0, roundTo(grandBill - (cashPaid + bankPaid), 2)),
+  };
 
-  const updateItem = (index: number, field: keyof RefineryMaterialInItem, value: any) => {
-    const updated = [...items];
-    const item = { ...updated[index], [field]: value };
-    item.fin_wt = calculateFineWeight(item.net_wt, item.purity);
-    item.amount = roundTo(item.fin_wt * (item.rate || 0), 2);
-    item.total_amt = roundTo(item.amount + (item.making_on_qty || 0), 2);
-
-    updated[index] = item;
-    setItems(updated);
-
-    const totGross = updated.reduce((s, it) => s + (it.gross_wt || 0), 0);
-    const totNet = updated.reduce((s, it) => s + (it.net_wt || 0), 0);
-    const totFin = updated.reduce((s, it) => s + (it.fin_wt || 0), 0);
-
-    setWeightSummary({
-      balance_wgt_grswt: roundTo(totGross, 3),
-      net_wgt: roundTo(totNet, 3),
-      fin_wgt: roundTo(totFin, 3),
+  const updateItem = (index: number, field: keyof RefineryMaterialInItem, value: number | string) => {
+    setItems((prev) => {
+      const updated = [...prev];
+      const existing = updated[index];
+      const item =
+        field === 'qty'
+          ? scaleLineWeightsOnQtyChange({ ...existing, qty: existing.qty || 1 }, Number(value) || 1)
+          : { ...existing, [field]: value };
+      item.fin_wt = calculateFineWeight(Number(item.net_wt) || 0, Number(item.purity) || 0);
+      item.amount = roundTo(item.fin_wt * (Number(item.rate) || 0), 2);
+      item.total_amt = roundTo(item.amount + (Number(item.making_on_qty) || 0), 2);
+      updated[index] = item;
+      return updated;
     });
   };
 
+  const [statusMsg, setStatusMsg] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+
+  const handlePullUrdStock = () => {
+    const urdItems = stockItems.filter((s) => s.is_urd && (s.net_wt || 0) > 0);
+    if (urdItems.length === 0) {
+      setStatusMsg({ type: 'error', text: 'No URD Old Gold scrap items currently in stock.' });
+      return;
+    }
+    const pulled: RefineryMaterialInItem[] = urdItems.map((u, idx) => {
+      const fin = calculateFineWeight(u.net_wt, u.purity || 88);
+      const amt = roundTo(fin * (goldRate || 7650), 2);
+      return {
+        id: `ri-urd-${u.id}`,
+        no: idx + 1,
+        trans_type: 'URD Stock Melt',
+        item_name: u.item_name,
+        gross_wt: u.gross_wt,
+        net_wt: u.net_wt,
+        purity: u.purity || 88,
+        fin_wt: fin,
+        rate: goldRate || 7650,
+        amount: amt,
+        refinery_loss: roundTo(u.net_wt * 0.005, 3),
+        refinery_profit: 0,
+        making_on_qty: 500,
+        total_amt: roundTo(amt + 500, 2),
+      };
+    });
+    setItems(pulled);
+  };
+
   const handleSave = () => {
+    if (!header.refinery_name.trim() || items.length === 0) return;
     const record: RefineryRecord = {
       id: `ref-${Date.now()}`,
       header,
@@ -181,191 +181,264 @@ export const RefineryInView: React.FC<RefineryInViewProps> = ({
       created_at: new Date().toISOString(),
     };
     onSaveRefinery(record);
-    alert(`Refinery batch ${header.invoice_no} saved!`);
+    setStatusMsg({
+      type: 'success',
+      text: `Refinery batch ${header.invoice_no} saved — ${recoveredFineWt.toFixed(3)}g 999 Pure Gold added to Stock & GST ITC posted!`,
+    });
   };
 
+  const cardCls = isDark
+    ? 'bg-white/[0.04] border-white/15 text-slate-100'
+    : 'bg-white border-slate-300/80 text-slate-800 shadow-xs';
+  const inputCls = isDark
+    ? 'bg-slate-800/90 border-white/20 text-white'
+    : 'bg-white border-slate-300 text-slate-900';
+
   return (
-    <div className="space-y-4 animate-in fade-in duration-200">
-      {/* Top Toolbar */}
-      <div
-        className={`p-3.5 rounded-xl flex flex-wrap items-center justify-between gap-3 shadow-sm border ${
-          'bg-white border-slate-300 text-slate-800 shadow-xs'
-        }`}
-      >
-        <div className="flex items-center space-x-3">
-          <div
-            className={`p-2 rounded-lg border ${
-              isDark
-                ? 'bg-amber-400/10 text-amber-400 border-amber-400/20'
-                : 'bg-orange-50 text-orange-600 border-orange-200'
-            }`}
-          >
-            <Flame className="w-5 h-5" />
-          </div>
-          <div>
-            <div className="flex items-center space-x-2">
-              <h1 className={`text-base font-bold ${'text-slate-900'}`}>
-                Refinery Inward
-              </h1>
-              <span
-                className={`text-xs px-2 py-0.5 rounded font-mono font-bold border ${
-                  isDark
-                    ? 'bg-amber-400/20 text-amber-300 border-amber-400/30'
-                    : 'bg-orange-50 text-orange-700 border-orange-200'
-                }`}
-              >
-                {header.invoice_no}
-              </span>
-            </div>
-            <p className={`text-xs ${'text-slate-500'}`}>
-              Melting scrap recovery, fine pure weight yield, and assayer accounts.
-            </p>
-          </div>
+    <div className="space-y-2.5 animate-in fade-in duration-150">
+      {statusMsg && (
+        <div
+          className={`px-3 py-2 rounded-lg text-xs font-medium border flex items-center justify-between ${
+            statusMsg.type === 'success'
+              ? isDark
+                ? 'bg-emerald-950/60 border-emerald-700/60 text-emerald-300'
+                : 'bg-emerald-50 border-emerald-200 text-emerald-800'
+              : isDark
+                ? 'bg-rose-950/60 border-rose-700/60 text-rose-300'
+                : 'bg-rose-50 border-rose-200 text-rose-800'
+          }`}
+        >
+          <span>{statusMsg.text}</span>
+          <button type="button" onClick={() => setStatusMsg(null)} className="opacity-70 hover:opacity-100">
+            ×
+          </button>
         </div>
-
-        <div className="flex items-center space-x-1.5 flex-wrap">
-          <button
-            onClick={handleSave}
-            className="flex items-center space-x-1 px-4 py-1.5 rounded-lg bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-700 hover:to-indigo-700 text-white text-xs font-bold shadow"
+      )}
+      {/* Required Fields Header */}
+      <div className={`border rounded-xl p-2.5 grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-xs ${cardCls}`}>
+        <div className="col-span-2 sm:col-span-1">
+          <label className="block text-[10.5px] font-bold mb-1 opacity-80">Refinery / Assayer *</label>
+          <input
+            type="text"
+            value={header.refinery_name}
+            onChange={(e) => setHeader({ ...header, refinery_name: e.target.value })}
+            className={`w-full px-2.5 py-1 border rounded-lg font-medium ${inputCls}`}
+          />
+        </div>
+        <div>
+          <label className="block text-[10.5px] font-bold mb-1 opacity-80">Invoice Date *</label>
+          <input
+            type="date"
+            value={header.invoice_date}
+            onChange={(e) => setHeader({ ...header, invoice_date: e.target.value })}
+            className={`w-full px-2 py-1 border rounded-lg font-mono text-[11px] ${inputCls}`}
+          />
+        </div>
+        <div>
+          <label className="block text-[10.5px] font-bold mb-1 opacity-80">Supply State (GST)</label>
+          <select
+            value={header.state}
+            onChange={(e) => setHeader({ ...header, state: e.target.value })}
+            className={`w-full px-2 py-1 border rounded-lg text-xs ${inputCls}`}
           >
-            <Save className="w-3.5 h-3.5" />
-            <span>Save Refinery Batch</span>
-          </button>
-
+            {GST_STATES.map((s) => (
+              <option key={s} value={s}>{s}</option>
+            ))}
+          </select>
+        </div>
+        <div className="flex items-end justify-between gap-2 pb-0.5">
+          <label className="flex items-center space-x-1.5 text-xs font-semibold cursor-pointer">
+            <input
+              type="checkbox"
+              checked={header.gst_not_required}
+              onChange={(e) => setHeader({ ...header, gst_not_required: e.target.checked })}
+              className="w-3.5 h-3.5 accent-[#97144d]"
+            />
+            <span>GST Exempt</span>
+          </label>
           <button
-            onClick={() => setShowPrint(true)}
-            className={`flex items-center space-x-1 px-3 py-1.5 rounded-lg text-xs font-semibold border transition-colors ${
-              isDark
-                ? 'bg-sky-500/10 hover:bg-sky-500/20 text-sky-300 border-sky-500/20'
-                : 'bg-sky-50 text-sky-800 border-slate-300 hover:bg-sky-100'
-            }`}
+            type="button"
+            onClick={handlePullUrdStock}
+            className="px-2 py-1 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-[11px] font-bold flex items-center space-x-1 cursor-pointer"
           >
-            <Printer className="w-3.5 h-3.5 text-sky-400" />
-            <span>Print</span>
-          </button>
-
-          <button
-            onClick={() => setShowHelp(true)}
-            className={`flex items-center space-x-1 px-2.5 py-1.5 rounded-lg text-xs font-bold border ${
-              isDark
-                ? 'bg-amber-400/10 border-amber-400/30 text-amber-300 hover:bg-amber-400/20'
-                : 'bg-amber-50 text-amber-800 border-amber-300 hover:bg-amber-100'
-            }`}
-          >
-            <HelpCircle className="w-3.5 h-3.5" />
-            <span>H</span>
-          </button>
-
-          <button
-            onClick={onClose}
-            className={`p-1.5 ${isDark ? 'text-slate-400 hover:text-white' : 'text-slate-400 hover:text-slate-600'}`}
-          >
-            <XCircle className="w-4 h-4" />
+            <Sparkles className="w-3 h-3" />
+            <span>Load URD Stock</span>
           </button>
         </div>
       </div>
 
-      {/* Header Form */}
-      <div className="bg-white border border-slate-300/80 rounded-xl p-4 shadow-sm space-y-3">
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
-          <div>
-            <label className="block text-[11px] font-bold text-slate-600 mb-1">
-              Refinery Name <span className="text-rose-500">*</span>
-            </label>
-            <input
-              type="text"
-              value={header.refinery_name}
-              onChange={(e) => setHeader({ ...header, refinery_name: e.target.value })}
-              className="w-full px-2.5 py-1.5 bg-slate-50 border border-slate-300 rounded-lg text-slate-900 font-medium"
-            />
-          </div>
-
-          <div>
-            <label className="block text-[11px] font-bold text-slate-600 mb-1">Invoice Date</label>
-            <input
-              type="date"
-              value={header.invoice_date}
-              onChange={(e) => setHeader({ ...header, invoice_date: e.target.value })}
-              className="w-full px-2 py-1.5 bg-slate-50 border border-slate-300 rounded-lg text-slate-900 font-mono text-[11px]"
-            />
-          </div>
-
-          <div>
-            <label className="block text-[11px] font-bold text-slate-600 mb-1">Invoice No</label>
-            <input
-              type="text"
-              value={header.invoice_no}
-              onChange={(e) => setHeader({ ...header, invoice_no: e.target.value })}
-              className="w-full px-2.5 py-1.5 bg-slate-50 border border-slate-300 rounded-lg text-orange-700 font-mono font-bold"
-            />
-          </div>
+      {/* Scrap Melting Grid */}
+      <div className={`border rounded-xl p-2 space-y-1.5 ${cardCls}`}>
+        <div className="flex items-center justify-between px-1">
+          <span className="text-[11px] font-bold uppercase tracking-wider flex items-center space-x-1.5">
+            <Scale className="w-3.5 h-3.5 text-amber-500" />
+            <span>Melting Scrap Lots ({items.length})</span>
+          </span>
+          <button
+            type="button"
+            onClick={() =>
+              setItems((prev) => [
+                ...prev,
+                {
+                  id: `ri-${Date.now()}`,
+                  no: prev.length + 1,
+                  trans_type: 'Old Gold Scrap',
+                  item_name: 'Scrap Gold Mix',
+                  gross_wt: 25,
+                  net_wt: 24.5,
+                  purity: 90,
+                  fin_wt: 22.05,
+                  rate: goldRate || 7650,
+                  amount: roundTo(22.05 * (goldRate || 7650), 2),
+                  refinery_loss: 0.2,
+                  refinery_profit: 0,
+                  making_on_qty: 400,
+                  total_amt: roundTo(22.05 * (goldRate || 7650) + 400, 2),
+                },
+              ])
+            }
+            className="px-2.5 py-0.5 rounded-lg bg-[#97144d] text-white text-[11px] font-bold flex items-center space-x-1 cursor-pointer"
+          >
+            <Plus className="w-3 h-3" />
+            <span>Add Scrap Lot</span>
+          </button>
         </div>
-      </div>
 
-      {/* Weight Summary Banner */}
-      <div className={`rounded-xl p-4 shadow-xs flex flex-wrap items-center justify-between gap-4 border ${
-        isDark
-          ? 'bg-[#1A1F24] border-[#2E363D]'
-          : 'bg-gradient-to-r from-amber-50 via-sky-50 to-blue-50 border-amber-300'
-      }`}>
-        <div className={`flex items-center space-x-2 font-bold text-xs uppercase tracking-wider ${
-          isDark ? 'text-[#F4B183]' : 'text-amber-900'
-        }`}>
-          <Scale className={`w-4 h-4 ${isDark ? 'text-[#F4B183]' : 'text-amber-700'}`} />
-          <span>Refinery Weight Summary (Spec #29)</span>
-        </div>
-        <div className="flex items-center space-x-6 text-xs font-mono">
-          <div>
-            <span className={isDark ? 'text-slate-400' : 'text-slate-500'}>Gross Wt:</span>{' '}
-            <strong className={isDark ? 'text-[#F8FAFC]' : 'text-slate-800'}>{formatWeight(weightSummary.balance_wgt_grswt)}</strong>
-          </div>
-          <div>
-            <span className={isDark ? 'text-slate-400' : 'text-slate-500'}>Net Wt:</span>{' '}
-            <strong className={isDark ? 'text-[#F8FAFC]' : 'text-slate-800'}>{formatWeight(weightSummary.net_wgt)}</strong>
-          </div>
-          <div>
-            <span className={`font-bold ${isDark ? 'text-[#F4B183]' : 'text-amber-800'}`}>Pure Fin Wt:</span>{' '}
-            <strong className={`font-semibold text-sm ${isDark ? 'text-[#F4B183]' : 'text-amber-900'}`}>{formatWeight(weightSummary.fin_wgt)}</strong>
-          </div>
-        </div>
-      </div>
-
-      {/* Table */}
-      <div className="bg-white border border-slate-300/80 rounded-xl p-4 shadow-sm space-y-3">
-        <div className="overflow-x-auto border border-slate-200 rounded-lg">
+        <div className={`overflow-x-auto border rounded-lg ${isDark ? 'border-white/15' : 'border-slate-200'}`}>
           <table className="w-full text-left text-xs border-collapse">
-            <thead className="bg-slate-50 text-slate-700 font-bold border-b border-slate-200">
+            <thead className={isDark ? 'bg-white/5 text-slate-200 border-b border-white/15' : 'bg-slate-50 text-slate-700 border-b border-slate-200'}>
               <tr>
-                <th className="p-2 border-r border-slate-200 w-10 text-center">No</th>
-                <th className="p-2 border-r border-slate-200 min-w-[120px]">TransType</th>
-                <th className="p-2 border-r border-slate-200 min-w-[180px]">Itemname</th>
-                <th className="p-2 border-r border-slate-200 w-24 text-right">GrossWt</th>
-                <th className="p-2 border-r border-slate-200 w-24 text-right">NetWt</th>
-                <th className="p-2 border-r border-slate-200 w-20 text-center">Purity</th>
-                <th className="p-2 border-r border-slate-200 w-24 text-right font-bold text-amber-800">FinWt</th>
-                <th className="p-2 border-r border-slate-200 w-24 text-right">Rate</th>
-                <th className="p-2 border-r border-slate-200 w-24 text-right text-rose-700">RefineryLoss</th>
-                <th className="p-2 border-r border-slate-200 w-24 text-right text-emerald-700">RefineryProfit</th>
-                <th className="p-2 w-28 text-right font-bold text-emerald-700">Total.Amt</th>
+                <th className="p-2 w-8 text-center">#</th>
+                <th className="p-2 min-w-[170px]">Item Description *</th>
+                <th className="p-2 w-16 text-center">Qty</th>
+                <th className="p-2 w-20 text-right">Gross (g)</th>
+                <th className="p-2 w-20 text-right">Net (g) *</th>
+                <th className="p-2 w-16 text-center">Purity %</th>
+                <th className="p-2 w-20 text-right">Pure Fine</th>
+                <th className="p-2 w-20 text-right">Loss (g)</th>
+                <th className="p-2 w-24 text-right">Rate/g *</th>
+                <th className="p-2 w-24 text-right">Amount</th>
+                <th className="p-2 w-8 text-center">✕</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-200 bg-white font-mono text-[11px]">
+            <tbody className={`divide-y font-mono text-[11px] ${isDark ? 'divide-white/10' : 'divide-slate-200'}`}>
               {items.map((it, idx) => (
-                <tr key={it.id} className="hover:bg-sky-50/30">
-                  <td className="p-2 border-r border-slate-200 text-center text-slate-400">{it.no}</td>
-                  <td className="p-1.5 border-r border-slate-200 font-sans">{it.trans_type}</td>
-                  <td className="p-1.5 border-r border-slate-200 font-sans font-medium text-slate-900">{it.item_name}</td>
-                  <td className="p-2 border-r border-slate-200 text-right">{formatWeight(it.gross_wt)}</td>
-                  <td className="p-2 border-r border-slate-200 text-right font-semibold text-slate-800">{formatWeight(it.net_wt)}</td>
-                  <td className="p-2 border-r border-slate-200 text-center">{it.purity}%</td>
-                  <td className="p-2 border-r border-slate-200 text-right font-bold text-amber-800">
-                    {formatWeight(it.fin_wt)}
+                <tr key={it.id} className={isDark ? 'hover:bg-white/[0.03]' : 'hover:bg-slate-50'}>
+                  <td className="p-1.5 text-center opacity-60">{idx + 1}</td>
+                  <td className="p-1.5 font-sans">
+                    <SmartAutocompleteInput
+                      value={it.item_name}
+                      onChange={(val) => updateItem(idx, 'item_name', val)}
+                      options={refineryItemOptions}
+                      onSelect={(opt) => {
+                        const p = opt.data;
+                        setItems((prev) =>
+                          prev.map((row, rIdx) => {
+                            if (rIdx !== idx) return row;
+                            const nextNet = p.netWt || p.grossWt || row.net_wt;
+                            const nextPur = p.purity || row.purity;
+                            const nextRate = p.ratePerGm || row.rate;
+                            const nextFin = calculateFineWeight(nextNet, nextPur);
+                            const amt = roundTo(nextFin * nextRate, 2);
+                            return {
+                              ...row,
+                              item_name: p.name,
+                              gross_wt: p.grossWt || row.gross_wt,
+                              net_wt: nextNet,
+                              purity: nextPur,
+                              rate: nextRate,
+                              fin_wt: nextFin,
+                              amount: amt,
+                              total_amt: roundTo(amt + (row.making_on_qty || 0), 2),
+                            };
+                          })
+                        );
+                      }}
+                      placeholder="Search scrap / stock item..."
+                      className={`w-full px-2 py-1 border rounded text-xs font-medium ${inputCls}`}
+                    />
                   </td>
-                  <td className="p-2 border-r border-slate-200 text-right">₹{it.rate}</td>
-                  <td className="p-2 border-r border-slate-200 text-right text-rose-700">{it.refinery_loss}g</td>
-                  <td className="p-2 border-r border-slate-200 text-right text-emerald-700">{it.refinery_profit}g</td>
-                  <td className="p-2 text-right font-bold text-emerald-700">
-                    ₹{Math.round(it.total_amt).toLocaleString('en-IN')}
+                  <td className="p-1.5">
+                    <input
+                      type="number"
+                      min={1}
+                      value={it.qty || 1}
+                      onChange={(e) => updateItem(idx, 'qty', Math.max(1, parseInt(e.target.value, 10) || 1))}
+                      className={`w-full px-1 py-1 border rounded text-center text-xs font-bold ${inputCls}`}
+                    />
+                  </td>
+                  <td className="p-1.5">
+                    <input
+                      type="number"
+                      step={0.001}
+                      value={it.gross_wt}
+                      onChange={(e) => updateItem(idx, 'gross_wt', parseFloat(e.target.value) || 0)}
+                      className={`w-full px-1.5 py-1 border rounded text-right text-xs ${inputCls}`}
+                    />
+                  </td>
+                  <td className="p-1.5">
+                    <input
+                      type="number"
+                      min={1}
+                      value={it.qty || 1}
+                      onChange={(e) => updateItem(idx, 'qty', Math.max(1, parseInt(e.target.value, 10) || 1))}
+                      className={`w-full px-1 py-1 border rounded text-center text-xs font-bold ${inputCls}`}
+                    />
+                  </td>
+                  <td className="p-1.5">
+                    <input
+                      type="number"
+                      step={0.001}
+                      value={it.net_wt}
+                      onChange={(e) => updateItem(idx, 'net_wt', parseFloat(e.target.value) || 0)}
+                      className={`w-full px-1.5 py-1 border rounded text-right text-xs font-bold ${inputCls}`}
+                    />
+                  </td>
+                  <td className="p-1.5">
+                    <input
+                      type="number"
+                      step={0.1}
+                      value={it.purity}
+                      onChange={(e) => updateItem(idx, 'purity', parseFloat(e.target.value) || 0)}
+                      className={`w-full px-1 py-1 border rounded text-center text-xs ${inputCls}`}
+                    />
+                  </td>
+                  <td className="p-1.5 text-right font-bold text-amber-500">{formatWeight(it.fin_wt)}</td>
+                  <td className="p-1.5">
+                    <input
+                      type="number"
+                      min={1}
+                      value={it.qty || 1}
+                      onChange={(e) => updateItem(idx, 'qty', Math.max(1, parseInt(e.target.value, 10) || 1))}
+                      className={`w-full px-1 py-1 border rounded text-center text-xs font-bold ${inputCls}`}
+                    />
+                  </td>
+                  <td className="p-1.5">
+                    <input
+                      type="number"
+                      step={0.001}
+                      value={it.refinery_loss}
+                      onChange={(e) => updateItem(idx, 'refinery_loss', parseFloat(e.target.value) || 0)}
+                      className={`w-full px-1 py-1 border rounded text-right text-xs text-rose-500 ${inputCls}`}
+                    />
+                  </td>
+                  <td className="p-1.5">
+                    <input
+                      type="number"
+                      value={it.rate}
+                      onChange={(e) => updateItem(idx, 'rate', parseFloat(e.target.value) || 0)}
+                      className={`w-full px-1.5 py-1 border rounded text-right text-xs ${inputCls}`}
+                    />
+                  </td>
+                  <td className="p-1.5 text-right font-bold text-emerald-500">{formatCurrency(it.total_amt)}</td>
+                  <td className="p-1.5 text-center">
+                    <button
+                      type="button"
+                      onClick={() => setItems(items.filter((_, i) => i !== idx))}
+                      className="text-rose-500 hover:text-rose-400 cursor-pointer"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
                   </td>
                 </tr>
               ))}
@@ -374,12 +447,87 @@ export const RefineryInView: React.FC<RefineryInViewProps> = ({
         </div>
       </div>
 
-      {/* Modals */}
-      <FieldHelpModal
-        isOpen={showHelp}
-        onClose={() => setShowHelp(false)}
-        screenName="Refinery In"
-      />
+      {/* Inline Yield + GST Settlement Strip */}
+      <div className={`border rounded-xl p-2.5 flex flex-wrap items-center justify-between gap-3 text-xs ${cardCls}`}>
+        <div className="flex flex-wrap items-center gap-4 font-mono">
+          <div>
+            <span className="opacity-70 font-sans">Net Scrap:</span> <strong>{formatWeight(totNet)}</strong>
+          </div>
+          <div>
+            <span className="opacity-70 font-sans">Loss:</span> <strong className="text-rose-500">{formatWeight(totLoss)}</strong>
+          </div>
+          <div>
+            <span className="opacity-70 font-sans">999 Yield to Stock:</span>{' '}
+            <strong className="text-amber-500 text-sm">{formatWeight(recoveredFineWt)}</strong>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-3 font-mono">
+          <div className="flex items-center space-x-1.5 text-[11px]">
+            <span className="opacity-70 font-sans">Cash Paid:</span>
+            <input
+              type="number"
+              value={cashPaid}
+              onChange={(e) => setCashPaid(parseFloat(e.target.value) || 0)}
+              className={`w-24 px-2 py-0.5 border rounded text-right ${inputCls}`}
+            />
+          </div>
+          <div className="flex items-center space-x-1.5 text-[11px]">
+            <span className="opacity-70 font-sans">Bank Paid:</span>
+            <input
+              type="number"
+              value={bankPaid}
+              onChange={(e) => setBankPaid(parseFloat(e.target.value) || 0)}
+              className={`w-24 px-2 py-0.5 border rounded text-right ${inputCls}`}
+            />
+          </div>
+          <div>
+            <span className="opacity-70 font-sans">
+              {header.gst_not_required ? 'GST Exempt' : interState ? 'IGST (3%)' : 'CGST+SGST (3%)'}:
+            </span>{' '}
+            <strong>{formatCurrency(taxCalc.gstAmt)}</strong>
+          </div>
+          <div>
+            <span className="opacity-70 font-sans">Grand Bill:</span>{' '}
+            <strong className="text-emerald-500 text-sm">{formatCurrency(grandBill)}</strong>
+          </div>
+        </div>
+      </div>
+
+      {/* Bottom Action Bar */}
+      <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+        <div className="flex items-center space-x-2">
+          <button
+            type="button"
+            onClick={handleSave}
+            className="flex items-center space-x-1.5 px-4 py-1.5 rounded-lg bg-[#97144d] hover:bg-[#831244] text-white text-xs font-bold shadow cursor-pointer"
+          >
+            <Save className="w-3.5 h-3.5" />
+            <span>Save Yield, Add 999 Stock & Post GST</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setShowPrint(true)}
+            className={`flex items-center space-x-1 px-3 py-1.5 rounded-lg text-xs font-semibold border cursor-pointer ${
+              isDark ? 'bg-white/5 text-slate-200 border-white/15 hover:bg-white/10' : 'bg-slate-100 text-slate-700 border-slate-300 hover:bg-slate-200'
+            }`}
+          >
+            <Printer className="w-3.5 h-3.5" />
+            <span>Print</span>
+          </button>
+        </div>
+
+        <button
+          type="button"
+          onClick={onClose}
+          className={`flex items-center space-x-1 px-3 py-1.5 rounded-lg text-xs font-semibold border cursor-pointer ${
+            isDark ? 'bg-white/5 text-slate-200 border-white/15 hover:bg-white/10' : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-100'
+          }`}
+        >
+          <XCircle className="w-3.5 h-3.5" />
+          <span>Close</span>
+        </button>
+      </div>
 
       <PrintVoucherModal
         isOpen={showPrint}

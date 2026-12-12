@@ -2,10 +2,12 @@
 
 export type NavSection =
   | 'dashboard'
+  | 'branches'
   | 'masters'
   | 'transactions'
   | 'accounts'
   | 'stock'
+  | 'catalogue'
   | 'reports'
   | 'gold_scheme'
   | 'messenger'
@@ -13,7 +15,7 @@ export type NavSection =
   | 'settings'
   | 'field_dictionary';
 
-export type MasterSubView = 'account_master' | 'vendor_master' | 'karagir_master' | 'item_creation' | 'barcode';
+export type MasterSubView = 'account_master' | 'customer_master' | 'vendor_master' | 'karagir_master' | 'item_creation' | 'barcode';
 export type TransactionSubView = 'new_order' | 'purchase' | 'refinery_in' | 'sales_invoice';
 export type AccountSubView = 'day_book' | 'book_display' | 'account_display';
 export type StockSubView = 'stock_report' | 'stock_refill' | 'audit';
@@ -34,19 +36,73 @@ export type UserRole =
   | 'Manager'
   | 'Cashier'
   | 'Accountant'
-  | 'Karagir';
+  | 'Karagir'
+  | 'Vendor';
 
-export type BranchId = 'all' | 'mumbai' | 'pune' | 'thane';
+export type BranchId = 'all' | 'mumbai' | 'pune' | 'thane' | (string & {});
+
+export interface TenantConfig {
+  id: string;
+  slug: string;
+  shop_code: string;
+  custom_domain?: string;
+  company_name: string;
+  headquarters: string;
+  huid_license: string;
+  support_phone: string;
+  helpline?: string;
+  primary_color?: string;
+  is_demo?: boolean;
+  plan_status?: 'Active' | 'Trial' | 'Suspended';
+  plan_name?: string;
+  owner_name?: string;
+  owner_code?: string;
+  sale_date?: string;
+  sale_amount?: number;
+  sold_notes?: string;
+  status: 'Active' | 'Inactive';
+  created_at: string;
+}
+
+export type SequenceDocumentType =
+  | 'SALE_INV'
+  | 'ESTIMATE'
+  | 'ORDER'
+  | 'PURCHASE'
+  | 'VENDOR_PO'
+  | 'CUSTOMER'
+  | 'VENDOR'
+  | 'EMPLOYEE';
+
+export interface DocumentSequenceConfig {
+  id: string;
+  tenant_id: string;
+  scope_branch_id: string;    // Branch ID (e.g. 'mumbai') or 'ALL'
+  doc_type: SequenceDocumentType;
+  fy: string;                 // Financial year e.g. '26-27' or '*'
+  prefix: string;             // e.g. 'INV/MUM/26-27/'
+  last_number: number;        // Atomically incremented only when saved
+  padding_digits: number;     // Zero-pad width e.g. 4 -> 0001
+  updated_at: string;
+}
 
 export interface BranchInfo {
   id: BranchId;
+  tenant_id?: string;
   code: string;
   name: string;
   shortName: string;
   city: string;
+  state: string;
   address: string;
+  gstin: string;
   license: string;
   phone: string;
+  managerName: string;
+  email?: string;
+  tag?: string;
+  isHeadOffice?: boolean;
+  status: 'Active' | 'Inactive';
 }
 
 export interface AuthUser {
@@ -55,6 +111,12 @@ export interface AuthUser {
   role: UserRole;
   branch: string;
   branchId: BranchId;
+  tenantId?: string;
+  companyName?: string;
+  allowedBranchIds?: BranchId[];
+  phone?: string;
+  partnerId?: string;
+  partnerType?: 'vendor' | 'karagir';
 }
 
 export type UiDensity = 'compact' | 'comfortable';
@@ -177,6 +239,12 @@ export interface Vendor {
   opening_balance_cash: number; // ₹ Opening ledger amount
   balance_type: 'Cr' | 'Dr';    // 'Cr' = Payable (We owe), 'Dr' = Receivable (Advance paid)
   status: 'Active' | 'Inactive';
+  tenant_id?: string;
+  onboarded_branch_id?: BranchId;
+  onboarded_branch_name?: string;
+  allowed_branch_ids?: BranchId[]; // Branch IDs this vendor is registered/authorized to supply
+  portal_access_enabled?: boolean;
+  portal_pin?: string;
   notes?: string;
   created_at?: string;
 }
@@ -366,11 +434,17 @@ export interface KaragirAssignment {
   received_date?: string;
   return_scrap_wt?: number;
   design_photo?: string;        // Reference photo sent to karagir
+  karagir_received_at?: string;
+  karagir_submitted_at?: string;
+  karagir_notes?: string;
+  claimed_making_charges?: number;
+  portal_link?: string;
 }
 
 export interface NewOrderBookingRecord {
   id: string;
   order_no: string;
+  branch_id?: string;
   header: NewOrderHeader;
   items: NewOrderItem[];
   payment: NewOrderPayment;
@@ -380,6 +454,7 @@ export interface NewOrderBookingRecord {
   karagir_delivery_date?: string;
   karagir_assignment?: KaragirAssignment;
   design_photo?: string;
+  design_photos?: string[];
   created_at: string;
 }
 
@@ -410,6 +485,7 @@ export interface RefineryMaterialInItem {
   no: number;                   // "No"
   trans_type: string;           // "TransType"
   item_name: string;            // "Itemname"
+  qty?: number;                 // "Qty / Units"
   gross_wt: number;             // "GrossWt"
   net_wt: number;               // "NetWt"
   purity: number;               // "Purity"
@@ -462,6 +538,7 @@ export interface RefineryCalculation {
 
 export interface RefineryRecord {
   id: string;
+  branch_id?: string;
   header: RefineryHeader;
   items: RefineryMaterialInItem[];
   weight_summary: RefineryWeightSummary;
@@ -543,6 +620,8 @@ export interface PurchasePayment {
 
 export interface PurchaseRecord {
   id: string;
+  tenant_id?: string;
+  branch_id?: string;
   header: PurchaseHeader;
   items: PurchaseItem[];
   payment: PurchasePayment;
@@ -556,6 +635,7 @@ export type DayBookTab = 'cash_book' | 'stock_book' | 'sales_book' | 'summary';
 
 export interface DayBookEntry {
   id: string;
+  branch_id?: string;
   invoice_type: string;         // "InvoiceType"
   invoice_no: string;           // "Invoice.No"
   total_amt: number;            // "Total.Amt"
@@ -601,6 +681,8 @@ export interface SundryDebtorRow {
   balance: number;              // "Balance"
   pending_wt: number;           // "Pending WT" (in Grams)
   phone: string;                // "Phone"
+  branch_id?: string;           // Mapped branch ID for branch-scoped receivables
+  due_date?: string;            // Optional payment due date (YYYY-MM-DD)
 }
 
 export interface ColumnSetting {
@@ -639,10 +721,22 @@ export interface StockItem {
   is_loose?: boolean;
   rate_per_gm: number;
   total_value: number;
+  image_url?: string;
+  source_invoice_no?: string;
+  supplier_name?: string;
+  inward_date?: string;
+  branch_id?: string;
+  catalogue_published?: boolean;
+  shop_id?: string;
+  catalogue_description?: string;
+  catalogue_price_override?: number;
+  catalogue_featured?: boolean;
 }
 
 export interface StockRefillItem {
   id: string;
+  tenant_id?: string;
+  branch_id?: BranchId;
   item_name: string;            // Item Description
   category: string;             // Gold, Silver, Diamond, Platinum, Bullion
   purity: number;               // 91.6, 75.0, 99.99, 92.5
@@ -792,4 +886,343 @@ export interface FieldDictionaryEntry {
   calculation: boolean;
   formula_or_rule?: string;
   business_meaning: string;
+}
+
+// ----------------------------------------------------
+// 14. Customer Maintenance & End-to-End Flow Records
+// ----------------------------------------------------
+export interface CustomerRecord {
+  id: string;
+  tenant_id?: string;
+  customer_code: string;
+  customer_name: string;
+  phone: string;
+  alternate_phone?: string;
+  dob?: string;
+  anniversary_date?: string;
+  city?: string;
+  state: string;
+  address?: string;
+  gstin?: string;
+  pan_no?: string;
+  referred_by_code?: string;
+  referred_by_name?: string;
+  referred_by_phone?: string;
+  opening_balance: number;
+  balance_type: 'Dr' | 'Cr';
+  pending_wt?: number;
+  branch_id?: string;
+  status: 'Active' | 'Inactive';
+  created_at?: string;
+}
+
+export interface VendorLowStockNotification {
+  id: string;
+  tenant_id?: string;
+  branch_id?: BranchId;
+  branch_name?: string;
+  refill_item_id: string;
+  item_name: string;
+  category: string;
+  purity: number;
+  current_qty: number;
+  min_limit_qty: number;
+  required_qty: number;
+  est_total_wt_gm: number;
+  vendor_id: string;
+  vendor_code?: string;
+  vendor_name: string;
+  vendor_phone?: string;
+  status: 'Unread' | 'Acknowledged' | 'PO Raised' | 'Resolved';
+  triggered_at: string;
+  updated_at: string;
+}
+
+export interface VendorOrderRecord {
+  id: string;
+  tenant_id?: string;
+  branch_id?: BranchId;
+  branch_name?: string;
+  branch_gstin?: string;
+  branch_address?: string;
+  po_no: string;
+  po_date: string;
+  expected_date: string;
+  vendor_id: string;
+  vendor_code: string;
+  vendor_name: string;
+  vendor_phone?: string;
+  vendor_state?: string;
+  vendor_gstin?: string;
+  item_name: string;
+  category: string;
+  qty: number;
+  gross_wt: number;
+  purity: number;
+  expected_rate: number;
+  estimated_amount: number;
+  notes?: string;
+  status:
+    | 'Draft'
+    | 'Assigned to Vendor'
+    | 'Accepted by Vendor'
+    | 'Submitted by Vendor'
+    | 'Received (Billed)'
+    | 'Cancelled';
+  linked_purchase_invoice_no?: string;
+  raised_by?: 'Shop' | 'Vendor';
+  vendor_dispatched_wt?: number;
+  dispatched_net_wt?: number;
+  courier_awb?: string;
+  dispatch_photo?: string;
+  vendor_invoice_no?: string;
+  vendor_notes?: string;
+  whatsapp_sent_to?: string;
+  portal_link?: string;
+  portal_updated_at?: string;
+  created_at: string;
+}
+
+export interface SalesLineItem {
+  id: string;
+  stock_id?: string;
+  tag_no?: string;
+  item_name: string;
+  category?: string;
+  qty?: number;
+  gross_wt: number;
+  black_beats: number;
+  stone_wt: number;
+  net_wt: number;
+  purity: number;
+  rate: number;
+  making_per_gm: number;
+  making_amt: number;
+  hallmark_charges: number;
+  total_amt: number;
+  huid?: string;
+  custom_fields?: Record<string, string | number>;
+}
+
+export interface SalesInvoiceRecord {
+  id: string;
+  tenant_id?: string;
+  branch_id?: string;
+  invoice_no: string;
+  invoice_date: string;
+  bill_mode: 'Tax Invoice' | 'Estimate';
+  customer_code?: string;
+  customer_name: string;
+  customer_phone: string;
+  customer_state: string;
+  customer_gstin?: string;
+  salesman_name: string;
+  items: SalesLineItem[];
+  subtotal: number;
+  discount: number;
+  taxable_amount: number;
+  gst_pct: number;
+  cgst_amt: number;
+  sgst_amt: number;
+  igst_amt: number;
+  gst_amt: number;
+  is_inter_state: boolean;
+  total_bill: number;
+  urd_amount: number;
+  order_advance_adjusted: number;
+  cash_received: number;
+  bank_received: number;
+  net_due: number;
+  linked_order_id?: string;
+  linked_order_no?: string;
+  custom_header_fields?: Record<string, string>;
+  created_at: string;
+}
+
+export interface GstTransactionEntry {
+  id: string;
+  date: string;
+  voucher_no: string;
+  voucher_type: 'Purchase' | 'Sales' | 'Refinery' | 'Order';
+  direction: 'Input' | 'Output';
+  party_name: string;
+  party_gstin?: string;
+  state: string;
+  is_inter_state: boolean;
+  taxable_value: number;
+  cgst_amt: number;
+  sgst_amt: number;
+  igst_amt: number;
+  total_gst: number;
+  grand_total: number;
+}
+
+// ----------------------------------------------------
+// 15. Gold Scheme Plans & Modification History
+// ----------------------------------------------------
+export interface SchemeFieldChange {
+  field: string;
+  from: string;
+  to: string;
+}
+
+export interface SchemeModificationEntry {
+  id: string;
+  version: number;
+  timestamp: string;
+  modified_by: string;
+  note?: string;
+  changes: SchemeFieldChange[];
+}
+
+export interface GoldSchemePlan {
+  id: string;
+  scheme_code: string;
+  scheme_name: string;
+  description: string;
+  installment_amount: number;
+  installment_frequency: 'Monthly' | 'Weekly' | 'Flexible';
+  duration_months: number;
+  bonus_months: number;
+  bonus_pct: number;
+  enrollment_fee: number;
+  late_fee_per_day: number;
+  early_closure_charge_pct: number;
+  making_charge_discount_pct: number;
+  rate_protection_enabled: boolean;
+  benefit_summary: string;
+  status: 'Active' | 'Paused' | 'Archived';
+  version: number;
+  updated_at: string;
+  modification_history: SchemeModificationEntry[];
+}
+
+export interface GoldSchemeTransaction {
+  id: string;
+  receipt_no: string;
+  date: string;
+  installment_no: number;
+  amount_paid: number;
+  gold_rate: number;
+  gold_wt_credited: number;
+  late_fee_charged: number;
+  payment_mode: 'Cash' | 'UPI' | 'Bank' | 'Card';
+  scheme_version_at_tx: number;
+}
+
+export interface GoldSchemeMemberRecord {
+  id: string;
+  member_no: string;
+  scheme_id: string;
+  scheme_name: string;
+  enrolled_scheme_version: number;
+  customer_code?: string;
+  name: string;
+  phone: string;
+  monthly_amt: number;
+  tenure_months: number;
+  installments_paid: number;
+  accumulated_amt: number;
+  gold_wt_accrued: number;
+  bonus_contribution: number;
+  locked_charges_summary: string;
+  locked_benefits_summary: string;
+  status: string;
+  enrolled_at: string;
+  transactions: GoldSchemeTransaction[];
+}
+
+// ----------------------------------------------------
+// 13. Digital Jewellery Catalogue & Shop Storefront
+// ----------------------------------------------------
+export interface ShopCatalogueConfig {
+  shopId: string;               // e.g. 'mumbai', 'pune', 'thane', or custom shop id
+  shopSlug: string;             // Unique shareable URL slug per jewellery shop
+  shopName: string;
+  city: string;
+  address: string;
+  tagline: string;
+  salesmanName: string;
+  salesmanPhone: string;        // WhatsApp salesman contact (10 digits or +91)
+  enabled: boolean;             // Master enable/disable switch for customer link
+  showPrices: boolean;          // Show live retail prices vs "Price on Request"
+  showWeights: boolean;
+  makingChargePct: number;
+  updatedAt: string;
+}
+
+export interface CatalogueEnquiry {
+  id: string;
+  shopId: string;
+  shopSlug: string;
+  shopName: string;
+  itemId: string;               // Exact unique StockItem.id for direct Namabh deep-link
+  tagNo?: string;
+  itemName: string;
+  itemImage?: string;
+  category: string;
+  purity: number;
+  netWt: number;
+  displayPrice?: number;
+  customerName?: string;
+  customerPhone?: string;
+  customerNote?: string;
+  salesmanPhone: string;
+  namabhItemUrl: string;        // Direct link to open exact item in Namabh ERP
+  createdAt: string;
+  status: 'New' | 'Contacted' | 'Converted';
+}
+
+export interface ReturnRecord {
+  id: string;
+  return_no: string;
+  return_type: 'Sales Return' | 'Purchase Return';
+  date: string;
+  branch_id?: string;
+  party_code?: string;
+  party_name: string;
+  original_invoice_no?: string;
+  item_name: string;
+  category: string;
+  qty: number;
+  gross_wt: number;
+  net_wt: number;
+  purity: number;
+  taxable_amount: number;
+  gst_amt: number;
+  total_amount: number;
+  refund_mode: 'Cash' | 'Bank' | 'Ledger Adjustment';
+  reason?: string;
+  created_at: string;
+}
+
+// ----------------------------------------------------
+// 15. Teams-Style Collaboration Chat (Shop • Vendor • Karagir)
+// ----------------------------------------------------
+export type PartnerChatRole = 'Shop' | 'Vendor' | 'Karagir';
+export type PartnerChatChannelType = 'shop_vendor' | 'shop_karagir' | 'order_team' | 'vendor_karagir';
+
+export interface PartnerChatMessage {
+  id: string;
+  tenant_id: string;
+  channel_id: string;
+  channel_type: PartnerChatChannelType;
+  channel_title: string;
+  branch_id?: BranchId;
+  branch_name?: string;
+  vendor_id?: string;
+  vendor_name?: string;
+  karagir_id?: string;
+  karagir_name?: string;
+  ref_no?: string;
+  sender_role: PartnerChatRole;
+  sender_id: string;
+  sender_name: string;
+  message: string;
+  attachment_url?: string;
+  attachment_name?: string;
+  read_by_shop?: boolean;
+  read_by_vendor?: boolean;
+  read_by_karagir?: boolean;
+  created_at: string;
 }

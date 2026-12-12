@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { DayBookEntry, DayBookSummary, DayBookTab } from '../../types/erp';
+import { summarizeGstLedger } from '../../utils/accountingEngine';
 import {
   CalendarCheck,
   Printer,
@@ -24,21 +25,44 @@ interface DayBookViewProps {
   entries: DayBookEntry[];
   summary: DayBookSummary;
   onClose: () => void;
+  gstSummary?: ReturnType<typeof summarizeGstLedger>;
+  branchLabel?: string;
 }
 
 export const DayBookView: React.FC<DayBookViewProps> = ({
   entries,
   summary,
   onClose,
+  gstSummary,
+  branchLabel = 'All Branches (Consolidated)',
 }) => {
-  const { currentTheme, computedTokens, isDark } = useTheme();
+  const { isDark } = useTheme();
   const [activeTab, setActiveTab] = useState<DayBookTab>('cash_book');
-  const [fromDate, setFromDate] = useState('2026-08-27');
-  const [toDate, setToDate] = useState('2026-08-27');
+  const [showAllDates, setShowAllDates] = useState(true);
+  const [fromDate, setFromDate] = useState('2026-08-01');
+  const [toDate, setToDate] = useState(() => new Date().toISOString().split('T')[0]);
   const [searchTerm, setSearchTerm] = useState('');
   const [showHelp, setShowHelp] = useState(false);
 
   const filteredEntries = entries.filter((e) => {
+    if (!showAllDates) {
+      if (fromDate && e.date < fromDate) return false;
+      if (toDate && e.date > toDate) return false;
+    }
+    const typeLower = (e.invoice_type || '').toLowerCase();
+    if (activeTab === 'stock_book') {
+      const isStockTx =
+        typeLower.includes('sales') ||
+        typeLower.includes('purchase') ||
+        typeLower.includes('refinery') ||
+        typeLower.includes('order') ||
+        typeLower.includes('return') ||
+        typeLower.includes('estimate');
+      if (!isStockTx) return false;
+    } else if (activeTab === 'sales_book') {
+      const isSalesTx = typeLower.includes('sales') || typeLower === 'estimate';
+      if (!isSalesTx) return false;
+    }
     if (!searchTerm) return true;
     const term = searchTerm.toLowerCase();
     return (
@@ -47,6 +71,21 @@ export const DayBookView: React.FC<DayBookViewProps> = ({
       e.invoice_type.toLowerCase().includes(term)
     );
   });
+
+  const voucherSummaryRows = Array.from(
+    filteredEntries.reduce((map, e) => {
+      const key = e.invoice_type || 'Other';
+      const cur = map.get(key) || { type: key, count: 0, totalAmt: 0, cashIn: 0, cashOut: 0, bankIn: 0, bankOut: 0 };
+      cur.count += 1;
+      cur.totalAmt += Number(e.net_amt) || 0;
+      cur.cashIn += Number(e.cash_received) || 0;
+      cur.cashOut += Number(e.cash_payment) || 0;
+      cur.bankIn += Number(e.bank_received) || 0;
+      cur.bankOut += Number(e.bank_payment) || 0;
+      map.set(key, cur);
+      return map;
+    }, new Map<string, { type: string; count: number; totalAmt: number; cashIn: number; cashOut: number; bankIn: number; bankOut: number }>())
+  ).map(([, v]) => v);
 
   const totalCashRec = filteredEntries.reduce((s, it) => s + (it.cash_received || 0), 0);
   const totalCashPay = filteredEntries.reduce((s, it) => s + (it.cash_payment || 0), 0);
@@ -100,7 +139,7 @@ export const DayBookView: React.FC<DayBookViewProps> = ({
       {/* Top Toolbar */}
       <div
         className={`p-4 rounded-2xl border flex flex-wrap items-center justify-between gap-3 shadow-xs ${
-          'bg-white border-slate-300 text-slate-800 shadow-xs'
+          isDark ? 'bg-[#121a2d] border-white/10 text-slate-100 shadow-xs' : 'bg-white border-slate-300 text-slate-800 shadow-xs'
         }`}
       >
         <div className="flex items-center space-x-3.5">
@@ -108,10 +147,13 @@ export const DayBookView: React.FC<DayBookViewProps> = ({
             <CalendarCheck className="w-5 h-5" />
           </div>
           <div>
-            <div className="flex items-center space-x-2">
+            <div className="flex flex-wrap items-center gap-2">
               <h1 className="text-base font-bold tracking-normal">Day Book & Cashflow Register</h1>
-              <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold uppercase tracking-wider bg-blue-500/15 text-blue-700 text-blue-700 border border-blue-400/30">
+              <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold uppercase tracking-wider bg-blue-500/15 text-blue-700 border border-blue-400/30">
                 12-Column EOD Audit
+              </span>
+              <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-[#97144d]/15 text-[#97144d] border border-[#97144d]/30">
+                {branchLabel}
               </span>
             </div>
             <p className="text-xs text-slate-500 text-slate-600">
@@ -124,7 +166,7 @@ export const DayBookView: React.FC<DayBookViewProps> = ({
           <button
             onClick={handleExportCSV}
             className={`flex items-center space-x-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold border transition-all cursor-pointer ${
-              'bg-white border-slate-300 text-slate-900 font-medium'
+              isDark ? 'bg-[#081020] border-white/20 text-white placeholder-slate-500 font-medium' : 'bg-white border-slate-300 text-slate-900 font-medium'
             }`}
           >
             <Download className="w-3.5 h-3.5 text-blue-500" />
@@ -134,7 +176,7 @@ export const DayBookView: React.FC<DayBookViewProps> = ({
           <button
             onClick={() => window.print()}
             className={`flex items-center space-x-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold border transition-all cursor-pointer ${
-              'bg-white border-slate-300 text-slate-900 font-medium'
+              isDark ? 'bg-[#081020] border-white/20 text-white placeholder-slate-500 font-medium' : 'bg-white border-slate-300 text-slate-900 font-medium'
             }`}
           >
             <Printer className="w-3.5 h-3.5" />
@@ -150,7 +192,9 @@ export const DayBookView: React.FC<DayBookViewProps> = ({
 
           <button
             onClick={onClose}
-            className="p-2 text-slate-400 hover:text-slate-600 dark:hover:text-white cursor-pointer"
+            className={`p-2 cursor-pointer transition ${
+              isDark ? 'text-slate-400 hover:text-white' : 'text-slate-400 hover:text-slate-600'
+            }`}
           >
             <XCircle className="w-5 h-5" />
           </button>
@@ -160,10 +204,14 @@ export const DayBookView: React.FC<DayBookViewProps> = ({
       {/* Tabs & Filters Bar */}
       <div
         className={`p-3 rounded-2xl border flex flex-wrap items-center justify-between gap-3 shadow-xs ${
-          'bg-white border-slate-300 text-slate-800 shadow-xs'
+          isDark ? 'bg-[#121a2d] border-white/10 text-slate-100 shadow-xs' : 'bg-white border-slate-300 text-slate-800 shadow-xs'
         }`}
       >
-        <div className="flex items-center space-x-1 p-1 rounded-xl bg-slate-100  border border-slate-200  text-xs">
+        <div
+          className={`flex items-center space-x-1 p-1 rounded-xl border text-xs ${
+            isDark ? 'bg-slate-900/80 border-white/10' : 'bg-slate-100 border-slate-200'
+          }`}
+        >
           {[
             { id: 'cash_book', label: '1. Cash Book' },
             { id: 'stock_book', label: '2. Stock Book' },
@@ -177,8 +225,10 @@ export const DayBookView: React.FC<DayBookViewProps> = ({
                 activeTab === tab.id
                   ? isDark
                     ? 'bg-amber-400 text-slate-950 font-bold shadow-xs'
-                    : 'bg-blue-700 text-white font-bold shadow-xs shadow-xs'
-                  : 'text-slate-600 text-slate-600 hover:text-slate-900 dark:hover:text-white'
+                    : 'bg-blue-700 text-white font-bold shadow-xs'
+                  : isDark
+                    ? 'text-slate-300 hover:text-white'
+                    : 'text-slate-600 hover:text-slate-900'
               }`}
             >
               {tab.label}
@@ -187,17 +237,45 @@ export const DayBookView: React.FC<DayBookViewProps> = ({
         </div>
 
         <div className="flex items-center space-x-2.5 flex-wrap">
-          <div className="flex items-center space-x-1.5 text-xs">
-            <span className="text-slate-400 font-bold">Date:</span>
+          <label
+            className={`inline-flex items-center space-x-1.5 px-2.5 py-1 rounded-lg border text-xs font-semibold cursor-pointer ${
+              showAllDates
+                ? 'bg-[#97144d] text-white border-[#97144d]'
+                : isDark
+                  ? 'border-white/15 text-slate-300'
+                  : 'border-slate-300 text-slate-700'
+            }`}
+          >
             <input
-              type="date"
-              value={fromDate}
-              onChange={(e) => setFromDate(e.target.value)}
-              className={`px-2 py-1 rounded-xl border font-mono text-xs ${
-                'bg-white border-slate-300 text-slate-900 font-medium'
-              }`}
+              type="checkbox"
+              checked={showAllDates}
+              onChange={(e) => setShowAllDates(e.target.checked)}
+              className="sr-only"
             />
-          </div>
+            <span>All Dates</span>
+          </label>
+          {!showAllDates && (
+            <div className="flex items-center space-x-1.5 text-xs">
+              <span className="text-slate-400 font-bold">From:</span>
+              <input
+                type="date"
+                value={fromDate}
+                onChange={(e) => setFromDate(e.target.value)}
+                className={`px-2 py-1 rounded-xl border font-mono text-xs ${
+                  isDark ? 'bg-[#081020] border-white/20 text-white font-medium' : 'bg-white border-slate-300 text-slate-900 font-medium'
+                }`}
+              />
+              <span className="text-slate-400 font-bold">To:</span>
+              <input
+                type="date"
+                value={toDate}
+                onChange={(e) => setToDate(e.target.value)}
+                className={`px-2 py-1 rounded-xl border font-mono text-xs ${
+                  isDark ? 'bg-[#081020] border-white/20 text-white font-medium' : 'bg-white border-slate-300 text-slate-900 font-medium'
+                }`}
+              />
+            </div>
+          )}
 
           <div className="relative w-60">
             <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-2.5" />
@@ -207,17 +285,61 @@ export const DayBookView: React.FC<DayBookViewProps> = ({
               value={searchTerm}
               onChange={(e) => setSearchTerm(e.target.value)}
               className={`w-full pl-8 pr-3 py-1.5 rounded-xl text-xs border transition-all ${
-                'bg-white border-slate-300 text-slate-900 font-medium'
+                isDark ? 'bg-[#081020] border-white/20 text-white placeholder-slate-500 font-medium' : 'bg-white border-slate-300 text-slate-900 font-medium'
               }`}
             />
           </div>
         </div>
       </div>
 
-      {/* Main Day Book Table */}
+      {/* Main Day Book Table or 4. Summary Breakdown */}
+      {activeTab === 'summary' ? (
+        <div
+          className={`rounded-2xl border overflow-hidden shadow-xs ${
+            isDark ? 'bg-[#121a2d] border-white/10 text-slate-100' : 'bg-white border-slate-300 text-slate-800'
+          }`}
+        >
+          <div className="p-4 border-b border-black/10 flex items-center justify-between">
+            <span className="font-bold text-xs uppercase tracking-wider">
+              Voucher Type-Wise Summary Breakdown ({filteredEntries.length} Vouchers)
+            </span>
+            <span className="font-mono text-xs font-bold text-emerald-500">
+              Net Cashflow: {formatCurrency(totalCashRec + totalBankRec - totalCashPay - totalBankPay)}
+            </span>
+          </div>
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-xs border-collapse font-mono">
+              <thead className={isDark ? 'bg-white/5 text-slate-300 border-b border-white/10' : 'bg-slate-100 text-slate-700 border-b border-slate-200'}>
+                <tr>
+                  <th className="p-3 font-sans">Voucher Type</th>
+                  <th className="p-3 text-center">Vouchers</th>
+                  <th className="p-3 text-right">Net Value</th>
+                  <th className="p-3 text-right text-emerald-600">Cash In</th>
+                  <th className="p-3 text-right text-rose-500">Cash Out</th>
+                  <th className="p-3 text-right text-blue-600">Bank In</th>
+                  <th className="p-3 text-right text-rose-500">Bank Out</th>
+                </tr>
+              </thead>
+              <tbody className={`divide-y ${isDark ? 'divide-white/10' : 'divide-slate-200'}`}>
+                {voucherSummaryRows.map((row) => (
+                  <tr key={row.type}>
+                    <td className="p-3 font-sans font-bold">{row.type}</td>
+                    <td className="p-3 text-center">{row.count}</td>
+                    <td className="p-3 text-right font-bold">{formatCurrency(row.totalAmt)}</td>
+                    <td className="p-3 text-right text-emerald-600">{formatCurrency(row.cashIn)}</td>
+                    <td className="p-3 text-right text-rose-500">{formatCurrency(row.cashOut)}</td>
+                    <td className="p-3 text-right text-blue-600">{formatCurrency(row.bankIn)}</td>
+                    <td className="p-3 text-right text-rose-500">{formatCurrency(row.bankOut)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      ) : (
       <div
         className={`rounded-2xl border overflow-hidden shadow-xs ${
-          'bg-white border-slate-300 text-slate-800 shadow-xs'
+          isDark ? 'bg-[#121a2d] border-white/10 text-slate-100 shadow-xs' : 'bg-white border-slate-300 text-slate-800 shadow-xs'
         }`}
       >
         <div className="overflow-x-auto">
@@ -233,18 +355,18 @@ export const DayBookView: React.FC<DayBookViewProps> = ({
                 <th className="p-3.5 pl-4">Invoice Type</th>
                 <th className="p-3.5 font-mono">Invoice No</th>
                 <th className="p-3.5 text-right">Total Amt</th>
-                <th className="p-3.5 text-right text-amber-600 text-amber-700">URD Amt</th>
+                <th className="p-3.5 text-right text-amber-600">URD Amt</th>
                 <th className="p-3.5 text-right font-bold">Net Billed</th>
-                <th className="p-3.5 text-right text-emerald-600 text-emerald-700">Cash Rec</th>
-                <th className="p-3.5 text-right text-rose-600 text-rose-700">Cash Pay</th>
-                <th className="p-3.5 text-right text-blue-600 text-blue-700">Bank Rec</th>
-                <th className="p-3.5 text-right text-rose-600 text-rose-700">Bank Pay</th>
+                <th className="p-3.5 text-right text-emerald-600">Cash Rec</th>
+                <th className="p-3.5 text-right text-rose-600">Cash Pay</th>
+                <th className="p-3.5 text-right text-blue-600">Bank Rec</th>
+                <th className="p-3.5 text-right text-rose-600">Bank Pay</th>
                 <th className="p-3.5">Date</th>
                 <th className="p-3.5 min-w-[180px]">Details</th>
                 <th className="p-3.5 text-right pr-4">Total w/o Disc</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-200 dark:divide-white/10 font-mono text-[11px]">
+            <tbody className={`divide-y ${isDark ? 'divide-white/10' : 'divide-slate-200'} font-mono text-[11px]`}>
               {filteredEntries.length === 0 ? (
                 <tr>
                   <td colSpan={12} className="p-10 text-center text-slate-500 font-sans">
@@ -334,13 +456,14 @@ export const DayBookView: React.FC<DayBookViewProps> = ({
           </table>
         </div>
       </div>
+      )}
 
       {/* Cash & Bank Reconciliation Strip */}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
         {/* Cash Register */}
         <div
           className={`p-4 rounded-2xl border space-y-2 text-xs shadow-xs ${
-            'bg-white border-slate-300 text-slate-800 shadow-xs'
+            isDark ? 'bg-[#121a2d] border-white/10 text-slate-100 shadow-xs' : 'bg-white border-slate-300 text-slate-800 shadow-xs'
           }`}
         >
           <div className="flex items-center space-x-2 text-emerald-600 text-emerald-700 border-b border-white/10 pb-2">
@@ -366,7 +489,7 @@ export const DayBookView: React.FC<DayBookViewProps> = ({
         {/* Bank Ledger */}
         <div
           className={`p-4 rounded-2xl border space-y-2 text-xs shadow-xs ${
-            'bg-white border-slate-300 text-slate-800 shadow-xs'
+            isDark ? 'bg-[#121a2d] border-white/10 text-slate-100 shadow-xs' : 'bg-white border-slate-300 text-slate-800 shadow-xs'
           }`}
         >
           <div className="flex items-center space-x-2 text-blue-600 text-blue-700 border-b border-white/10 pb-2">
@@ -382,13 +505,53 @@ export const DayBookView: React.FC<DayBookViewProps> = ({
             </div>
             <div>
               <span className="text-slate-400 block text-[10px]">Closing Bank</span>
-              <strong className="text-blue-600 text-blue-700 text-sm">
+              <strong className={`${isDark ? 'text-blue-400' : 'text-blue-700'} text-sm`}>
                 {formatCurrency(summary.bank_closing)}
               </strong>
             </div>
           </div>
         </div>
       </div>
+
+      {gstSummary && (
+        <div
+          className={`p-4 rounded-2xl border grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs ${
+            isDark
+              ? 'bg-[#121a2d] border-white/10 text-slate-100'
+              : 'bg-white border-slate-300 text-slate-800 shadow-xs'
+          }`}
+        >
+          <div>
+            <span className="opacity-65 block text-[10px] uppercase">Output GST Collected</span>
+            <strong className="text-sm text-rose-500 font-mono">
+              {formatCurrency(gstSummary.totalOutputTax)}
+            </strong>
+          </div>
+          <div>
+            <span className="opacity-65 block text-[10px] uppercase">Input GST ITC Credit</span>
+            <strong className="text-sm text-emerald-500 font-mono">
+              {formatCurrency(gstSummary.totalInputItc)}
+            </strong>
+          </div>
+          <div>
+            <span className="opacity-65 block text-[10px] uppercase">CGST + SGST Split (Net)</span>
+            <strong className="text-xs font-mono">
+              ₹{Math.round(gstSummary.outputCgst - gstSummary.inputCgst).toLocaleString('en-IN')} + ₹
+              {Math.round(gstSummary.outputSgst - gstSummary.inputSgst).toLocaleString('en-IN')}
+            </strong>
+          </div>
+          <div>
+            <span className="opacity-65 block text-[10px] uppercase">Net GST Liability / (ITC)</span>
+            <strong
+              className={`text-sm font-mono ${
+                gstSummary.netGstPayable >= 0 ? 'text-amber-500' : 'text-emerald-500'
+              }`}
+            >
+              {formatCurrency(gstSummary.netGstPayable)}
+            </strong>
+          </div>
+        </div>
+      )}
 
       <FieldHelpModal
         isOpen={showHelp}

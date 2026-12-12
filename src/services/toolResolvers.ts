@@ -1,7 +1,24 @@
-import { ErpContext, ChatTableData } from './aiChatbotService';
+import { ErpContext, ChatTableData, TaskType, ERP_SCREENS } from './aiChatbotService';
 import { Vendor, NewOrderBookingRecord } from '../types/erp';
-import { formatCurrency, formatWeight } from '../utils/calculations';
-import { ERP_SCREENS } from './aiChatbotService';
+import { formatCurrency, formatWeight, roundTo } from '../utils/calculations';
+import { resolveRecordBranchId } from '../utils/branchEngine';
+import { extractDateScopeFromQuery, toLocalIsoDate } from './copilotQueryParser';
+import {
+  resolveCalculateBranches,
+  resolveQueryCustomersAndBalances,
+  resolveManageBhishiScheme,
+  resolveGetDigitalLinks,
+  resolveStartTransactionWorkflow,
+} from './copilotDomainResolvers';
+import {
+  resolveBranchScope,
+  resolveCustomerCelebrations,
+  resolveCustomerCount,
+  resolveBhishiDueList,
+  resolveUrdCollectionReport,
+  resolveKaragirPendingOrders,
+  resolveCustomerReceivables,
+} from './copilotV2Resolvers';
 
 export interface AnalyticsSummaryCard {
   id: string;
@@ -14,6 +31,12 @@ export interface AnalyticsSummaryCard {
     label: string;
   };
   colorScheme: 'emerald' | 'blue' | 'amber' | 'purple' | 'rose';
+  navigationAction?: {
+    label?: string;
+    section: string;
+    subView?: string;
+    params?: Record<string, any>;
+  };
 }
 
 export interface DisambiguationOption {
@@ -40,6 +63,11 @@ export interface ToolExecutionResult {
     params?: Record<string, any>;
     screenName: string;
     shortcut: string;
+  };
+  startTask?: {
+    taskType: TaskType;
+    prefilledData?: Record<string, any>;
+    summaryNote?: string;
   };
   quickChips?: { label: string; action: string; payload: any }[];
 }
@@ -302,7 +330,7 @@ export const DEFAULT_ORDERS: NewOrderBookingRecord[] = [
 ];
 
 // ============================================================================
-// RESOLVER 1: query_sales_data
+// RESOLVER 1: query_sales_data (REAL LIVE DB SALES, ITEM BREAKDOWN & TOTAL)
 // ============================================================================
 export function resolveQuerySalesData(
   args: {
@@ -314,188 +342,252 @@ export function resolveQuerySalesData(
     salesman?: string;
     calculations?: string[];
     group_by?: string;
+    raw_query?: string;
   },
   context: ErpContext
 ): ToolExecutionResult {
-  const visits = context.customerVisits || [];
+  const rawQuery = String(args.raw_query || '');
+  const scope = resolveBranchScope(context, rawQuery);
+  const parsedDate = extractDateScopeFromQuery(rawQuery || (args.date_range || 'today'));
 
-  let salesVisits = visits.filter(
-    (v) => v.purpose.toLowerCase().includes('sale') || v.purpose.toLowerCase().includes('purchase') || v.purpose.toLowerCase().includes('bill')
-  );
+  const todayIso = toLocalIsoDate();
+  const yestObj = new Date();
+  yestObj.setDate(yestObj.getDate() - 1);
+  const yesterdayIso = toLocalIsoDate(yestObj);
 
-  if (salesVisits.length === 0) {
-    salesVisits = [
-      {
-        id: 'vis-2',
-        time: '11:15 AM',
-        name: 'Rajesh Sharma',
-        phone: '9820199887',
-        purpose: '🛍️ Counter Sales Purchase',
-        item_details: '22K 916 Royal Peacock Choker (31.3g)',
-        invoice_or_ref: 'INV-2026-104',
-        amount: 241010,
-        payment_mode: 'Split (Cash + UPI)',
-        salesman: 'Sagar Kulkarni (EMP-102)',
-        status: 'Billed & Delivered',
-      },
-      {
-        id: 'vis-4',
-        time: '02:20 PM',
-        name: 'Smt. Ananya Joshi',
-        phone: '9820123456',
-        purpose: '📋 Custom Bridal Order Advance',
-        item_details: '22K Temple Haar (45g) Booking',
-        invoice_or_ref: 'ORD-2026-108',
-        amount: 25000,
-        payment_mode: 'Cash',
-        salesman: 'Amit Verma (EMP-105)',
-        status: 'In Workshop Queue',
-      },
-      {
-        id: 'vis-5',
-        time: '03:40 PM',
-        name: 'Pooja Mehta',
-        phone: '9819033445',
-        purpose: '🔥 Old Gold Exchange & Sale',
-        item_details: 'Old 20K Bangles Exchange (18.5g)',
-        invoice_or_ref: 'INV-2026-106',
-        amount: 115200,
-        payment_mode: 'Old Gold Exchange',
-        salesman: 'Sagar Kulkarni (EMP-102)',
-        status: 'Assay Completed',
-      },
-      {
-        id: 'vis-9',
-        time: '04:50 PM',
-        name: 'Ketan Shah',
-        phone: '9820334455',
-        purpose: '🛍️ Counter Sales Purchase',
-        item_details: '24K Fine Gold Bar (10g)',
-        invoice_or_ref: 'INV-2026-107',
-        amount: 73500,
-        payment_mode: 'UPI (GPay)',
-        salesman: 'Pooja Sharma (EMP-204)',
-        status: 'Billed & Delivered',
-      },
-      {
-        id: 'vis-10',
-        time: '06:15 PM',
-        name: 'Meera Patil',
-        phone: '9819778899',
-        purpose: '🛍️ Counter Sales Purchase',
-        item_details: '92.5 Silver Bridal Payal Set (120g)',
-        invoice_or_ref: 'INV-2026-108',
-        amount: 12800,
-        payment_mode: 'Card (Swipe)',
-        salesman: 'Sagar Kulkarni (EMP-102)',
-        status: 'Billed & Delivered',
-      }
-    ];
+  const rangeMode =
+    args.date_range === 'all'
+      ? 'all'
+      : parsedDate.mode !== 'today'
+        ? parsedDate.mode
+        : args.date_range === 'yesterday'
+          ? 'yesterday'
+          : args.date_range === 'this_week'
+            ? 'this_week'
+            : args.date_range === 'this_month'
+              ? 'this_month'
+              : 'today';
+
+  const periodLabel =
+    args.date_range === 'all'
+      ? 'All Dates'
+      : parsedDate.targetDate && parsedDate.mode === 'specific_date'
+        ? parsedDate.targetDate
+        : rangeMode === 'yesterday'
+          ? `Yesterday (${yesterdayIso})`
+          : rangeMode === 'this_month'
+            ? `This Month (${todayIso.slice(0, 7)})`
+            : rangeMode === 'this_week'
+              ? 'This Week'
+              : `Today (${todayIso})`;
+
+  const matchesPeriod = (dateStr?: string): boolean => {
+    if (rangeMode === 'all') return true;
+    const d = (dateStr || '').slice(0, 10);
+    if (!d) return false;
+    if (rangeMode === 'today') return d === todayIso;
+    if (rangeMode === 'yesterday') return d === yesterdayIso;
+    if (rangeMode === 'specific_date' && parsedDate.targetDate) return d === parsedDate.targetDate;
+    if (rangeMode === 'this_month') return d.startsWith(todayIso.slice(0, 7));
+    if (rangeMode === 'this_week') {
+      const a = new Date(d + 'T00:00:00').getTime();
+      const b = new Date(todayIso + 'T00:00:00').getTime();
+      const diff = Math.round((b - a) / (1000 * 60 * 60 * 24));
+      return diff >= 0 && diff <= 6;
+    }
+    return d === todayIso;
+  };
+
+  interface SoldItemRow {
+    date: string;
+    invoiceNo: string;
+    customerName: string;
+    itemName: string;
+    category: string;
+    qty: number;
+    weightGm: number;
+    amount: number;
+    paymentMode: string;
+    gstAmt: number;
   }
 
-  // Apply filters
+  const rows: SoldItemRow[] = [];
+  const invoiceIdsSeen = new Set<string>();
+  const invoiceNosInPeriod = new Set<string>();
+
+  // 1. Live Sales Invoices (per-item breakdown)
+  (context.salesInvoices || []).forEach((inv) => {
+    const br = inv.branch_id || 'mumbai';
+    if (!scope.branchIds.includes(br)) return;
+    if (!matchesPeriod(inv.invoice_date)) return;
+    invoiceIdsSeen.add(inv.invoice_no);
+    invoiceNosInPeriod.add(inv.invoice_no);
+
+    const payLabel =
+      inv.cash_received > 0 && inv.bank_received > 0
+        ? 'Split'
+        : inv.bank_received > 0
+          ? 'UPI/Bank'
+          : inv.cash_received > 0
+            ? 'Cash'
+            : 'Credit';
+
+    if (inv.items && inv.items.length > 0) {
+      const totalItems = inv.items.length;
+      inv.items.forEach((it, idx) => {
+        const lineAmt = Number(it.total_amt) || (idx === 0 ? Number(inv.taxable_amount) || 0 : 0);
+        const lineGst = roundTo((Number(inv.gst_amt) || 0) / totalItems, 2);
+        rows.push({
+          date: inv.invoice_date.slice(0, 10),
+          invoiceNo: inv.invoice_no,
+          customerName: inv.customer_name,
+          itemName: it.item_name,
+          category: it.category || 'Gold',
+          qty: Number(it.qty) || 1,
+          weightGm: Number(it.net_wt) || 0,
+          amount: roundTo(lineAmt + lineGst, 2),
+          paymentMode: payLabel,
+          gstAmt: lineGst,
+        });
+      });
+    } else {
+      rows.push({
+        date: inv.invoice_date.slice(0, 10),
+        invoiceNo: inv.invoice_no,
+        customerName: inv.customer_name,
+        itemName: 'Jewellery Sale',
+        category: 'Gold',
+        qty: 1,
+        weightGm: 0,
+        amount: Number(inv.total_bill) || 0,
+        paymentMode: payLabel,
+        gstAmt: Number(inv.gst_amt) || 0,
+      });
+    }
+  });
+
+  // 2. Day Book Sales Entries not already recorded in salesInvoices
+  (context.daybook || []).forEach((db) => {
+    const br = resolveRecordBranchId(db, 'mumbai');
+    if (!scope.branchIds.includes(br)) return;
+    const t = (db.invoice_type || '').toLowerCase();
+    const isSale = (t.includes('sales') && !t.includes('return')) || t === 'estimate';
+    if (!isSale || !matchesPeriod(db.date) || invoiceIdsSeen.has(db.invoice_no)) return;
+
+    invoiceNosInPeriod.add(db.invoice_no);
+    const payLabel =
+      db.cash_received > 0 && db.bank_received > 0
+        ? 'Split'
+        : db.bank_received > 0
+          ? 'UPI/Bank'
+          : db.cash_received > 0
+            ? 'Cash'
+            : 'Settled';
+
+    rows.push({
+      date: db.date.slice(0, 10),
+      invoiceNo: db.invoice_no,
+      customerName: db.details?.split('(')[0]?.replace(/^Customer:\s*/i, '').trim() || 'Counter Sale',
+      itemName: db.details || db.invoice_type,
+      category: /silver/i.test(db.details || '') ? 'Silver' : 'Gold',
+      qty: 1,
+      weightGm: 0,
+      amount: Number(db.total_amt) || Number(db.net_amt) || 0,
+      paymentMode: payLabel,
+      gstAmt: 0,
+    });
+  });
+
+  // Apply explicit filters
+  let filtered = rows;
   if (args.category && args.category !== 'All') {
-    salesVisits = salesVisits.filter((s) => s.item_details.toLowerCase().includes(args.category!.toLowerCase()));
+    filtered = filtered.filter((r) => `${r.category} ${r.itemName}`.toLowerCase().includes(args.category!.toLowerCase()));
   }
   if (args.payment_mode && args.payment_mode !== 'All') {
-    salesVisits = salesVisits.filter((s) => s.payment_mode.toLowerCase().includes(args.payment_mode!.toLowerCase()));
+    filtered = filtered.filter((r) => r.paymentMode.toLowerCase().includes(args.payment_mode!.toLowerCase()));
   }
   if (args.min_amount) {
-    salesVisits = salesVisits.filter((s) => s.amount >= args.min_amount!);
+    filtered = filtered.filter((r) => r.amount >= args.min_amount!);
   }
   if (args.max_amount) {
-    salesVisits = salesVisits.filter((s) => s.amount <= args.max_amount!);
-  }
-  if (args.salesman) {
-    salesVisits = salesVisits.filter((s) => s.salesman.toLowerCase().includes(args.salesman!.toLowerCase()));
+    filtered = filtered.filter((r) => r.amount <= args.max_amount!);
   }
 
-  // Calculations & Arithmetic Aggregations
-  const totalRevenue = salesVisits.reduce((sum, v) => sum + v.amount, 0) || 467510;
-  const itemCount = salesVisits.length || 5;
-  const averageOrderValue = Math.round(totalRevenue / (itemCount || 1));
-  const estimatedGrossMargin = Math.round(totalRevenue * 0.142);
-  const totalGst = Math.round(totalRevenue * 0.03);
+  if (filtered.length === 0) {
+    return {
+      toolName: 'query_sales_data',
+      success: true,
+      markdownText: `No sales transactions are recorded for **${periodLabel}** in **${scope.label}** (**₹0.00** across **0** bills).`,
+      summaryCards: [
+        {
+          id: 'sc-zero',
+          title: `Sales (${periodLabel})`,
+          value: '₹0.00',
+          subtext: `0 bills in ${scope.label}`,
+          colorScheme: 'blue',
+          navigationAction: { label: 'Open Sales POS →', section: 'transactions', subView: 'sales_invoice' },
+        },
+      ],
+      quickChips: [
+        { label: '📅 View All Recorded Sales', action: 'query', payload: 'Show all recorded sales invoices' },
+        { label: '🧾 Create New Sales Bill', action: 'query', payload: 'Make a new sales bill' },
+      ],
+    };
+  }
 
-  // Summary Cards
+  const totalRevenue = roundTo(filtered.reduce((s, r) => s + r.amount, 0), 2);
+  const totalQty = filtered.reduce((s, r) => s + r.qty, 0);
+  const uniqueInvoices = new Set(filtered.map((r) => r.invoiceNo)).size;
+  const averageOrderValue = Math.round(totalRevenue / Math.max(1, uniqueInvoices));
+  const totalGst = roundTo(filtered.reduce((s, r) => s + r.gstAmt, 0), 2);
+
   const summaryCards: AnalyticsSummaryCard[] = [
     {
       id: 'sc-1',
-      title: 'Total Gross Sales',
+      title: `Total Sales (${periodLabel})`,
       value: formatCurrency(totalRevenue),
-      subtext: `${itemCount} completed sales transactions`,
-      trend: { direction: 'up', percentage: '+14.8%', label: 'vs yesterday' },
-      colorScheme: 'emerald'
+      subtext: `${uniqueInvoices} bill${uniqueInvoices === 1 ? '' : 's'} • ${totalQty} pc${totalQty === 1 ? '' : 's'} sold in ${scope.label}`,
+      colorScheme: 'emerald',
+      navigationAction: { label: 'Open Day Book →', section: 'accounts', subView: 'day_book' },
     },
     {
       id: 'sc-2',
-      title: 'Average Order Value (AOV)',
+      title: 'Average Bill Value',
       value: formatCurrency(averageOrderValue),
-      subtext: 'Ticket size across categories',
-      trend: { direction: 'up', percentage: '+8.2%', label: 'vs monthly avg' },
-      colorScheme: 'blue'
+      subtext: totalGst > 0 ? `GST Included: ${formatCurrency(totalGst)}` : 'Taxable + Billed Turnover',
+      colorScheme: 'blue',
     },
-    {
-      id: 'sc-3',
-      title: 'Gross Margin (Est.)',
-      value: formatCurrency(estimatedGrossMargin),
-      subtext: '14.2% Making & Metal Spread',
-      trend: { direction: 'up', percentage: '+11.5%', label: 'profitable spread' },
-      colorScheme: 'amber'
-    },
-    {
-      id: 'sc-4',
-      title: 'GST 3% Computed',
-      value: formatCurrency(totalGst),
-      subtext: 'CGST 1.5% + SGST 1.5%',
-      colorScheme: 'purple'
-    }
   ];
 
-  // Tabular Data Grid
-  const tableRows = salesVisits.map((v) => ({
-    time: v.time,
-    invoice_no: v.invoice_or_ref,
-    customer_name: v.name,
-    item: v.item_details,
-    payment_mode: v.payment_mode,
-    salesman: v.salesman.split(' ')[0],
-    amount: formatCurrency(v.amount),
-  }));
-
   const tableData: ChatTableData = {
-    title: `Sales Breakdown Report (${args.date_range ? args.date_range.toUpperCase() : "TODAY'S TURNOVER"})`,
-    subtitle: `${itemCount} Invoices • Net Revenue: ${formatCurrency(totalRevenue)}`,
+    title: `Sales Breakdown (${periodLabel} • ${scope.label})`,
+    subtitle: `${uniqueInvoices} Invoice${uniqueInvoices === 1 ? '' : 's'} • ${totalQty} pcs • Total ${formatCurrency(totalRevenue)}`,
     columns: [
-      { key: 'time', label: 'Time', align: 'left' },
       { key: 'invoice_no', label: 'Invoice #', align: 'left' },
+      { key: 'item', label: 'Sold Item', align: 'left' },
       { key: 'customer_name', label: 'Customer', align: 'left' },
-      { key: 'item', label: 'Item & Purity', align: 'left' },
-      { key: 'payment_mode', label: 'Payment Mode', align: 'center', format: 'badge' },
-      { key: 'salesman', label: 'Staff', align: 'left' },
-      { key: 'amount', label: 'Gross Amount', align: 'right', format: 'currency' },
+      { key: 'qty', label: 'Qty', align: 'center', format: 'number' },
+      { key: 'amount', label: 'Amount (₹)', align: 'right', format: 'currency' },
     ],
-    rows: tableRows,
+    rows: filtered.map((r) => ({
+      invoice_no: r.invoiceNo,
+      item: r.weightGm > 0 ? `${r.itemName} (${formatWeight(r.weightGm)})` : r.itemName,
+      customer_name: r.customerName,
+      qty: r.qty,
+      amount: formatCurrency(r.amount),
+    })),
     footerSummary: {
-      customer_name: 'Total Turnover:',
+      customer_name: `Total (${totalQty} pcs):`,
       amount: formatCurrency(totalRevenue),
     },
     navigationAction: {
       label: 'Open Day Book (F10)',
       section: 'accounts',
-      subView: 'day_book'
-    }
+      subView: 'day_book',
+    },
   };
 
-  const markdownText = `### 📊 Sales & Revenue Analytics Summary
-We evaluated your showroom sales transactions for **${args.date_range || 'today'}**:
-
-- **Total Revenue Realized:** **${formatCurrency(totalRevenue)}** across **${itemCount} transactions**.
-- **Average Ticket Size (AOV):** **${formatCurrency(averageOrderValue)}** per customer.
-- **Estimated Gross Margin:** **${formatCurrency(estimatedGrossMargin)}** (*14.2% making & purity spread*).
-- **Applicable GST (3%):** **${formatCurrency(totalGst)}** reconciled.
-
-*Below is the detailed transaction breakdown:*`;
+  const markdownText = `📊 **Sales for ${periodLabel} (${scope.label}):** Total **${formatCurrency(totalRevenue)}** across **${uniqueInvoices}** invoice${uniqueInvoices === 1 ? '' : 's'} (**${totalQty}** item${totalQty === 1 ? '' : 's'} sold).`;
 
   return {
     toolName: 'query_sales_data',
@@ -504,10 +596,9 @@ We evaluated your showroom sales transactions for **${args.date_range || 'today'
     summaryCards,
     tableData,
     quickChips: [
-      { label: '💰 Open Sales POS (F4)', action: 'navigate', payload: { section: 'transactions', subView: 'sales_invoice' } },
-      { label: '💵 Day Book Register (F10)', action: 'navigate', payload: { section: 'accounts', subView: 'day_book' } },
-      { label: '📦 Check Stock Inventory', action: 'query', payload: 'What is our total gold stock?' },
-    ]
+      { label: '🧾 Create New Sales Bill', action: 'query', payload: 'Make a new sales bill' },
+      { label: '🔥 Check URD Collections', action: 'query', payload: 'Show today gathered URD' },
+    ],
   };
 }
 
@@ -873,6 +964,28 @@ export function executeToolCall(
       return resolveLookupOrder(args as any, context);
     case 'navigate_ui':
       return resolveNavigateUi(args as any, context);
+    case 'calculate_branches':
+      return resolveCalculateBranches(args, context);
+    case 'query_customers_and_balances':
+      return resolveQueryCustomersAndBalances(args, context);
+    case 'manage_bhishi_scheme':
+      return resolveManageBhishiScheme(args, context);
+    case 'get_digital_links':
+      return resolveGetDigitalLinks(args, context);
+    case 'start_transaction_workflow':
+      return resolveStartTransactionWorkflow(args, context);
+    case 'query_customer_celebrations':
+      return resolveCustomerCelebrations(args, context);
+    case 'query_customer_count':
+      return resolveCustomerCount(args, context);
+    case 'query_bhishi_due':
+      return resolveBhishiDueList(args, context);
+    case 'query_urd_collections':
+      return resolveUrdCollectionReport(args, context);
+    case 'query_karagir_pending_orders':
+      return resolveKaragirPendingOrders(args, context);
+    case 'query_customer_receivables':
+      return resolveCustomerReceivables(args, context);
     default:
       return {
         toolName,

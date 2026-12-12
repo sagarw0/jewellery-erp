@@ -84,6 +84,15 @@ export const SubNavbar: React.FC<SubNavbarProps> = ({
         onClick: () => setMasterSubView('account_master'),
       },
       {
+        id: 'customer_master',
+        label: 'Customer Master',
+        hotkey: 'Alt+C',
+        icon: UserCheck,
+        isActive: masterSubView === 'customer_master',
+        allowedRoles: ['Owner', 'Manager', 'Cashier'],
+        onClick: () => setMasterSubView('customer_master'),
+      },
+      {
         id: 'vendor_master',
         label: 'Vendor Master',
         hotkey: 'F1',

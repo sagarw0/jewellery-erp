@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 600">
+  <defs>
+    <radialGradient id="bg" cx="50%" cy="40%" r="65%">
+      <stop offset="0%" stop-color="#36091e"/>
+      <stop offset="100%" stop-color="#0c0206"/>
+    </radialGradient>
+    <linearGradient id="gold" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#fff2b3"/>
+      <stop offset="45%" stop-color="#eab53e"/>
+      <stop offset="100%" stop-color="#9e620a"/>
+    </linearGradient>
+  </defs>
+  <rect width="600" height="600" fill="url(#bg)"/>
+  <ellipse cx="300" cy="485" rx="170" ry="26" fill="#000" opacity="0.5"/>
+  <!-- Black Beads + Gold Strands -->
+  <path d="M 165 105 Q 300 410 435 105" fill="none" stroke="#18181b" stroke-width="10" stroke-dasharray="8 6"/>
+  <path d="M 165 105 Q 300 410 435 105" fill="none" stroke="url(#gold)" stroke-width="5" stroke-dasharray="5 9" stroke-dashoffset="4"/>
+  <!-- Twin Vati Gold & Floral Pendant -->
+  <g transform="translate(300,340)">
+    <polygon points="0,-55 24,-22 0,10 -24,-22" fill="url(#gold)" stroke="#6f4104" stroke-width="2.5"/>
+    <circle cx="0" cy="-22" r="9" fill="#9f1239" stroke="#fff3c4" stroke-width="2"/>
+    <circle cx="-38" cy="22" r="28" fill="url(#gold)" stroke="#6f4104" stroke-width="3"/>
+    <circle cx="38" cy="22" r="28" fill="url(#gold)" stroke="#6f4104" stroke-width="3"/>
+    <circle cx="-38" cy="22" r="9" fill="#b91c50"/>
+    <circle cx="38" cy="22" r="9" fill="#b91c50"/>
+    <circle cx="0" cy="48" r="14" fill="url(#gold)" stroke="#6f4104" stroke-width="2"/>
+    <circle cx="0" cy="74" r="6" fill="#fff2b3"/>
+  </g>
+</svg>

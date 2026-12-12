@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react';
+import { createPortal } from 'react-dom';
 import {
   Sparkles,
   Bot,
@@ -38,6 +39,7 @@ import {
   Check,
   Building2,
   Package,
+  Copy,
 } from 'lucide-react';
 import {
   TaskType,
@@ -51,10 +53,12 @@ import {
 } from '../../services/aiChatbotService';
 import {
   AccountMaster,
+  CustomerRecord,
   NewOrderBookingRecord,
   RefineryRecord,
   PurchaseRecord,
   DayBookEntry,
+  SalesInvoiceRecord,
   SundryDebtorRow,
   StockItem,
 } from '../../types/erp';
@@ -73,8 +77,11 @@ interface AiAssistantModalProps {
   onSaveAccount: (account: AccountMaster) => void;
   onSaveRefinery: (record: RefineryRecord) => void;
   onAddItemToStock: (item: StockItem) => void;
+  onSaveSale?: (sale: SalesInvoiceRecord) => void;
+  onSaveCustomer?: (customer: CustomerRecord) => void;
   onAddDayBookEntry?: (entry: DayBookEntry) => void;
-  onNavigate: (section: string, subView?: string) => void;
+  onOpenDigitalLink?: (url: string) => void;
+  onNavigate: (section: string, subView?: string, params?: Record<string, any>) => void;
 }
 
 export const AiAssistantModal: React.FC<AiAssistantModalProps> = ({
@@ -86,7 +93,10 @@ export const AiAssistantModal: React.FC<AiAssistantModalProps> = ({
   onSaveAccount,
   onSaveRefinery,
   onAddItemToStock,
+  onSaveSale,
+  onSaveCustomer,
   onAddDayBookEntry,
+  onOpenDigitalLink,
   onNavigate,
 }) => {
   const { currentTheme, isDark } = useTheme();
@@ -109,6 +119,7 @@ export const AiAssistantModal: React.FC<AiAssistantModalProps> = ({
   // Active step input buffer
   const [stepInputValue, setStepInputValue] = useState<any>('');
   const [stepError, setStepError] = useState<string | null>(null);
+  const [copiedUrl, setCopiedUrl] = useState<string | null>(null);
 
   // Chat message history
   const [messages, setMessages] = useState<ChatMessage[]>(() => [
@@ -117,21 +128,20 @@ export const AiAssistantModal: React.FC<AiAssistantModalProps> = ({
       sender: 'bot',
       language: 'en',
       text: `👋 Welcome to **Swarna AI ERP Copilot**!
-Powered by **LLM Function Calling & Semantic Intent Recognition**.
-
-Ask any full-sentence query or command:
-- 📊 *"What were our total sales and average order values today?"*
-- 🏢 *"Find supplier Rajesh"* or *"Check balance for Mahalaxmi Silver"*
-- 📋 *"Where is order ORD-2026-108 and what is the delivery date?"*
-- 🚀 *"Take me to Sales POS"* or *"Open Day Book"*`,
+I can compute cross-branch & customer math, check all ERP counts/balances, manage Bhishi orders, share Digital Stock links, and guide Sales/Order billing step-by-step:
+- 🏢 *"Compare Mumbai vs Pune stock and collections"*
+- 🧮 *"Count all customers, orders, stock and show all balances"*
+- 🪙 *"Show Bhishi members and book order from Bhishi for Sunita"*
+- 🔗 *"Give digital stock link for Floral Bangle"*
+- 🧾 *"Make a sales bill"* or *"Sell 22K bangle 12.4g to Rajesh Sharma"*`,
       timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
       quickChips: [
-        { label: '📊 Today’s Sales Turnover', action: 'query', payload: 'What were our total sales today?' },
-        { label: '🏢 Find Supplier Rajesh', action: 'query', payload: 'Find supplier Rajesh' },
-        { label: '📋 Track Order ORD-2026-108', action: 'query', payload: 'Track order ORD-2026-108' },
-        { label: '🚀 Open Sales POS (F4)', action: 'navigate', payload: { section: 'transactions', subView: 'sales_invoice' } },
-        { label: '🛒 Open Purchase (F5)', action: 'navigate', payload: { section: 'transactions', subView: 'purchase' } },
-        { label: '💵 Open Day Book (F10)', action: 'navigate', payload: { section: 'accounts', subView: 'day_book' } },
+        { label: '🏢 Mumbai vs Pune', action: 'query', payload: 'Compare Mumbai vs Pune stock and collections' },
+        { label: '🧮 All Counts & Balances', action: 'query', payload: 'Count all customers, orders, stock and show all balances' },
+        { label: '🪙 Bhishi Balances & Order', action: 'query', payload: 'Show Bhishi scheme members and matured balances' },
+        { label: '🔗 Digital Stock Links', action: 'query', payload: 'Give digital stock link for Floral Bangle' },
+        { label: '🧾 Start Sales Q&A', action: 'query', payload: 'Make a new sales bill' },
+        { label: '📊 Today’s Sales', action: 'query', payload: 'What were our total sales today?' },
       ],
     },
   ]);
@@ -276,53 +286,85 @@ Ask any full-sentence query or command:
     return () => recognition.stop();
   }, [isListening, selectedLanguage]);
 
-  // Handle start of a task workflow
-  const startWorkflow = (taskType: TaskType) => {
+  const isStepSatisfied = (step: WorkflowStep, data: Record<string, any>): boolean => {
+    const val = data[step.field];
+    if (val === undefined || val === null || val === '') return false;
+    if (step.validate) {
+      return step.validate(val, data).valid;
+    }
+    return true;
+  };
+
+  const findNextMissingStepIndex = (
+    steps: WorkflowStep[],
+    fromIdx: number,
+    data: Record<string, any>
+  ): number => {
+    for (let i = fromIdx; i < steps.length; i++) {
+      if (!isStepSatisfied(steps[i], data)) return i;
+    }
+    return -1;
+  };
+
+  // Handle start of a task workflow (supports partial or full slot-filling from NL prompt)
+  const startWorkflow = (
+    taskType: TaskType,
+    prefilledData?: Record<string, any>,
+    suppressIntroMsg = false
+  ) => {
     const workflow = TASK_WORKFLOWS[taskType];
     if (!workflow) return;
 
-    const firstStep = workflow.steps[0];
+    const initialCollected: Record<string, any> = { ...(prefilledData || {}) };
+    const nextMissingIdx = findNextMissingStepIndex(workflow.steps, 0, initialCollected);
+    const startIdx = nextMissingIdx >= 0 ? nextMissingIdx : Math.max(0, workflow.steps.length - 1);
+    const firstStep = workflow.steps[startIdx];
+
     let initialDef: string | number = '';
-    if (typeof firstStep.defaultValue === 'function') {
-      initialDef = firstStep.defaultValue({}, context);
+    if (initialCollected[firstStep.field] !== undefined && initialCollected[firstStep.field] !== '') {
+      initialDef = initialCollected[firstStep.field];
+    } else if (typeof firstStep.defaultValue === 'function') {
+      initialDef = firstStep.defaultValue(initialCollected, context);
     } else if (firstStep.defaultValue !== undefined) {
       initialDef = firstStep.defaultValue;
     }
 
     setActiveTask({
       taskType,
-      stepIndex: 0,
-      collectedData: {},
+      stepIndex: startIdx,
+      collectedData: initialCollected,
     });
     setStepInputValue(initialDef);
     setStepError(null);
 
-    const isMr = selectedLanguage === 'mr';
-    const isHi = selectedLanguage === 'hi';
-    const startMsg = isMr
-      ? `**${workflow.name}** सुरू करत आहे (${workflow.steps.length} टप्पे).\nमी तुम्हाला १-१ प्रश्न विचारत आहे:`
-      : isHi
-      ? `**${workflow.name}** शुरू कर रहे हैं (${workflow.steps.length} चरण)।\nकृपया १-१ सवाल का जवाब दें:`
-      : `Starting **${workflow.name}** (${workflow.steps.length} steps).\nI will ask you 1 question at a time:`;
+    if (!suppressIntroMsg) {
+      const isMr = selectedLanguage === 'mr';
+      const isHi = selectedLanguage === 'hi';
+      const startMsg = isMr
+        ? `**${workflow.name}** सुरू करत आहे (${workflow.steps.length} टप्पे).\nमी तुम्हाला १-१ प्रश्न विचारत आहे:`
+        : isHi
+          ? `**${workflow.name}** शुरू कर रहे हैं (${workflow.steps.length} चरण)।\nकृपया १-१ सवाल का जवाब दें:`
+          : `Starting **${workflow.name}** (${workflow.steps.length} steps).\nI will ask you 1 question at a time:`;
 
-    setMessages((prev) => [
-      ...prev,
-      {
-        id: `msg-${Date.now()}`,
-        sender: 'bot',
-        language: isMr ? 'mr' : isHi ? 'hi' : 'en',
-        text: startMsg,
-        timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-      },
-    ]);
+      setMessages((prev) => [
+        ...prev,
+        {
+          id: `msg-${Date.now()}`,
+          sender: 'bot',
+          language: isMr ? 'mr' : isHi ? 'hi' : 'en',
+          text: startMsg,
+          timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+        },
+      ]);
 
-    if (autoSpeakAudio) {
-      speakText(startMsg, isMr ? 'mr' : isHi ? 'hi' : 'en');
+      if (autoSpeakAudio) {
+        speakText(startMsg, isMr ? 'mr' : isHi ? 'hi' : 'en');
+      }
     }
   };
 
   // Submit current step in active task
-  const handleStepSubmit = (customVal?: any) => {
+  const handleStepSubmit = (customVal?: any, extraPatch?: Record<string, any>) => {
     if (!activeTask) return;
     const workflow = TASK_WORKFLOWS[activeTask.taskType];
     const currentStep = workflow.steps[activeTask.stepIndex];
@@ -338,13 +380,21 @@ Ask any full-sentence query or command:
     }
 
     // Compute derived fields if any
-    let updatedData = { ...activeTask.collectedData, [currentStep.field]: val };
+    let updatedData = {
+      ...activeTask.collectedData,
+      ...(extraPatch || {}),
+      [currentStep.field]: val,
+    };
     if (currentStep.computeDerived) {
       const derived = currentStep.computeDerived(val, updatedData, context);
       updatedData = { ...updatedData, ...derived };
     }
 
-    const nextIndex = activeTask.stepIndex + 1;
+    const remainingIdx = findNextMissingStepIndex(
+      workflow.steps,
+      activeTask.stepIndex + 1,
+      updatedData
+    );
 
     // Log user answer in message feed
     setMessages((prev) => [
@@ -352,20 +402,20 @@ Ask any full-sentence query or command:
       {
         id: `user-step-${Date.now()}`,
         sender: 'user',
-        text: `${currentStep.question}\n**उत्तर / Answer:** ${val}`,
+        text: `${currentStep.question}\n**Answer:** ${val}`,
         timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
       },
     ]);
 
-    if (nextIndex < workflow.steps.length) {
-      // Proceed to next step
+    if (remainingIdx >= 0) {
+      // Proceed to next missing step (automatically skipping pre-filled fields!)
       setActiveTask({
         taskType: activeTask.taskType,
-        stepIndex: nextIndex,
+        stepIndex: remainingIdx,
         collectedData: updatedData,
       });
     } else {
-      // All steps completed! Execute the task
+      // All steps completed! Execute the real transaction in App state
       setActiveTask(null);
       const executionResult = engine.executeTask(
         activeTask.taskType,
@@ -376,6 +426,8 @@ Ask any full-sentence query or command:
           onSaveAccount,
           onSaveRefinery,
           onAddItemToStock,
+          onSaveSale,
+          onSaveCustomer,
           onAddDayBookEntry,
         }
       );
@@ -389,16 +441,16 @@ Ask any full-sentence query or command:
           timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
           cardData: executionResult.cardData,
           quickChips: [
-            { label: '🛒 New Purchase', action: 'start_task', payload: 'purchase_inward' },
-            { label: '🏷️ Barcode Tag', action: 'start_task', payload: 'barcode_generate' },
-            { label: '💰 Sales POS', action: 'start_task', payload: 'sales_invoice' },
-            { label: '📦 Check Stock', action: 'query', payload: 'What is our total gold stock?' },
+            { label: '💰 New Sales Bill', action: 'start_task', payload: 'sales_invoice' },
+            { label: '📋 Book Order', action: 'start_task', payload: 'order_booking' },
+            { label: '🪙 Enroll Bhishi', action: 'start_task', payload: 'bhishi_enroll' },
+            { label: '🧮 All Counts & Balances', action: 'query', payload: 'Count all entities and show all balances' },
           ],
         },
       ]);
 
       if (autoSpeakAudio) {
-        speakText(executionResult.message, 'mr');
+        speakText(executionResult.message, selectedLanguage === 'mr' ? 'mr' : 'en');
       }
     }
   };
@@ -487,6 +539,10 @@ Ask any full-sentence query or command:
 
       setMessages((prev) => [...prev, botMsg]);
 
+      if (result.startTask) {
+        startWorkflow(result.startTask.taskType, result.startTask.prefilledData, true);
+      }
+
       if (autoSpeakAudio) {
         speakText(result.text, selectedLanguage === 'auto' ? 'en' : selectedLanguage);
       }
@@ -514,11 +570,117 @@ Ask any full-sentence query or command:
     handleProcessInput(textToSend);
   };
 
+  const handleCopyUrl = (url: string) => {
+    try {
+      navigator.clipboard?.writeText(url);
+      setCopiedUrl(url);
+      setTimeout(() => setCopiedUrl((cur) => (cur === url ? null : cur)), 1800);
+    } catch { }
+  };
+
+  const handleLinkClick = (url: string) => {
+    if ((url.includes('catalogue=') || url.includes('namabh_item=')) && onOpenDigitalLink) {
+      onOpenDigitalLink(url);
+      return;
+    }
+    window.open(url, '_blank', 'noopener,noreferrer');
+  };
+
+  const handleCardAction = (actionId: string) => {
+    const map: Record<string, { section: string; subView?: string }> = {
+      nav_sales: { section: 'transactions', subView: 'sales_invoice' },
+      nav_purchase: { section: 'transactions', subView: 'purchase' },
+      nav_orders: { section: 'transactions', subView: 'new_order' },
+      nav_refinery: { section: 'transactions', subView: 'refinery_in' },
+      nav_daybook: { section: 'accounts', subView: 'day_book' },
+      nav_account_master: { section: 'masters', subView: 'account_master' },
+      nav_barcode: { section: 'stock', subView: 'barcode' },
+      nav_stock: { section: 'stock', subView: 'stock_report' },
+      nav_gold_scheme: { section: 'gold_scheme' },
+    };
+    const dest = map[actionId];
+    if (dest) onNavigate(dest.section, dest.subView);
+  };
+
+  const renderInlineTokens = (line: string, msgKey: string) => {
+    const tokenRegex = /(\[[^\]]+\]\([^\)]+\)|\*\*[^\*]+\*\*|`[^`]+`|https?:\/\/[^\s)]+)/g;
+    const parts = line.split(tokenRegex);
+    return parts.map((part, idx) => {
+      if (!part) return null;
+      const mdLink = part.match(/^\[([^\]]+)\]\(([^\)]+)\)$/);
+      if (mdLink) {
+        const [, label, url] = mdLink;
+        return (
+          <span key={`${msgKey}-tok-${idx}`} className="inline-flex items-center gap-1 mx-0.5 align-middle">
+            <button
+              type="button"
+              onClick={() => handleLinkClick(url)}
+              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-blue-600/15 hover:bg-blue-600/25 border border-blue-500/35 text-blue-700 font-semibold text-[11px] cursor-pointer underline-offset-2 hover:underline"
+              title={url}
+            >
+              <span>{label}</span>
+              <ExternalLink className="w-2.5 h-2.5 shrink-0" />
+            </button>
+            <button
+              type="button"
+              onClick={() => handleCopyUrl(url)}
+              className="px-1.5 py-0.5 rounded bg-slate-200/75 hover:bg-slate-300 text-slate-700 text-[9.5px] font-mono cursor-pointer inline-flex items-center gap-0.5"
+              title="Copy exact link"
+            >
+              {copiedUrl === url ? <Check className="w-2.5 h-2.5 text-emerald-600" /> : <Copy className="w-2.5 h-2.5" />}
+            </button>
+          </span>
+        );
+      }
+      if (/^https?:\/\//.test(part)) {
+        return (
+          <span key={`${msgKey}-tok-${idx}`} className="inline-flex items-center gap-1 mx-0.5">
+            <button
+              type="button"
+              onClick={() => handleLinkClick(part)}
+              className="text-blue-600 hover:underline font-mono text-[11px] cursor-pointer break-all text-left"
+            >
+              {part}
+            </button>
+            <button
+              type="button"
+              onClick={() => handleCopyUrl(part)}
+              className="px-1 py-0.5 rounded bg-slate-200/75 text-slate-700 text-[9px] cursor-pointer"
+              title="Copy link"
+            >
+              {copiedUrl === part ? '✓' : 'Copy'}
+            </button>
+          </span>
+        );
+      }
+      if (part.startsWith('**') && part.endsWith('**') && part.length > 4) {
+        return (
+          <strong key={`${msgKey}-tok-${idx}`} className="font-bold">
+            {part.slice(2, -2)}
+          </strong>
+        );
+      }
+      if (part.startsWith('`') && part.endsWith('`') && part.length > 2) {
+        return (
+          <code
+            key={`${msgKey}-tok-${idx}`}
+            className={`px-1 py-0.2 rounded text-[11px] font-mono ${
+              isDark ? 'bg-white/15 text-amber-200' : 'bg-slate-200/80 text-slate-800'
+            }`}
+          >
+            {part.slice(1, -1)}
+          </code>
+        );
+      }
+      return <React.Fragment key={`${msgKey}-tok-${idx}`}>{part}</React.Fragment>;
+    });
+  };
+
   // Quick Action Chip Click
   const handleChipClick = (chip: { label: string; action: string; payload?: any }) => {
     if (chip.action === 'start_task' && chip.payload) {
       startWorkflow(chip.payload as TaskType);
-    } else if (chip.action === 'query' && chip.payload) {
+    } else if ((chip.action === 'query' || chip.action === 'send_query') && chip.payload) {
       handleProcessInput(chip.payload);
     } else if (chip.action === 'navigate' && chip.payload) {
       onNavigate(chip.payload.section, chip.payload.subView);
@@ -538,10 +700,10 @@ Ask any full-sentence query or command:
         : currentStep.question)
     : '';
 
-  // Minimized Floating Pill Bar Dock
+  // Minimized Floating Pill Bar Dock (Portaled above Navbar z-[65])
   if (isMinimized) {
-    return (
-      <div className="fixed bottom-4 right-4 z-50 pointer-events-auto select-none transition-all duration-300 animate-in fade-in slide-in-from-bottom-3">
+    return createPortal(
+      <div className="fixed bottom-4 right-4 z-[95] pointer-events-auto select-none transition-all duration-300 animate-in fade-in slide-in-from-bottom-3">
         <div
           className={`flex items-center space-x-3 px-4 py-2.5 rounded-2xl shadow-2xl border backdrop-blur-xl transition-all ${
             'bg-white border-slate-300 text-slate-800 shadow-xs'
@@ -554,7 +716,7 @@ Ask any full-sentence query or command:
           >
             <div className="relative p-2 rounded-xl bg-gradient-to-tr from-amber-400 to-amber-600 text-slate-950 font-bold shadow-xs">
               <Sparkles className="w-4 h-4" />
-              <span className="absolute -top-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-emerald-500 ring-2 ring-white dark:ring-slate-900 animate-pulse" />
+              <span className={`absolute -top-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-emerald-500 ring-2 animate-pulse ${isDark ? 'ring-slate-900' : 'ring-white'}`} />
             </div>
             <div>
               <div className="flex items-center space-x-1.5">
@@ -592,12 +754,13 @@ Ask any full-sentence query or command:
             </button>
           </div>
         </div>
-      </div>
+      </div>,
+      document.body
     );
   }
 
-  return (
-    <div className="fixed inset-0 z-50 flex flex-col justify-end items-end p-2 sm:p-4 md:p-5 pointer-events-none overflow-hidden select-none">
+  return createPortal(
+    <div className="fixed inset-0 z-[95] flex flex-col justify-end items-end p-2 sm:p-4 pointer-events-none overflow-hidden select-none">
       {/* Universal Backdrop overlay */}
       <div
         className="fixed inset-0 bg-black/35 backdrop-blur-xs pointer-events-auto transition-opacity"
@@ -612,8 +775,8 @@ Ask any full-sentence query or command:
       <div
         className={`pointer-events-auto flex flex-col rounded-2xl sm:rounded-3xl shadow-2xl border transition-all duration-300 overflow-hidden relative z-10 ${
           isExpanded
-            ? 'w-full sm:w-[840px] md:w-[960px] lg:w-[1080px] max-w-[calc(100vw-1rem)] sm:max-w-[calc(100vw-2rem)] h-[min(780px,calc(100dvh-2.5rem))] max-h-[calc(100dvh-1.5rem)]'
-            : 'w-full sm:w-[540px] md:w-[600px] max-w-[calc(100vw-1rem)] sm:max-w-[calc(100vw-2rem)] h-[min(660px,calc(100dvh-2.5rem))] max-h-[calc(100dvh-1.5rem)]'
+            ? 'w-full sm:w-[840px] md:w-[960px] lg:w-[1080px] max-w-[calc(100vw-1rem)] sm:max-w-[calc(100vw-2rem)] h-[min(760px,calc(100dvh-2rem))] max-h-[calc(100dvh-1rem)]'
+            : 'w-full sm:w-[540px] md:w-[600px] max-w-[calc(100vw-1rem)] sm:max-w-[calc(100vw-2rem)] h-[min(640px,calc(100dvh-2rem))] max-h-[calc(100dvh-1rem)]'
         } ${
           'bg-white border-slate-300 text-slate-800 shadow-xs'
         }`}
@@ -759,20 +922,74 @@ Ask any full-sentence query or command:
                     <div className="inline-flex items-center space-x-1.5 px-2.5 py-0.5 mb-2 rounded-full bg-blue-500/15 border border-blue-400/30 text-blue-700 text-blue-700 text-[10px] font-mono font-bold">
                       <Zap className="w-3 h-3 text-amber-500" />
                       <span>LLM Tool Executed:</span>
-                      <span className="font-bold text-blue-900 dark:text-blue-100">
+                      <span className={`font-bold ${isDark ? 'text-blue-200' : 'text-blue-900'}`}>
                         {msg.toolCallExecuted.toolName}()
                       </span>
                     </div>
                   )}
 
-                  {/* Markdown / Response Text */}
-                  <div className="space-y-1.5 whitespace-pre-line leading-relaxed">
-                    {msg.text}
+                  {/* Markdown / Response Text with Interactive Digital & Portal Links */}
+                  <div className="space-y-1 leading-relaxed">
+                    {msg.text.split('\n').map((line, lIdx) => (
+                      <div key={`${msg.id}-ln-${lIdx}`} className={line.trim() === '' ? 'h-1.5' : ''}>
+                        {renderInlineTokens(line, `${msg.id}-${lIdx}`)}
+                      </div>
+                    ))}
                   </div>
+
+                  {/* Execution Receipt Card */}
+                  {msg.cardData && (
+                    <div
+                      className={`my-2.5 p-3 rounded-2xl border shadow-2xs ${
+                        isDark
+                          ? 'bg-emerald-950/35 border-emerald-500/35 text-slate-100'
+                          : 'bg-emerald-50/90 border-emerald-200 text-slate-900'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2 pb-2 mb-2 border-b border-emerald-500/20">
+                        <div className="flex items-center gap-1.5">
+                          <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                          <span className="font-bold text-xs">{msg.cardData.title}</span>
+                        </div>
+                      </div>
+                      <div className="grid grid-cols-2 gap-x-3 gap-y-1 text-[11px]">
+                        {Object.entries(msg.cardData.details || {}).map(([k, v]) => (
+                          <div key={k} className="flex flex-col py-0.5">
+                            <span className={`text-[9.5px] uppercase tracking-wide ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
+                              {k}
+                            </span>
+                            <span className="font-bold truncate" title={String(v)}>
+                              {String(v)}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                      {msg.cardData.actions && msg.cardData.actions.length > 0 && (
+                        <div className="flex flex-wrap gap-1.5 mt-2.5 pt-2 border-t border-emerald-500/20">
+                          {msg.cardData.actions.map((act) => (
+                            <button
+                              key={act.actionId}
+                              type="button"
+                              onClick={() => handleCardAction(act.actionId)}
+                              className={`px-2.5 py-1 rounded-lg text-[10.5px] font-bold cursor-pointer transition-all ${
+                                act.primary
+                                  ? 'bg-emerald-600 hover:bg-emerald-700 text-white'
+                                  : isDark
+                                    ? 'bg-white/10 hover:bg-white/20 text-slate-200'
+                                    : 'bg-white hover:bg-emerald-100 text-emerald-900 border border-emerald-300'
+                              }`}
+                            >
+                              {act.label}
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  )}
 
                   {/* Analytics Summary Cards */}
                   {msg.summaryCards && msg.summaryCards.length > 0 && (
-                    <AiAnalyticsCards cards={msg.summaryCards} />
+                    <AiAnalyticsCards cards={msg.summaryCards} onNavigate={onNavigate} />
                   )}
 
                   {/* Interactive Dynamic Data Grid */}
@@ -782,8 +999,8 @@ Ask any full-sentence query or command:
 
                   {/* Disambiguation Choice Chips */}
                   {msg.isDisambiguation && msg.disambiguationOptions && msg.disambiguationOptions.length > 0 && (
-                    <div className="my-3 p-3 rounded-2xl border border-amber-300/80 bg-amber-50/70   space-y-2">
-                      <span className="text-[11px] font-bold text-amber-950 dark:text-amber-200 block">
+                    <div className="my-3 p-3 rounded-2xl border border-amber-300/80 bg-amber-50/70 space-y-2">
+                      <span className={`text-[11px] font-bold block ${isDark ? 'text-amber-200' : 'text-amber-950'}`}>
                         {msg.disambiguationPrompt || 'Multiple records found. Please choose an option:'}
                       </span>
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
@@ -791,7 +1008,11 @@ Ask any full-sentence query or command:
                           <button
                             key={opt.id}
                             onClick={() => handleProcessInput(opt.payload)}
-                            className="p-2.5 rounded-xl border border-amber-200 bg-white hover:bg-amber-100/80  dark:hover:bg-white/20 text-left transition-all cursor-pointer shadow-2xs group flex flex-col justify-between"
+                            className={`p-2.5 rounded-xl border text-left transition-all cursor-pointer shadow-2xs group flex flex-col justify-between ${
+                              isDark
+                                ? 'border-amber-500/30 bg-slate-800 hover:bg-white/15'
+                                : 'border-amber-200 bg-white hover:bg-amber-100/80'
+                            }`}
                           >
                             <div className="flex items-center justify-between">
                               <span className="font-bold text-xs text-slate-900 text-slate-900 group-hover:text-blue-600">
@@ -871,7 +1092,7 @@ Ask any full-sentence query or command:
 
           {/* Thinking / Tool Evaluation Loading Indicator */}
           {isThinking && (
-            <div className="flex items-center space-x-2.5 p-3 rounded-2xl bg-blue-500/10 border border-blue-400/30 text-blue-900 dark:text-blue-200 max-w-sm animate-pulse">
+            <div className={`flex items-center space-x-2.5 p-3 rounded-2xl bg-blue-500/10 border border-blue-400/30 max-w-sm animate-pulse ${isDark ? 'text-blue-200' : 'text-blue-900'}`}>
               <Bot className="w-4 h-4 text-blue-600 animate-spin" />
               <div className="text-xs">
                 <span className="font-bold block">Evaluating Intent & Function Tools...</span>
@@ -921,17 +1142,99 @@ Ask any full-sentence query or command:
                 </div>
               </div>
 
+              {/* Captured Partial / Pre-filled Slots */}
+              {Object.entries(activeTask.collectedData).filter(([k, v]) => k !== 'stock_id' && v !== undefined && v !== '').length > 0 && (
+                <div className="flex flex-wrap gap-1 mb-2.5 pb-2 border-b border-amber-200/50">
+                  <span className="text-[9.5px] uppercase font-bold text-emerald-700 mr-1 self-center">Captured:</span>
+                  {Object.entries(activeTask.collectedData)
+                    .filter(([k, v]) => k !== 'stock_id' && v !== undefined && v !== '')
+                    .map(([k, v]) => (
+                      <span
+                        key={k}
+                        className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-emerald-100 text-emerald-900 border border-emerald-300"
+                      >
+                        {k.replace(/_/g, ' ')}: {String(v)}
+                      </span>
+                    ))}
+                </div>
+              )}
+
               {/* Step Question Prompt */}
               <div className="space-y-1 mb-3">
-                <h4 className="font-bold text-sm text-slate-900 text-slate-900 flex items-center space-x-1.5">
+                <h4 className="font-bold text-sm text-slate-900 flex items-center space-x-1.5">
                   <span>{stepQuestionText}</span>
                 </h4>
                 {currentStep.subtext && (
-                  <p className="text-[11px] text-slate-500 text-slate-600">
+                  <p className="text-[11px] text-slate-600">
                     {currentStep.subtext}
                   </p>
                 )}
               </div>
+
+              {/* Contextual Autocomplete Pills for Customer & Inventory Item */}
+              {currentStep.field === 'customer_name' && (
+                <div className="flex flex-wrap gap-1.5 mb-2.5">
+                  {((context.customers && context.customers.length > 0
+                    ? context.customers.slice(0, 4).map((c) => ({ name: c.customer_name, phone: c.phone }))
+                    : (context.debtors || []).slice(0, 4).map((d) => ({ name: d.customer_name, phone: d.phone || '' })))
+                  ).map((cust) => (
+                    <button
+                      key={cust.name}
+                      type="button"
+                      onClick={() => {
+                        const phone10 = cust.phone.replace(/\D/g, '').slice(-10);
+                        handleStepSubmit(
+                          cust.name,
+                          phone10.length === 10 && !activeTask.collectedData.phone ? { phone: phone10 } : undefined
+                        );
+                      }}
+                      className="px-2.5 py-1 rounded-full text-[10.5px] font-semibold bg-white hover:bg-blue-50 text-blue-900 border border-blue-200 cursor-pointer transition-all"
+                    >
+                      👤 {cust.name}
+                    </button>
+                  ))}
+                  <button
+                    type="button"
+                    onClick={() => handleStepSubmit('Walk-in Customer')}
+                    className="px-2.5 py-1 rounded-full text-[10.5px] font-semibold bg-slate-100 hover:bg-slate-200 text-slate-800 border border-slate-300 cursor-pointer"
+                  >
+                    Walk-in Customer
+                  </button>
+                </div>
+              )}
+
+              {currentStep.field === 'item_name' && (context.stockItems || []).filter((s) => !s.is_urd && s.qty > 0).length > 0 && (
+                <div className="flex flex-wrap gap-1.5 mb-2.5">
+                  {(context.stockItems || [])
+                    .filter((s) => !s.is_urd && s.qty > 0)
+                    .slice(0, 4)
+                    .map((item) => {
+                      const itemRate =
+                        item.category === 'Silver'
+                          ? context.silverRate
+                          : item.purity >= 99
+                            ? context.gold24kRate
+                            : context.gold22kRate;
+                      return (
+                        <button
+                          key={item.id}
+                          type="button"
+                          onClick={() =>
+                            handleStepSubmit(item.item_name, {
+                              stock_id: item.id,
+                              purity: item.purity,
+                              rate: itemRate,
+                              ...(activeTask.collectedData.net_wt ? {} : { net_wt: item.net_wt }),
+                            })
+                          }
+                          className="px-2.5 py-1 rounded-full text-[10.5px] font-semibold bg-white hover:bg-amber-50 text-amber-900 border border-amber-300 cursor-pointer transition-all"
+                        >
+                          💍 {item.item_name} ({formatWeight(item.net_wt)})
+                        </button>
+                      );
+                    })}
+                </div>
+              )}
 
               {/* Step Input Field */}
               <div className="space-y-2 mb-3">
@@ -1016,6 +1319,25 @@ Ask any full-sentence query or command:
                         <ArrowRight className="w-3.5 h-3.5" />
                       </button>
                     </div>
+
+                    {currentStep.quickPresets && currentStep.quickPresets.length > 0 && (
+                      <div className="flex flex-wrap gap-1.5 mt-2">
+                        {currentStep.quickPresets.map((preset) => (
+                          <button
+                            key={String(preset)}
+                            type="button"
+                            onClick={() => handleStepSubmit(preset)}
+                            className="px-2 py-0.5 rounded-full text-[10.5px] font-semibold bg-white hover:bg-blue-50 text-slate-800 border border-slate-300 cursor-pointer"
+                          >
+                            {currentStep.type === 'currency'
+                              ? `₹${Number(preset).toLocaleString('en-IN')}`
+                              : currentStep.type === 'weight'
+                                ? `${preset}g`
+                                : String(preset)}
+                          </button>
+                        ))}
+                      </div>
+                    )}
                   </div>
                 )}
 
@@ -1088,7 +1410,7 @@ Ask any full-sentence query or command:
                 placeholder={
                   activeTask
                     ? 'Workflow in progress above...'
-                    : 'Ask anything (e.g. "total sales today", "find supplier Rajesh", "track order ORD-2026-108")...'
+                    : 'Ask anything (e.g. "Compare Mumbai vs Pune", "All balances", "Bhishi order", "Make a sales bill")...'
                 }
                 disabled={Boolean(activeTask) || isThinking}
                 className={`w-full px-3.5 py-2.5 rounded-xl border text-xs font-medium outline-hidden transition-all ${
@@ -1124,6 +1446,7 @@ Ask any full-sentence query or command:
           </div>
         </div>
       </div>
-    </div>
+    </div>,
+    document.body
   );
 };

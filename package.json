@@ -6,7 +6,10 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc && vite build",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "test:unit": "node tests/unit/run-unit-tests.cjs",
+    "test:e2e": "node tests/e2e/smoke.test.cjs",
+    "test": "npm run test:unit && npm run test:e2e && node tests/unit/accounting-integration.test.mjs"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.112.4",

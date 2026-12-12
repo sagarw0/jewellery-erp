@@ -9,8 +9,28 @@ import {
   DayBookSummary,
   SundryDebtorRow,
   StockItem,
+  BranchInfo,
+  BranchId,
+  CustomerRecord,
+  SalesInvoiceRecord,
+  ReturnRecord,
+  GstTransactionEntry,
+  StockRefillItem,
+  ShopCatalogueConfig,
+  CatalogueEnquiry,
+  VendorOrderRecord,
+  GoldSchemePlan,
+  GoldSchemeMemberRecord,
 } from '../types/erp';
-import { formatCurrency, formatWeight, calculateTaxes, roundTo } from '../utils/calculations';
+import { formatCurrency, formatWeight, roundTo, SHOWROOM_STATE, isInterStateSupply } from '../utils/calculations';
+import {
+  INITIAL_GOLD_SCHEME_PLANS,
+  INITIAL_GOLD_SCHEME_MEMBERS,
+  enrollCustomerInScheme,
+  recordSchemeInstallmentTx,
+} from '../utils/goldSchemeEngine';
+import { localDb } from './localDatabaseService';
+import { buildPartnerPortalLink } from '../utils/partnerLinks';
 
 export type ChatLanguage = 'auto' | 'en' | 'mr' | 'hi';
 
@@ -217,7 +237,7 @@ export interface ChatTableData {
   columns: ChatTableColumn[];
   rows: Record<string, any>[];
   footerSummary?: Record<string, any>;
-  navigationAction?: { label: string; section: string; subView?: string };
+  navigationAction?: { label: string; section: string; subView?: string; params?: Record<string, any> };
 }
 
 // Step definition for guided interactive task flows
@@ -244,7 +264,8 @@ export type TaskType =
   | 'order_booking'
   | 'refinery_melting'
   | 'account_create'
-  | 'daybook_expense';
+  | 'daybook_expense'
+  | 'bhishi_enroll';
 
 export interface TaskWorkflow {
   id: TaskType;
@@ -269,6 +290,20 @@ export interface ErpContext {
   gold22kRate: number;
   silverRate: number;
   branchName?: string;
+  userBranchId?: BranchId;
+  userName?: string;
+  branches?: BranchInfo[];
+  selectedBranch?: BranchId;
+  customers?: CustomerRecord[];
+  salesInvoices?: SalesInvoiceRecord[];
+  returns?: ReturnRecord[];
+  gstLedger?: GstTransactionEntry[];
+  refillItems?: StockRefillItem[];
+  shopCatalogues?: ShopCatalogueConfig[];
+  catalogueEnquiries?: CatalogueEnquiry[];
+  vendorOrders?: VendorOrderRecord[];
+  goldSchemePlans?: GoldSchemePlan[];
+  goldSchemeMembers?: GoldSchemeMemberRecord[];
   bhishiMembers?: BhishiMember[];
   customerVisits?: CustomerVisitRecord[];
   vendors?: Vendor[];
@@ -696,6 +731,72 @@ export const ERP_SCREENS: ErpScreenDefinition[] = [
     actions: [
       { label: '🚀 Open Field Dictionary', action: 'navigate', payload: { section: 'field_dictionary' } }
     ]
+  },
+  {
+    id: 'branches',
+    name: 'Multi-Branch Consolidated & Branch-Wise Hub',
+    nameMr: 'सर्व शाखा एकत्रित व शाखा-वार माहिती (Branches Hub)',
+    nameHi: 'सभी शाखा समेकित व शाखा-वार विवरण (Branches Hub)',
+    section: 'branches',
+    shortcut: 'Branches',
+    icon: '🏢',
+    description: 'Compare showroom branches (Mumbai, Pune, Thane) across stock valuation, collections, net cashflow, orders, purchases, and staff.',
+    descriptionMr: 'सर्व शाखांची तुलना, स्टॉक मूल्यांकन, उलाढाल, ऑर्डर्स आणि शाखा-वार अहवाल.',
+    descriptionHi: 'सभी शाखाओं की तुलना, स्टॉक वैल्यूएशन, कलेक्शन, ऑर्डर और स्टाफ विवरण।',
+    keywords: ['branch', 'branches', 'mumbai', 'pune', 'thane', 'showroom comparison', 'consolidated', 'शाखा'],
+    actions: [
+      { label: '🏢 Open Branches Hub', action: 'navigate', payload: { section: 'branches' } }
+    ]
+  },
+  {
+    id: 'catalogue',
+    name: 'Digital Jewellery Catalogue & Shareable Links',
+    nameMr: 'डिजिटल ज्वेलरी कॅटलॉग व शेअर लिंक (Digital Catalogue)',
+    nameHi: 'डिजिटल ज्वेलरी कैटलॉग व शेयर लिंक (Digital Catalogue)',
+    section: 'catalogue',
+    shortcut: 'Catalogue',
+    icon: '🔗',
+    description: 'Customer-facing online jewellery catalogue, QR codes, digital stock share links, price visibility toggles, and WhatsApp item enquiries.',
+    descriptionMr: 'ग्राहकांसाठी डिजिटल कॅटलॉग, QR कोड, प्रत्येक दागिन्याची शेअर लिंक आणि व्हॉट्सॲप चौकशी.',
+    descriptionHi: 'ग्राहकों के लिए डिजिटल कैटलॉग, QR कोड, हर आभूषण का शेयर लिंक और व्हाट्सएप पूछताछ।',
+    keywords: ['catalogue', 'catalog', 'digital stock', 'qr', 'namabh', 'enquire', 'कॅटलॉग', 'डिजिटल'],
+    actions: [
+      { label: '🔗 Open Digital Catalogue', action: 'navigate', payload: { section: 'catalogue' } }
+    ]
+  },
+  {
+    id: 'stock_refill',
+    name: 'Low Stock Refill & Vendor Alerts',
+    nameMr: 'कमी स्टॉक व्हेंडर अलर्ट (Low Stock Refill)',
+    nameHi: 'लो स्टॉक रिफिल और वेंडर अलर्ट (Low Stock Refill)',
+    section: 'stock',
+    subView: 'stock_refill',
+    shortcut: 'Stock Refill',
+    icon: '⚠️',
+    description: 'Configure minimum stock limits, track low-stock deficits, notify mapped vendors, and send instant WhatsApp Purchase Orders.',
+    descriptionMr: 'किमान स्टॉक मर्यादा, कमी स्टॉक तपशील आणि व्हेंडरला WhatsApp PO अलर्ट पाठवा.',
+    descriptionHi: 'न्यूनतम स्टॉक सीमा, लो-स्टॉक अंतर और वेंडर को व्हाट्सएप PO अलर्ट भेजें।',
+    keywords: ['low stock', 'refill', 'minimum stock', 'shortage', 'deficit', 'restock', 'कमी स्टॉक'],
+    actions: [
+      { label: '⚠️ Open Low Stock Refill', action: 'navigate', payload: { section: 'stock', subView: 'stock_refill' } }
+    ]
+  },
+  {
+    id: 'customer_master',
+    name: 'Customer Master Directory',
+    nameMr: 'ग्राहक मास्टर यादी (Customer Master)',
+    nameHi: 'ग्राहक मास्टर डायरेक्टरी (Customer Master)',
+    section: 'masters',
+    subView: 'customer_master',
+    shortcut: 'Customers',
+    icon: '👥',
+    description: 'Manage customer KYC, PAN, DOB, anniversaries, referred-by relationships, credit balances, and pending fine metal.',
+    descriptionMr: 'ग्राहक यादी, पॅन कार्ड, वाढदिवस, लग्नाचा वाढदिवस आणि बाकी हिशोब.',
+    descriptionHi: 'ग्राहक सूची, पैन कार्ड, जन्मदिन, वर्षगांठ और बकाया हिसाब।',
+    keywords: ['customer', 'customers', 'client', 'pan', 'referred by', 'ग्राहक'],
+    actions: [
+      { label: '👥 Open Customer Master', action: 'navigate', payload: { section: 'masters', subView: 'customer_master' } }
+    ]
   }
 ];
 
@@ -885,7 +986,7 @@ export interface ChatMessage {
     shortcut: string;
   };
   cardData?: {
-    type: 'purchase_receipt' | 'barcode_tag' | 'sales_receipt' | 'order_receipt' | 'refinery_receipt' | 'account_receipt' | 'daybook_receipt' | 'stock_summary' | 'debtor_summary' | 'info_card';
+    type: 'purchase_receipt' | 'barcode_tag' | 'sales_receipt' | 'order_receipt' | 'refinery_receipt' | 'account_receipt' | 'daybook_receipt' | 'stock_summary' | 'debtor_summary' | 'info_card' | 'bhishi_receipt';
     title: string;
     details: Record<string, any>;
     actions?: { label: string; actionId: string; primary?: boolean }[];
@@ -1504,6 +1605,77 @@ export const TASK_WORKFLOWS: Record<TaskType, TaskWorkflow> = {
       },
     ],
   },
+
+  bhishi_enroll: {
+    id: 'bhishi_enroll',
+    name: 'Swarna Nidhi Bhishi Scheme Enrollment',
+    icon: '🪙',
+    description: 'Enroll customer in monthly Gold Savings Scheme (Bhishi) with rate protection, passbook tracking & optional 1st installment.',
+    navigationTarget: { section: 'gold_scheme' },
+    successMessage: 'Customer enrolled in Bhishi / Gold Savings Scheme and passbook created!',
+    steps: [
+      {
+        id: 'step_bh_cust',
+        field: 'customer_name',
+        question: 'Enter Member / Customer Full Name:',
+        questionMr: 'भिशी सदस्याचे पूर्ण नाव टाका:',
+        questionHi: 'भिशी सदस्य का पूरा नाम दर्ज करें:',
+        subtext: 'Select an existing customer or enter a new customer name.',
+        type: 'text',
+        placeholder: 'e.g., Meera Deshpande, Rajesh Sharma',
+        validate: (val) => ({ valid: typeof val === 'string' && val.trim().length >= 2, error: 'Member name required.' }),
+      },
+      {
+        id: 'step_bh_phone',
+        field: 'phone',
+        question: 'Member 10-Digit Mobile Number:',
+        questionMr: 'सदस्याचा १०-अंकी मोबाईल नंबर:',
+        questionHi: 'सदस्य का 10-अंकीय मोबाइल नंबर:',
+        type: 'text',
+        placeholder: '9820123456',
+        validate: (val) => ({ valid: typeof val === 'string' && val.replace(/\D/g, '').length >= 10, error: 'Valid 10-digit mobile number required.' }),
+      },
+      {
+        id: 'step_bh_plan',
+        field: 'scheme_id',
+        question: 'Select Bhishi / Gold Savings Plan:',
+        questionMr: 'सुवर्ण ठेव / भिशी योजना निवडा:',
+        questionHi: 'स्वर्ण बचत / भिशी योजना चुनें:',
+        type: 'select',
+        options: [
+          { label: 'Swarna Nidhi (11+1 Months • 100% Bonus)', value: 'plan-swarna-nidhi', sub: 'Default ₹5,000/mo • 25% Making Discount' },
+          { label: 'Suvarna Kalash (18 Months • 150% Bonus)', value: 'plan-suvarna-kalash', sub: 'Default ₹10,000/mo • 35% Making Discount' },
+        ],
+        defaultValue: 'plan-swarna-nidhi',
+      },
+      {
+        id: 'step_bh_amt',
+        field: 'monthly_amt',
+        question: 'Monthly Installment Amount (₹):',
+        questionMr: 'मासिक हप्ता रक्कम (₹):',
+        questionHi: 'मासिक किश्त राशि (₹):',
+        type: 'currency',
+        placeholder: '5000',
+        defaultValue: 5000,
+        quickPresets: [2000, 5000, 10000, 15000, 25000],
+        validate: (val) => ({ valid: Number(val) >= 500, error: 'Minimum installment is ₹500.' }),
+      },
+      {
+        id: 'step_bh_pay_first',
+        field: 'collect_first_installment',
+        question: 'Collect 1st Installment Now?',
+        questionMr: 'पहिला हप्ता आत्ताच जमा करायचा का?',
+        questionHi: 'क्या पहली किश्त अभी जमा करनी है?',
+        type: 'select',
+        options: [
+          { label: 'Yes — Collect Month #1 via UPI', value: 'UPI', sub: 'Issues receipt & credits gold weight immediately' },
+          { label: 'Yes — Collect Month #1 via Cash', value: 'Cash', sub: 'Updates Day Book cash drawer' },
+          { label: 'Enroll Only (₹0 Collected Yet)', value: 'None', sub: 'Create passbook now, collect later' },
+        ],
+        defaultValue: 'UPI',
+      },
+    ],
+  },
 };
 
 // ----------------------------------------------------
@@ -1877,7 +2049,7 @@ Discount: 1000
 📱 *Mobile:* ${customerPhone}
 ------------------------------------------------
 🏷️ *Item:* ${rawItem}
-⚖️ *Gross Wt:* ${formatWeight(grossWt)}g | *Net Wt:* ${formatWeight(netWt)}g
+⚖️ *Gross Wt:* ${formatWeight(grossWt)} | *Net Wt:* ${formatWeight(netWt)}
 🌟 *Purity:* ${rawPurity}
 🪙 *Gold Rate:* ₹${rate.toLocaleString('en-IN')}/g
 🔨 *Making Charges:* ₹${makingPerGm}/g (₹${formatCurrency(makingVal)})
@@ -1894,8 +2066,8 @@ ${oldGoldAmount > 0 ? `🪙 *Old Gold (URD) Adjustment:* -₹${formatCurrency(ol
 
       const breakdown: ConfirmationCardBreakdownItem[] = [
         { label: 'Ornament & Purity', value: `${rawItem} (${rawPurity})` },
-        { label: 'Gross & Net Weight', value: `Gross: ${formatWeight(grossWt)}g | Net: ${formatWeight(netWt)}g` },
-        { label: 'Gold Bullion Value', value: `₹${formatCurrency(metalVal)} (${formatWeight(netWt)}g @ ₹${rate.toLocaleString('en-IN')}/g)` },
+        { label: 'Gross & Net Weight', value: `Gross: ${formatWeight(grossWt)} | Net: ${formatWeight(netWt)}` },
+        { label: 'Gold Bullion Value', value: `₹${formatCurrency(metalVal)} (${formatWeight(netWt)} @ ₹${rate.toLocaleString('en-IN')}/g)` },
         { label: 'Making Charges', value: `+ ₹${formatCurrency(makingVal)} (@ ₹${makingPerGm}/g)` },
         { label: 'Hallmark & HUID Fee', value: `+ ₹${hallmarkFee}` },
         { label: 'Taxable Subtotal', value: `₹${formatCurrency(taxableSubtotal)}` },
@@ -1919,7 +2091,7 @@ ${oldGoldAmount > 0 ? `🪙 *Old Gold (URD) Adjustment:* -₹${formatCurrency(ol
         type: 'quick_sale',
         title: `Quick Sale Order • ${rawItem}`,
         titleMr: `झटपट दागिने विक्री बिल • ${rawItem}`,
-        badge: `${rawPurity} • ${formatWeight(netWt)}g`,
+        badge: `${rawPurity} • ${formatWeight(netWt)}`,
         status: 'pending',
         customerName,
         customerPhone,
@@ -2017,7 +2189,7 @@ ${oldGoldAmount > 0 ? `🪙 *Old Gold (URD) Adjustment:* -₹${formatCurrency(ol
 📋 *Order No:* ${orderTempNo}
 👤 *Customer:* ${rawCustomer} | 📱 *Mobile:* ${rawMobile}
 🏷️ *Ornament Spec:* ${rawItem} (${rawPurity})
-⚖️ *Approx Weight:* ${formatWeight(approxWt)}g
+⚖️ *Approx Weight:* ${formatWeight(approxWt)}
 📅 *Promise Delivery Date:* ${rawDelivery}
 👨‍🏭 *Artisan / Karagir:* ${rawKaragir}
 ------------------------------------------------
@@ -2030,7 +2202,7 @@ ${oldGoldAmount > 0 ? `🪙 *Old Gold (URD) Adjustment:* -₹${formatCurrency(ol
 
       const breakdown: ConfirmationCardBreakdownItem[] = [
         { label: 'Custom Design', value: `${rawItem} (${rawPurity})` },
-        { label: 'Approx Weight', value: `${formatWeight(approxWt)}g` },
+        { label: 'Approx Weight', value: `${formatWeight(approxWt)}` },
         { label: 'Estimated Total Value', value: `₹${formatCurrency(estTotal)} (Gold + Making + GST)` },
         { label: 'Advance Payment Received', value: `₹${formatCurrency(advance)}`, isHighlight: true },
         { label: 'Estimated Balance on Delivery', value: `₹${formatCurrency(balanceDue)}`, isDeduction: true },
@@ -2072,7 +2244,7 @@ ${oldGoldAmount > 0 ? `🪙 *Old Gold (URD) Adjustment:* -₹${formatCurrency(ol
         confirmButtonText: '✅ Confirm & Book Order',
       };
 
-      const resp = `### 📋 Custom Order Booking Confirmation\nOrder calculation for **${rawCustomer}** (${rawItem}, ~${formatWeight(approxWt)}g):\n- **Advance Amount to Collect Now: ₹${formatCurrency(advance)}**\n- **Promise Delivery Date: ${rawDelivery}**\n- **Estimated Balance on Delivery: ₹${formatCurrency(balanceDue)}**\n\nClick **"✅ Confirm & Book Order"** below to save to workshop schedule:`;
+      const resp = `### 📋 Custom Order Booking Confirmation\nOrder calculation for **${rawCustomer}** (${rawItem}, ~${formatWeight(approxWt)}):\n- **Advance Amount to Collect Now: ₹${formatCurrency(advance)}**\n- **Promise Delivery Date: ${rawDelivery}**\n- **Estimated Balance on Delivery: ₹${formatCurrency(balanceDue)}**\n\nClick **"✅ Confirm & Book Order"** below to save to workshop schedule:`;
 
       return {
         response: resp,
@@ -2123,10 +2295,10 @@ ${oldGoldAmount > 0 ? `🪙 *Old Gold (URD) Adjustment:* -₹${formatCurrency(ol
 📄 *Voucher No:* ${urdTempNo}
 👤 *Seller / Customer:* ${rawCustomer} | 📱 *Mobile:* ${rawMobile}
 🏷️ *Old Metal Description:* ${rawItem}
-⚖️ *Gross Wt:* ${formatWeight(grossWt)}g | *Stones/Dust:* ${formatWeight(stoneWt)}g
-⚖️ *Net Scrap Wt:* ${formatWeight(netScrapWt)}g
+⚖️ *Gross Wt:* ${formatWeight(grossWt)} | *Stones/Dust:* ${formatWeight(stoneWt)}
+⚖️ *Net Scrap Wt:* ${formatWeight(netScrapWt)}
 🔬 *Assay Touch / Purity:* ${touchPurity}%
-🌟 *Fine Gold Recovered (24K):* ${formatWeight(fineGoldRecovered)}g
+🌟 *Fine Gold Recovered (24K):* ${formatWeight(fineGoldRecovered)}
 🪙 *24K Pure Rate Applied:* ₹${fineRate.toLocaleString('en-IN')}/g
 ------------------------------------------------
 💰 *TOTAL CASH PAYOUT TO CUSTOMER: ₹${formatCurrency(cashPayout)}*
@@ -2136,9 +2308,9 @@ ${oldGoldAmount > 0 ? `🪙 *Old Gold (URD) Adjustment:* -₹${formatCurrency(ol
 
       const breakdown: ConfirmationCardBreakdownItem[] = [
         { label: 'Old Scrap Description', value: `${rawItem}` },
-        { label: 'Gross & Net Scrap Wt', value: `Gross: ${formatWeight(grossWt)}g | Net: ${formatWeight(netScrapWt)}g` },
+        { label: 'Gross & Net Scrap Wt', value: `Gross: ${formatWeight(grossWt)} | Net: ${formatWeight(netScrapWt)}` },
         { label: 'Assayed Touch / Purity', value: `${touchPurity}%` },
-        { label: 'Fine Gold (24K Equivalent)', value: `${formatWeight(fineGoldRecovered)}g Fine Au` },
+        { label: 'Fine Gold (24K Equivalent)', value: `${formatWeight(fineGoldRecovered)} Fine Au` },
         { label: 'Fine Gold Valuation Rate', value: `₹${fineRate.toLocaleString('en-IN')}/g` },
         {
           label: 'TOTAL PAYOUT AMOUNT TO CUSTOMER',
@@ -2153,7 +2325,7 @@ ${oldGoldAmount > 0 ? `🪙 *Old Gold (URD) Adjustment:* -₹${formatCurrency(ol
         type: 'quick_urd',
         title: `Old Gold (URD) Purchase Voucher`,
         titleMr: `जुने सोने खरेदी व कॅश पावती`,
-        badge: `${formatWeight(fineGoldRecovered)}g Fine • ₹${formatCurrency(cashPayout)}`,
+        badge: `${formatWeight(fineGoldRecovered)} Fine • ₹${formatCurrency(cashPayout)}`,
         status: 'pending',
         customerName: rawCustomer,
         customerPhone: rawMobile,
@@ -2183,7 +2355,7 @@ ${oldGoldAmount > 0 ? `🪙 *Old Gold (URD) Adjustment:* -₹${formatCurrency(ol
         confirmButtonText: '✅ Confirm & Payout Cash',
       };
 
-      const resp = `### 🔥 Old Gold (URD Scrap) Valuation\nCalculated scrap fine gold recovery for **${rawCustomer}** (${rawItem}):\n- **Net Scrap Wt:** ${formatWeight(netScrapWt)}g @ **${touchPurity}% Touch**\n- **Pure Gold Recovered:** **${formatWeight(fineGoldRecovered)}g 24K**\n👉 **DIRECT CASH PAYOUT TO CUSTOMER: ₹${formatCurrency(cashPayout)}**\n\nClick **"✅ Confirm & Payout Cash"** to issue voucher:`;
+      const resp = `### 🔥 Old Gold (URD Scrap) Valuation\nCalculated scrap fine gold recovery for **${rawCustomer}** (${rawItem}):\n- **Net Scrap Wt:** ${formatWeight(netScrapWt)} @ **${touchPurity}% Touch**\n- **Pure Gold Recovered:** **${formatWeight(fineGoldRecovered)} 24K**\n👉 **DIRECT CASH PAYOUT TO CUSTOMER: ₹${formatCurrency(cashPayout)}**\n\nClick **"✅ Confirm & Payout Cash"** to issue voucher:`;
 
       return {
         response: resp,
@@ -2227,7 +2399,7 @@ ${oldGoldAmount > 0 ? `🪙 *Old Gold (URD) Adjustment:* -₹${formatCurrency(ol
 ------------------------------------------------
 💵 *Installment Paid:* ₹${formatCurrency(amount)}
 🪙 *Today's 22K Rate:* ₹${this.context.gold22kRate.toLocaleString('en-IN')}/g
-🌟 *Fine Gold Credited Today:* ${formatWeight(goldCredited)}g
+🌟 *Fine Gold Credited Today:* ${formatWeight(goldCredited)}
 💳 *Payment Mode:* ${rawMode}
 ------------------------------------------------
 🎁 *Maturity Bonus:* 100% of 1 Month Installment upon maturity
@@ -2237,7 +2409,7 @@ ${oldGoldAmount > 0 ? `🪙 *Old Gold (URD) Adjustment:* -₹${formatCurrency(ol
         { label: 'Scheme Member ID', value: `${rawMember} (${rawCustomer})` },
         { label: 'Monthly Installment Deposited', value: `₹${formatCurrency(amount)}`, isHighlight: true },
         { label: '22K Gold Rate Applied', value: `₹${this.context.gold22kRate.toLocaleString('en-IN')}/g` },
-        { label: 'Gold Weight Accrued Today', value: `+ ${formatWeight(goldCredited)}g Gold` },
+        { label: 'Gold Weight Accrued Today', value: `+ ${formatWeight(goldCredited)} Gold` },
         { label: 'Payment Method', value: `${rawMode}` },
       ];
 
@@ -2246,7 +2418,7 @@ ${oldGoldAmount > 0 ? `🪙 *Old Gold (URD) Adjustment:* -₹${formatCurrency(ol
         type: 'quick_scheme',
         title: `Gold Scheme Deposit • ${rawMember}`,
         titleMr: `सुवर्ण निधी भिशी हप्ता जमा • ${rawMember}`,
-        badge: `₹${formatCurrency(amount)} • +${formatWeight(goldCredited)}g`,
+        badge: `₹${formatCurrency(amount)} • +${formatWeight(goldCredited)}`,
         status: 'pending',
         customerName: rawCustomer,
         customerPhone: rawMobile,
@@ -2265,7 +2437,7 @@ ${oldGoldAmount > 0 ? `🪙 *Old Gold (URD) Adjustment:* -₹${formatCurrency(ol
         confirmButtonText: '✅ Confirm Scheme Deposit',
       };
 
-      const resp = `### 🪙 Swarna Nidhi Scheme Deposit\nDeposit logged for member **${rawCustomer}** (${rawMember}):\n- **Installment Collected: ₹${formatCurrency(amount)}**\n- **Gold Weight Credited: +${formatWeight(goldCredited)}g 22K Gold**\n\nClick **"✅ Confirm Scheme Deposit"** to issue voucher and Day Book credit:`;
+      const resp = `### 🪙 Swarna Nidhi Scheme Deposit\nDeposit logged for member **${rawCustomer}** (${rawMember}):\n- **Installment Collected: ₹${formatCurrency(amount)}**\n- **Gold Weight Credited: +${formatWeight(goldCredited)} 22K Gold**\n\nClick **"✅ Confirm Scheme Deposit"** to issue voucher and Day Book credit:`;
 
       return {
         response: resp,
@@ -2322,7 +2494,7 @@ ${oldGoldAmount > 0 ? `🪙 *Old Gold (URD) Adjustment:* -₹${formatCurrency(ol
             bank_received: isBank ? d.totalAmountToPay : (isSplit ? Math.round(d.totalAmountToPay / 2) : 0),
             bank_payment: 0,
             date: today,
-            details: `Customer: ${d.customerName} (${d.itemName}, ${formatWeight(d.netWt)}g)`,
+            details: `Customer: ${d.customerName} (${d.itemName}, ${formatWeight(d.netWt)})`,
             total_amt_without_disc: d.taxableSubtotal,
           });
         }
@@ -2521,7 +2693,7 @@ ${oldGoldAmount > 0 ? `🪙 *Old Gold (URD) Adjustment:* -₹${formatCurrency(ol
             bank_received: 0,
             bank_payment: d.paymentMode !== 'Cash' ? d.cashPayout : 0,
             date: today,
-            details: `URD Scrap Purchase: ${d.customerName} (${formatWeight(d.fineGoldRecovered)}g Fine Au)`,
+            details: `URD Scrap Purchase: ${d.customerName} (${formatWeight(d.fineGoldRecovered)} Fine Au)`,
             total_amt_without_disc: d.cashPayout,
           });
         }
@@ -2535,7 +2707,7 @@ ${oldGoldAmount > 0 ? `🪙 *Old Gold (URD) Adjustment:* -₹${formatCurrency(ol
 
         return {
           success: true,
-          message: `✅ **जुने सोने खरेदी पावती #${refNo} तयार झाली! (Old Gold Voucher Recorded)**\n- ग्राहक: **${d.customerName}**\n- शुद्ध सोने जमा: **${formatWeight(d.fineGoldRecovered)}g (24K)**\n- दिलेली रोख रक्कम: **₹${formatCurrency(d.cashPayout)}**`,
+          message: `✅ **जुने सोने खरेदी पावती #${refNo} तयार झाली! (Old Gold Voucher Recorded)**\n- ग्राहक: **${d.customerName}**\n- शुद्ध सोने जमा: **${formatWeight(d.fineGoldRecovered)} (24K)**\n- दिलेली रोख रक्कम: **₹${formatCurrency(d.cashPayout)}**`,
           updatedCard: confirmedCard,
         };
       }
@@ -2566,12 +2738,12 @@ ${oldGoldAmount > 0 ? `🪙 *Old Gold (URD) Adjustment:* -₹${formatCurrency(ol
           ...card,
           status: 'confirmed',
           confirmedInvoiceNo: recNo,
-          confirmedMessage: `Scheme installment #${recNo} recorded for member ${d.memberNo}. ₹${formatCurrency(d.amount)} credited with ${formatWeight(d.goldCredited)}g gold.`,
+          confirmedMessage: `Scheme installment #${recNo} recorded for member ${d.memberNo}. ₹${formatCurrency(d.amount)} credited with ${formatWeight(d.goldCredited)} gold.`,
         };
 
         return {
           success: true,
-          message: `✅ **सुवर्ण निधी हप्ता पावती #${recNo} नोंदवली गेली!**\n- सदस्य: **${d.customerName}** (${d.memberNo})\n- जमा रक्कम: **₹${formatCurrency(d.amount)}**\n- खात्यात जमा सोने: **+${formatWeight(d.goldCredited)}g 22K**`,
+          message: `✅ **सुवर्ण निधी हप्ता पावती #${recNo} नोंदवली गेली!**\n- सदस्य: **${d.customerName}** (${d.memberNo})\n- जमा रक्कम: **₹${formatCurrency(d.amount)}**\n- खात्यात जमा सोने: **+${formatWeight(d.goldCredited)} 22K**`,
           updatedCard: confirmedCard,
         };
       }
@@ -2774,16 +2946,16 @@ ${oldGoldAmount > 0 ? `🪙 *Old Gold (URD) Adjustment:* -₹${formatCurrency(ol
         : `Item Specifications & Selling Price: ${it.item_name}`;
 
       const resp = lang === 'mr'
-        ? `### 🏷️ ${it.item_name} — विक्री मूल्य तपशील\n- **टॅग क्रमांक (Tag No)**: \`${it.tag_no || it.id}\`\n- **कॅटेगरी व शुद्धता**: **${it.category} (${it.purity}%)**\n- **वजन**: Gross **${formatWeight(it.gross_wt)}g** (${tolaCount} तोळे) | Net **${formatWeight(it.net_wt)}g** | Fine **${formatWeight(it.fine_wt)}g**\n\n#### 🧮 विक्री मूल्य हिशोब (Selling Price Breakdown):\n- धातू मूळ किंमत (${formatWeight(it.net_wt)}g × ₹${ratePerGm.toLocaleString('en-IN')}/g): **${formatCurrency(metalBaseAmt)}**\n- मजुरी / घडणावळ (Making @ ₹${makingPerGm}/g): **${formatCurrency(makingCharges)}**\n- BIS हॉलमार्किंग शुल्क: **₹${hallmarkFee}**\n${stoneAmt > 0 ? `- खडे / स्टोन मूल्य: **${formatCurrency(stoneAmt)}**\n` : ''}- करपात्र मूल्य (Taxable Amount): **${formatCurrency(taxableAmt)}**\n- जीएसटी (GST ३%): **${formatCurrency(totalGst)}** (१.५% CGST + १.५% SGST)\n\n### 💰 एकूण अंतिम विक्री बिल किंमत: **${formatCurrency(finalSellingPrice)}**`
+        ? `### 🏷️ ${it.item_name} — विक्री मूल्य तपशील\n- **टॅग क्रमांक (Tag No)**: \`${it.tag_no || it.id}\`\n- **कॅटेगरी व शुद्धता**: **${it.category} (${it.purity}%)**\n- **वजन**: Gross **${formatWeight(it.gross_wt)}** (${tolaCount} तोळे) | Net **${formatWeight(it.net_wt)}** | Fine **${formatWeight(it.fine_wt)}**\n\n#### 🧮 विक्री मूल्य हिशोब (Selling Price Breakdown):\n- धातू मूळ किंमत (${formatWeight(it.net_wt)} × ₹${ratePerGm.toLocaleString('en-IN')}/g): **${formatCurrency(metalBaseAmt)}**\n- मजुरी / घडणावळ (Making @ ₹${makingPerGm}/g): **${formatCurrency(makingCharges)}**\n- BIS हॉलमार्किंग शुल्क: **₹${hallmarkFee}**\n${stoneAmt > 0 ? `- खडे / स्टोन मूल्य: **${formatCurrency(stoneAmt)}**\n` : ''}- करपात्र मूल्य (Taxable Amount): **${formatCurrency(taxableAmt)}**\n- जीएसटी (GST ३%): **${formatCurrency(totalGst)}** (१.५% CGST + १.५% SGST)\n\n### 💰 एकूण अंतिम विक्री बिल किंमत: **${formatCurrency(finalSellingPrice)}**`
         : lang === 'hi'
-        ? `### 🏷️ ${it.item_name} — बिक्री मूल्य विवरण\n- **टैग नंबर (Tag No)**: \`${it.tag_no || it.id}\`\n- **श्रेणी व शुद्धता**: **${it.category} (${it.purity}%)**\n- **वजन**: Gross **${formatWeight(it.gross_wt)}g** (${tolaCount} तोला) | Net **${formatWeight(it.net_wt)}g** | Fine **${formatWeight(it.fine_wt)}g**\n\n#### 🧮 बिक्री मूल्य गणना (Selling Price Breakdown):\n- धातु मूल मूल्य (${formatWeight(it.net_wt)}g × ₹${ratePerGm.toLocaleString('en-IN')}/g): **${formatCurrency(metalBaseAmt)}**\n- मेकिंग चार्ज (Making @ ₹${makingPerGm}/g): **${formatCurrency(makingCharges)}**\n- BIS हॉलमार्किंग शुल्क: **₹${hallmarkFee}**\n${stoneAmt > 0 ? `- स्टोन मूल्य: **${formatCurrency(stoneAmt)}**\n` : ''}- टैक्सेबल मूल्य: **${formatCurrency(taxableAmt)}**\n- जीएसटी (GST ३%): **${formatCurrency(totalGst)}** (१.५% CGST + १.५% SGST)\n\n### 💰 कुल अंतिम बिक्री मूल्य: **${formatCurrency(finalSellingPrice)}**`
-        : `### 🏷️ ${it.item_name} — Selling Price & Product Details\n- **Barcode Tag #**: \`${it.tag_no || it.id}\`\n- **Category & Purity**: **${it.category} (${it.purity}%)**\n- **Physical Weight**: Gross **${formatWeight(it.gross_wt)}g** (${tolaCount} Tolas) | Net **${formatWeight(it.net_wt)}g** | Fine 24K **${formatWeight(it.fine_wt)}g**\n\n#### 🧮 Live Selling Price Computation:\n- Metal Base Cost (${formatWeight(it.net_wt)}g × ₹${ratePerGm.toLocaleString('en-IN')}/g): **${formatCurrency(metalBaseAmt)}**\n- Making Charges (@ ₹${makingPerGm}/g): **${formatCurrency(makingCharges)}**\n- BIS Hallmark Fee: **₹${hallmarkFee}**\n${stoneAmt > 0 ? `- Stone & Gem Cost: **${formatCurrency(stoneAmt)}**\n` : ''}- Taxable Valuation: **${formatCurrency(taxableAmt)}**\n- GST (3% Total): **${formatCurrency(totalGst)}** (1.5% CGST + 1.5% SGST)\n\n### 💰 Estimated Selling Price (MRP / Bill Value): **${formatCurrency(finalSellingPrice)}**`;
+        ? `### 🏷️ ${it.item_name} — बिक्री मूल्य विवरण\n- **टैग नंबर (Tag No)**: \`${it.tag_no || it.id}\`\n- **श्रेणी व शुद्धता**: **${it.category} (${it.purity}%)**\n- **वजन**: Gross **${formatWeight(it.gross_wt)}** (${tolaCount} तोला) | Net **${formatWeight(it.net_wt)}** | Fine **${formatWeight(it.fine_wt)}**\n\n#### 🧮 बिक्री मूल्य गणना (Selling Price Breakdown):\n- धातु मूल मूल्य (${formatWeight(it.net_wt)} × ₹${ratePerGm.toLocaleString('en-IN')}/g): **${formatCurrency(metalBaseAmt)}**\n- मेकिंग चार्ज (Making @ ₹${makingPerGm}/g): **${formatCurrency(makingCharges)}**\n- BIS हॉलमार्किंग शुल्क: **₹${hallmarkFee}**\n${stoneAmt > 0 ? `- स्टोन मूल्य: **${formatCurrency(stoneAmt)}**\n` : ''}- टैक्सेबल मूल्य: **${formatCurrency(taxableAmt)}**\n- जीएसटी (GST ३%): **${formatCurrency(totalGst)}** (१.५% CGST + १.५% SGST)\n\n### 💰 कुल अंतिम बिक्री मूल्य: **${formatCurrency(finalSellingPrice)}**`
+        : `### 🏷️ ${it.item_name} — Selling Price & Product Details\n- **Barcode Tag #**: \`${it.tag_no || it.id}\`\n- **Category & Purity**: **${it.category} (${it.purity}%)**\n- **Physical Weight**: Gross **${formatWeight(it.gross_wt)}** (${tolaCount} Tolas) | Net **${formatWeight(it.net_wt)}** | Fine 24K **${formatWeight(it.fine_wt)}**\n\n#### 🧮 Live Selling Price Computation:\n- Metal Base Cost (${formatWeight(it.net_wt)} × ₹${ratePerGm.toLocaleString('en-IN')}/g): **${formatCurrency(metalBaseAmt)}**\n- Making Charges (@ ₹${makingPerGm}/g): **${formatCurrency(makingCharges)}**\n- BIS Hallmark Fee: **₹${hallmarkFee}**\n${stoneAmt > 0 ? `- Stone & Gem Cost: **${formatCurrency(stoneAmt)}**\n` : ''}- Taxable Valuation: **${formatCurrency(taxableAmt)}**\n- GST (3% Total): **${formatCurrency(totalGst)}** (1.5% CGST + 1.5% SGST)\n\n### 💰 Estimated Selling Price (MRP / Bill Value): **${formatCurrency(finalSellingPrice)}**`;
 
       const breakdownRows = [
-        { component: 'Metal Base Value', calculation: `${formatWeight(it.net_wt)}g @ ₹${ratePerGm}/g`, amount: formatCurrency(metalBaseAmt) },
-        { component: 'Making / Labor Charges', calculation: `${formatWeight(it.net_wt)}g @ ₹${makingPerGm}/g`, amount: formatCurrency(makingCharges) },
+        { component: 'Metal Base Value', calculation: `${formatWeight(it.net_wt)} @ ₹${ratePerGm}/g`, amount: formatCurrency(metalBaseAmt) },
+        { component: 'Making / Labor Charges', calculation: `${formatWeight(it.net_wt)} @ ₹${makingPerGm}/g`, amount: formatCurrency(makingCharges) },
         { component: 'BIS Hallmark Charges', calculation: 'Standard Flat Fee', amount: `₹${hallmarkFee}` },
-        ...(stoneAmt > 0 ? [{ component: 'Stone / CZ Charges', calculation: `${formatWeight(it.gross_wt - it.net_wt)}g Less Wt`, amount: formatCurrency(stoneAmt) }] : []),
+        ...(stoneAmt > 0 ? [{ component: 'Stone / CZ Charges', calculation: `${formatWeight(it.gross_wt - it.net_wt)} Less Wt`, amount: formatCurrency(stoneAmt) }] : []),
         { component: 'Taxable Subtotal', calculation: 'Base + Labor + Hallmark', amount: formatCurrency(taxableAmt) },
         { component: 'GST Tax (3%)', calculation: '1.5% CGST + 1.5% SGST', amount: formatCurrency(totalGst) },
         { component: 'Final Selling Price', calculation: 'Total Invoice Amount', amount: formatCurrency(finalSellingPrice) },
@@ -2794,7 +2966,7 @@ ${oldGoldAmount > 0 ? `🪙 *Old Gold (URD) Adjustment:* -₹${formatCurrency(ol
         language: lang,
         tableData: {
           title,
-          subtitle: `Tag: ${it.tag_no || it.id} | Purity: ${it.purity}% | Net Wt: ${formatWeight(it.net_wt)}g | Total: ${formatCurrency(finalSellingPrice)}`,
+          subtitle: `Tag: ${it.tag_no || it.id} | Purity: ${it.purity}% | Net Wt: ${formatWeight(it.net_wt)} | Total: ${formatCurrency(finalSellingPrice)}`,
           columns: [
             { key: 'component', label: 'Price Component', align: 'left', format: 'text' },
             { key: 'calculation', label: 'Calculation Formula', align: 'left', format: 'text' },
@@ -2809,7 +2981,7 @@ ${oldGoldAmount > 0 ? `🪙 *Old Gold (URD) Adjustment:* -₹${formatCurrency(ol
           details: {
             'Tag Number': it.tag_no || it.id,
             'Category': `${it.category} (${it.purity}%)`,
-            'Gross / Net Weight': `${formatWeight(it.gross_wt)}g / ${formatWeight(it.net_wt)}g`,
+            'Gross / Net Weight': `${formatWeight(it.gross_wt)} / ${formatWeight(it.net_wt)}`,
             'Live Metal Rate': `₹${ratePerGm}/g`,
             'Taxable Value': formatCurrency(taxableAmt),
             'GST (3%)': formatCurrency(totalGst),
@@ -2888,9 +3060,9 @@ ${oldGoldAmount > 0 ? `🪙 *Old Gold (URD) Adjustment:* -₹${formatCurrency(ol
           tag_no: it.tag_no || it.id,
           name: it.item_name,
           purity: `${it.purity}%`,
-          gross_wt: `${formatWeight(it.gross_wt)}g`,
-          net_wt: `${formatWeight(it.net_wt)}g`,
-          fine_wt: `${formatWeight(it.fine_wt)}g`,
+          gross_wt: `${formatWeight(it.gross_wt)}`,
+          net_wt: `${formatWeight(it.net_wt)}`,
+          fine_wt: `${formatWeight(it.fine_wt)}`,
           selling_price: formatCurrency(finalPrice),
           status: it.is_urd ? 'URD Vault' : 'Ready in Showroom',
         };
@@ -2898,16 +3070,16 @@ ${oldGoldAmount > 0 ? `🪙 *Old Gold (URD) Adjustment:* -₹${formatCurrency(ol
 
       const catTitle = lang === 'mr' ? matchedCategory.nameMr : lang === 'hi' ? matchedCategory.nameHi : matchedCategory.nameEn;
       const subtitle = lang === 'mr'
-        ? `उपलब्ध नग: ${totalQty} | एकूण वजन: ${formatWeight(totalGross)}g (${tolaCount} तोळे) | मूल्य: ${formatCurrency(totalVal)}`
+        ? `उपलब्ध नग: ${totalQty} | एकूण वजन: ${formatWeight(totalGross)} (${tolaCount} तोळे) | मूल्य: ${formatCurrency(totalVal)}`
         : lang === 'hi'
-        ? `उपलब्ध पीस: ${totalQty} | कुल वजन: ${formatWeight(totalGross)}g (${tolaCount} तोला) | कुल मूल्य: ${formatCurrency(totalVal)}`
-        : `Available Pieces: ${totalQty} | Total Weight: ${formatWeight(totalGross)}g (${tolaCount} Tolas) | Value: ${formatCurrency(totalVal)}`;
+        ? `उपलब्ध पीस: ${totalQty} | कुल वजन: ${formatWeight(totalGross)} (${tolaCount} तोला) | कुल मूल्य: ${formatCurrency(totalVal)}`
+        : `Available Pieces: ${totalQty} | Total Weight: ${formatWeight(totalGross)} (${tolaCount} Tolas) | Value: ${formatCurrency(totalVal)}`;
 
       const resp = lang === 'mr'
-        ? `### 💎 ${catTitle} स्टॉक तपशील\nशोरूममध्ये **${matchingItems.length} व्हरायटी** (एकूण **${totalQty} नग**) उपलब्ध आहेत:\n- **एकूण ग्रॅम वजन**: **${formatWeight(totalGross)}g** (**${tolaCount} तोळे**)\n- **शुद्ध सोने (२४K)**: **${formatWeight(totalFine)}g**\n- **अंदाजे एकूण विक्री मूल्य (MRP)**: **${formatCurrency(totalVal)}**\n\nखालील तक्त्यामध्ये सर्व उपलब्ध ${catTitle} डिझाइन्स, वजन व थेट विक्री भाव दिलेले आहेत:`
+        ? `### 💎 ${catTitle} स्टॉक तपशील\nशोरूममध्ये **${matchingItems.length} व्हरायटी** (एकूण **${totalQty} नग**) उपलब्ध आहेत:\n- **एकूण ग्रॅम वजन**: **${formatWeight(totalGross)}** (**${tolaCount} तोळे**)\n- **शुद्ध सोने (२४K)**: **${formatWeight(totalFine)}**\n- **अंदाजे एकूण विक्री मूल्य (MRP)**: **${formatCurrency(totalVal)}**\n\nखालील तक्त्यामध्ये सर्व उपलब्ध ${catTitle} डिझाइन्स, वजन व थेट विक्री भाव दिलेले आहेत:`
         : lang === 'hi'
-        ? `### 💎 ${catTitle} स्टॉक विवरण\nशोरूम में **${matchingItems.length} किस्में** (कुल **${totalQty} पीस**) उपलब्ध हैं:\n- **कुल ग्राम वजन**: **${formatWeight(totalGross)}g** (**${tolaCount} तोला**)\n- **शुद्ध सोना (२४K)**: **${formatWeight(totalFine)}g**\n- **अनुमानित कुल बिक्री मूल्य (MRP)**: **${formatCurrency(totalVal)}**\n\nनीचे तालिका में सभी उपलब्ध ${catTitle} डिजाइन, वजन और लाइव बिक्री भाव दिए गए हैं:`
-        : `### 💎 ${catTitle} Inventory in Stock\nFound **${matchingItems.length} active designs** (**${totalQty} pieces**) in the showroom:\n- **Total Gross Metal**: **${formatWeight(totalGross)}g** (**${tolaCount} Tolas**)\n- **Pure Fine Gold (24K)**: **${formatWeight(totalFine)}g**\n- **Estimated Retail Value (Inc. GST)**: **${formatCurrency(totalVal)}**\n\nComplete list with tag numbers, purity, weights, and live computed selling prices below:`;
+        ? `### 💎 ${catTitle} स्टॉक विवरण\nशोरूम में **${matchingItems.length} किस्में** (कुल **${totalQty} पीस**) उपलब्ध हैं:\n- **कुल ग्राम वजन**: **${formatWeight(totalGross)}** (**${tolaCount} तोला**)\n- **शुद्ध सोना (२४K)**: **${formatWeight(totalFine)}**\n- **अनुमानित कुल बिक्री मूल्य (MRP)**: **${formatCurrency(totalVal)}**\n\nनीचे तालिका में सभी उपलब्ध ${catTitle} डिजाइन, वजन और लाइव बिक्री भाव दिए गए हैं:`
+        : `### 💎 ${catTitle} Inventory in Stock\nFound **${matchingItems.length} active designs** (**${totalQty} pieces**) in the showroom:\n- **Total Gross Metal**: **${formatWeight(totalGross)}** (**${tolaCount} Tolas**)\n- **Pure Fine Gold (24K)**: **${formatWeight(totalFine)}**\n- **Estimated Retail Value (Inc. GST)**: **${formatCurrency(totalVal)}**\n\nComplete list with tag numbers, purity, weights, and live computed selling prices below:`;
 
       return {
         response: resp,
@@ -2974,16 +3146,16 @@ ${oldGoldAmount > 0 ? `🪙 *Old Gold (URD) Adjustment:* -₹${formatCurrency(ol
         : `Branch Daily Sales & Revenue Performance: ${branchName}`;
 
       const subtitle = lang === 'mr'
-        ? `एकूण विक्री उलाढाल: ${formatCurrency(totalTurnover)} | बिल संख्या: ${todayBills.length} | सोने विक्री: ${formatWeight(totalMetalSoldGross)}g (${tolaSold} तोळे)`
+        ? `एकूण विक्री उलाढाल: ${formatCurrency(totalTurnover)} | बिल संख्या: ${todayBills.length} | सोने विक्री: ${formatWeight(totalMetalSoldGross)} (${tolaSold} तोळे)`
         : lang === 'hi'
-        ? `कुल बिक्री टर्नओवर: ${formatCurrency(totalTurnover)} | बिल संख्या: ${todayBills.length} | सोना बिक्री: ${formatWeight(totalMetalSoldGross)}g (${tolaSold} तोला)`
-        : `Total Revenue: ${formatCurrency(totalTurnover)} | Invoices: ${todayBills.length} | Metal Sold: ${formatWeight(totalMetalSoldGross)}g (${tolaSold} Tolas)`;
+        ? `कुल बिक्री टर्नओवर: ${formatCurrency(totalTurnover)} | बिल संख्या: ${todayBills.length} | सोना बिक्री: ${formatWeight(totalMetalSoldGross)} (${tolaSold} तोला)`
+        : `Total Revenue: ${formatCurrency(totalTurnover)} | Invoices: ${todayBills.length} | Metal Sold: ${formatWeight(totalMetalSoldGross)} (${tolaSold} Tolas)`;
 
       const resp = lang === 'mr'
-        ? `### 📊 ${branchName} — दैनिक विक्री विश्लेषण\n- **एकूण विक्री उलाढाल (Total Revenue)**: **${formatCurrency(totalTurnover)}**\n- **आज झालेली बिले**: **${todayBills.length} बिले** (सरासरी बिल आकार: **${formatCurrency(avgTicket)}**)\n- **एकूण धातू विक्री**: **${formatWeight(totalMetalSoldGross)} ग्रॅम** (**${tolaSold} तोळे**)\n- **२४K शुद्ध सोने वजन**: **${formatWeight(totalMetalSoldFine)}g Fine Gold**\n\n#### 💳 पेमेंट पद्धतीनुसार जमा (Collection Breakdown):\n- **कॅश काउंटर जमा (Cash In)**: **${formatCurrency(totalCashIn)}**\n- **बँक RTGS / UPI QR जमा**: **${formatCurrency(totalBankIn)}**\n- **जुने मोड सोने ॲडजस्टमेंट**: **₹१,१५,२००**`
+        ? `### 📊 ${branchName} — दैनिक विक्री विश्लेषण\n- **एकूण विक्री उलाढाल (Total Revenue)**: **${formatCurrency(totalTurnover)}**\n- **आज झालेली बिले**: **${todayBills.length} बिले** (सरासरी बिल आकार: **${formatCurrency(avgTicket)}**)\n- **एकूण धातू विक्री**: **${formatWeight(totalMetalSoldGross)} ग्रॅम** (**${tolaSold} तोळे**)\n- **२४K शुद्ध सोने वजन**: **${formatWeight(totalMetalSoldFine)} Fine Gold**\n\n#### 💳 पेमेंट पद्धतीनुसार जमा (Collection Breakdown):\n- **कॅश काउंटर जमा (Cash In)**: **${formatCurrency(totalCashIn)}**\n- **बँक RTGS / UPI QR जमा**: **${formatCurrency(totalBankIn)}**\n- **जुने मोड सोने ॲडजस्टमेंट**: **₹१,१५,२००**`
         : lang === 'hi'
-        ? `### 📊 ${branchName} — दैनिक बिक्री विश्लेषण\n- **कुल बिक्री टर्नओवर (Total Revenue)**: **${formatCurrency(totalTurnover)}**\n- **आज के बिल**: **${todayBills.length} बिल** (औसत बिल आकार: **${formatCurrency(avgTicket)}**)\n- **कुल धातु बिक्री**: **${formatWeight(totalMetalSoldGross)} ग्राम** (**${tolaSold} तोला**)\n- **२४K शुद्ध सोना**: **${formatWeight(totalMetalSoldFine)}g Fine Gold**\n\n#### 💳 भुगतान अनुसार संग्रह (Collection Breakdown):\n- **कैश काउंटर जमा (Cash In)**: **${formatCurrency(totalCashIn)}**\n- **बैंक RTGS / UPI QR जमा**: **${formatCurrency(totalBankIn)}**\n- **पुराना सोना एक्सचेंज छूट**: **₹१,१५,२००**`
-        : `### 📊 ${branchName} — Daily Sales & Turnover Performance\n- **Total Gross Revenue**: **${formatCurrency(totalTurnover)}**\n- **Invoices Completed**: **${todayBills.length} sales bills** (Avg Ticket Size: **${formatCurrency(avgTicket)}**)\n- **Total Metal Dispatched**: **${formatWeight(totalMetalSoldGross)}g** (**${tolaSold} Tolas**)\n- **Fine Pure Gold Equivalent (24K)**: **${formatWeight(totalMetalSoldFine)}g**\n\n#### 💳 Payment Channel Realization:\n- **Counter Cash Collections**: **${formatCurrency(totalCashIn)}**\n- **Bank RTGS & UPI QR Collections**: **${formatCurrency(totalBankIn)}**\n- **Old Gold Trade-in Offset**: **₹1,15,200**`;
+        ? `### 📊 ${branchName} — दैनिक बिक्री विश्लेषण\n- **कुल बिक्री टर्नओवर (Total Revenue)**: **${formatCurrency(totalTurnover)}**\n- **आज के बिल**: **${todayBills.length} बिल** (औसत बिल आकार: **${formatCurrency(avgTicket)}**)\n- **कुल धातु बिक्री**: **${formatWeight(totalMetalSoldGross)} ग्राम** (**${tolaSold} तोला**)\n- **२४K शुद्ध सोना**: **${formatWeight(totalMetalSoldFine)} Fine Gold**\n\n#### 💳 भुगतान अनुसार संग्रह (Collection Breakdown):\n- **कैश काउंटर जमा (Cash In)**: **${formatCurrency(totalCashIn)}**\n- **बैंक RTGS / UPI QR जमा**: **${formatCurrency(totalBankIn)}**\n- **पुराना सोना एक्सचेंज छूट**: **₹१,१५,२००**`
+        : `### 📊 ${branchName} — Daily Sales & Turnover Performance\n- **Total Gross Revenue**: **${formatCurrency(totalTurnover)}**\n- **Invoices Completed**: **${todayBills.length} sales bills** (Avg Ticket Size: **${formatCurrency(avgTicket)}**)\n- **Total Metal Dispatched**: **${formatWeight(totalMetalSoldGross)}** (**${tolaSold} Tolas**)\n- **Fine Pure Gold Equivalent (24K)**: **${formatWeight(totalMetalSoldFine)}**\n\n#### 💳 Payment Channel Realization:\n- **Counter Cash Collections**: **${formatCurrency(totalCashIn)}**\n- **Bank RTGS & UPI QR Collections**: **${formatCurrency(totalBankIn)}**\n- **Old Gold Trade-in Offset**: **₹1,15,200**`;
 
       const branchBreakdownRows = [
         { metric: '22K 916 Hallmarked Jewellery', share: '68%', weight_sold: '101.200g', revenue: formatCurrency(totalTurnover * 0.68) },
@@ -3014,7 +3186,7 @@ ${oldGoldAmount > 0 ? `🪙 *Old Gold (URD) Adjustment:* -₹${formatCurrency(ol
             'Branch Name': branchName,
             'Total Turnover': formatCurrency(totalTurnover),
             'Invoices Completed': `${todayBills.length} Bills`,
-            'Metal Sold': `${formatWeight(totalMetalSoldGross)}g (${tolaSold} Tolas)`,
+            'Metal Sold': `${formatWeight(totalMetalSoldGross)} (${tolaSold} Tolas)`,
             'Cash Realized': formatCurrency(totalCashIn),
             'Bank / UPI QR': formatCurrency(totalBankIn),
           },
@@ -3061,7 +3233,7 @@ ${oldGoldAmount > 0 ? `🪙 *Old Gold (URD) Adjustment:* -₹${formatCurrency(ol
         type: v.vendor_type,
         phone: v.phone,
         city: v.city,
-        gold_due: (v.opening_balance_gold_fine_gm || 0) > 0 ? `${formatWeight(v.opening_balance_gold_fine_gm || 0)}g` : '0.000g',
+        gold_due: (v.opening_balance_gold_fine_gm || 0) > 0 ? `${formatWeight(v.opening_balance_gold_fine_gm || 0)}` : '0.000g',
         cash_due: formatCurrency(v.opening_balance_cash || 0),
         status: v.status,
       }));
@@ -3073,16 +3245,16 @@ ${oldGoldAmount > 0 ? `🪙 *Old Gold (URD) Adjustment:* -₹${formatCurrency(ol
         : 'Registered Bullion Suppliers & Vendor Master Directory';
 
       const subtitle = lang === 'mr'
-        ? `एकूण सप्लायर्स: ${vendorList.length} | येणे/देणे बाकी रक्कम: ${formatCurrency(totalCashDue)} | शुद्ध सोने बाकी: ${formatWeight(totalGoldDue)}g`
+        ? `एकूण सप्लायर्स: ${vendorList.length} | येणे/देणे बाकी रक्कम: ${formatCurrency(totalCashDue)} | शुद्ध सोने बाकी: ${formatWeight(totalGoldDue)}`
         : lang === 'hi'
-        ? `कुल सप्लायर्स: ${vendorList.length} | कुल बकाया राशि: ${formatCurrency(totalCashDue)} | शुद्ध सोना बकाया: ${formatWeight(totalGoldDue)}g`
-        : `Total Suppliers: ${vendorList.length} | Total Outstanding: ${formatCurrency(totalCashDue)} | Fine Gold Due: ${formatWeight(totalGoldDue)}g`;
+        ? `कुल सप्लायर्स: ${vendorList.length} | कुल बकाया राशि: ${formatCurrency(totalCashDue)} | शुद्ध सोना बकाया: ${formatWeight(totalGoldDue)}`
+        : `Total Suppliers: ${vendorList.length} | Total Outstanding: ${formatCurrency(totalCashDue)} | Fine Gold Due: ${formatWeight(totalGoldDue)}`;
 
       const resp = lang === 'mr'
         ? `### 🏢 नोंदणीकृत सप्लायर व व्हेंडर यादी (Vendor Master)\nएकूण **${vendorList.length} सप्लायर्स/व्यापारी** सिस्टीममध्ये नोंदणीकृत आहेत:\n- **एकूण बाकी देय रक्कम (Cash Payable)**: **${formatCurrency(totalCashDue)}**\n- **शुद्ध सोने देय बाकी (24K Gold Due)**: **${formatWeight(totalGoldDue)} ग्रॅम**\n- **चांदी देय बाकी (Fine Silver Due)**: **${formatWeight(totalSilverDue)} ग्रॅम**\n\nखालील तक्त्यामध्ये सप्लायर कोड, नाव, प्रकार, संपर्क फोन आणि शिल्लक हिशोब दिलेला आहे. खरेदी बिलामध्ये हे सर्व सप्लायर आपोआप ड्रॉपडाउनमध्ये दिसतील:`
         : lang === 'hi'
         ? `### 🏢 पंजीकृत सप्लायर व वेंडर सूची (Vendor Master)\nकुल **${vendorList.length} सप्लायर्स/व्यापारी** सिस्टम में पंजीकृत हैं:\n- **कुल बकाया देय राशि (Cash Payable)**: **${formatCurrency(totalCashDue)}**\n- **शुद्ध सोना देय बकाया (24K Gold Due)**: **${formatWeight(totalGoldDue)} ग्राम**\n- **चांदी देय बकाया (Fine Silver Due)**: **${formatWeight(totalSilverDue)} ग्राम**\n\nनीचे तालिका में सप्लायर कोड, नाम, श्रेणी, संपर्क और बकाया विवरण दिया गया है। खरीद बिल में ये सभी सप्लायर ड्रॉपडाउन में उपलब्ध हैं:`
-        : `### 🏢 Registered Bullion Suppliers & Vendor Master\nFound **${vendorList.length} registered vendors & bullion suppliers** in the system:\n- **Total Cash Payables**: **${formatCurrency(totalCashDue)}**\n- **Pure 24K Gold Due**: **${formatWeight(totalGoldDue)}g**\n- **Fine Silver Due**: **${formatWeight(totalSilverDue)}g**\n\nAll registered vendors automatically appear in the Purchase Invoice supplier dropdown and ledger accounts:`;
+        : `### 🏢 Registered Bullion Suppliers & Vendor Master\nFound **${vendorList.length} registered vendors & bullion suppliers** in the system:\n- **Total Cash Payables**: **${formatCurrency(totalCashDue)}**\n- **Pure 24K Gold Due**: **${formatWeight(totalGoldDue)}**\n- **Fine Silver Due**: **${formatWeight(totalSilverDue)}**\n\nAll registered vendors automatically appear in the Purchase Invoice supplier dropdown and ledger accounts:`;
 
       return {
         response: resp,
@@ -3109,8 +3281,8 @@ ${oldGoldAmount > 0 ? `🪙 *Old Gold (URD) Adjustment:* -₹${formatCurrency(ol
           details: {
             'Total Active Suppliers': `${vendorList.filter((v) => v.status === 'Active').length} Vendors`,
             'Total Cash Payable': formatCurrency(totalCashDue),
-            'Fine 24K Gold Due': `${formatWeight(totalGoldDue)}g`,
-            'Fine Silver Due': `${formatWeight(totalSilverDue)}g`,
+            'Fine 24K Gold Due': `${formatWeight(totalGoldDue)}`,
+            'Fine Silver Due': `${formatWeight(totalSilverDue)}`,
             'Purchase Screen Linked': 'Auto-synced in F5 Dropdown',
           },
           actions: [
@@ -3151,23 +3323,23 @@ ${oldGoldAmount > 0 ? `🪙 *Old Gold (URD) Adjustment:* -₹${formatCurrency(ol
         monthly_plan: formatCurrency(m.monthly_amt),
         progress: `${m.installments_paid}/${m.tenure_months} (${Math.round((m.installments_paid / m.tenure_months) * 100)}%)`,
         accumulated_amt: formatCurrency(m.accumulated_amt),
-        gold_accrued: `${formatWeight(m.gold_wt_accrued)}g`,
+        gold_accrued: `${formatWeight(m.gold_wt_accrued)}`,
         bonus: formatCurrency(m.bonus_contribution),
         status: m.status,
       }));
 
       const title = lang === 'mr' ? 'सुवर्ण निधी मासिक भिशी ग्राहक यादी' : lang === 'hi' ? 'स्वर्ण निधि मासिक भिशी ग्राहक सूची' : 'Swarna Nidhi - Gold Savings Scheme Members';
       const subtitle = lang === 'mr'
-        ? `एकूण ग्राहक: ${members.length} | जमा रक्कम: ${formatCurrency(totalAccumulated)} | जमा सोने: ${formatWeight(totalGoldAccrued)}g`
+        ? `एकूण ग्राहक: ${members.length} | जमा रक्कम: ${formatCurrency(totalAccumulated)} | जमा सोने: ${formatWeight(totalGoldAccrued)}`
         : lang === 'hi'
-        ? `कुल सदस्य: ${members.length} | कुल जमा: ${formatCurrency(totalAccumulated)} | संचित सोना: ${formatWeight(totalGoldAccrued)}g`
-        : `Total Members: ${members.length} | Total Deposits: ${formatCurrency(totalAccumulated)} | Total Gold Accrued: ${formatWeight(totalGoldAccrued)}g`;
+        ? `कुल सदस्य: ${members.length} | कुल जमा: ${formatCurrency(totalAccumulated)} | संचित सोना: ${formatWeight(totalGoldAccrued)}`
+        : `Total Members: ${members.length} | Total Deposits: ${formatCurrency(totalAccumulated)} | Total Gold Accrued: ${formatWeight(totalGoldAccrued)}`;
 
       const resp = lang === 'mr'
-        ? `### 🪙 सुवर्ण निधी भिशी ग्राहक तपशील\nसध्या **${members.length} ग्राहक** सक्रिय भिशी योजनेमध्ये आहेत.\n- एकूण जमा रक्कम: **${formatCurrency(totalAccumulated)}**\n- एकूण संचित सोने: **${formatWeight(totalGoldAccrued)}g**\nखालील तक्त्यामध्ये सर्व ग्राहकांचा सविस्तर हिशोब दिलेला आहे:`
+        ? `### 🪙 सुवर्ण निधी भिशी ग्राहक तपशील\nसध्या **${members.length} ग्राहक** सक्रिय भिशी योजनेमध्ये आहेत.\n- एकूण जमा रक्कम: **${formatCurrency(totalAccumulated)}**\n- एकूण संचित सोने: **${formatWeight(totalGoldAccrued)}**\nखालील तक्त्यामध्ये सर्व ग्राहकांचा सविस्तर हिशोब दिलेला आहे:`
         : lang === 'hi'
-        ? `### 🪙 स्वर्ण निधि भिशी ग्राहक विवरण\nवर्तमान में **${members.length} सदस्य** सक्रिय भिशी योजना में शामिल हैं।\n- कुल संचित जमा: **${formatCurrency(totalAccumulated)}**\n- कुल जमा सोना: **${formatWeight(totalGoldAccrued)}g**\nनीचे तालिका में सभी सदस्यों का विवरण दिया गया है:`
-        : `### 🪙 Swarna Nidhi Gold Savings Scheme\nCurrently **${members.length} active members** are enrolled in the 11+1 monthly gold accumulation plan.\n- Total Accumulated Funds: **${formatCurrency(totalAccumulated)}**\n- Total Gold Accrued: **${formatWeight(totalGoldAccrued)}g**\nDetailed membership ledger table below:`;
+        ? `### 🪙 स्वर्ण निधि भिशी ग्राहक विवरण\nवर्तमान में **${members.length} सदस्य** सक्रिय भिशी योजना में शामिल हैं।\n- कुल संचित जमा: **${formatCurrency(totalAccumulated)}**\n- कुल जमा सोना: **${formatWeight(totalGoldAccrued)}**\nनीचे तालिका में सभी सदस्यों का विवरण दिया गया है:`
+        : `### 🪙 Swarna Nidhi Gold Savings Scheme\nCurrently **${members.length} active members** are enrolled in the 11+1 monthly gold accumulation plan.\n- Total Accumulated Funds: **${formatCurrency(totalAccumulated)}**\n- Total Gold Accrued: **${formatWeight(totalGoldAccrued)}**\nDetailed membership ledger table below:`;
 
       return {
         response: resp,
@@ -3214,8 +3386,8 @@ ${oldGoldAmount > 0 ? `🪙 *Old Gold (URD) Adjustment:* -₹${formatCurrency(ol
         huid: i.huid || 'B9K8L1',
         item_name: i.item_name,
         category: i.category,
-        gross_wt: `${formatWeight(i.gross_wt)}g`,
-        net_wt: `${formatWeight(i.net_wt)}g`,
+        gross_wt: `${formatWeight(i.gross_wt)}`,
+        net_wt: `${formatWeight(i.net_wt)}`,
         purity: `${i.purity}%`,
         print_status: 'Ready to Print',
       }));
@@ -3271,9 +3443,9 @@ ${oldGoldAmount > 0 ? `🪙 *Old Gold (URD) Adjustment:* -₹${formatCurrency(ol
         huid: i.huid || 'B9K8L1',
         item_name: i.item_name,
         category: i.category,
-        gross_wt: `${formatWeight(i.gross_wt)}g`,
-        net_wt: `${formatWeight(i.net_wt)}g`,
-        fine_wt: `${formatWeight(i.fine_wt)}g`,
+        gross_wt: `${formatWeight(i.gross_wt)}`,
+        net_wt: `${formatWeight(i.net_wt)}`,
+        fine_wt: `${formatWeight(i.fine_wt)}`,
         val: formatCurrency(i.total_value || (i.net_wt * (i.rate_per_gm || this.context.gold22kRate))),
       }));
 
@@ -3332,25 +3504,25 @@ ${oldGoldAmount > 0 ? `🪙 *Old Gold (URD) Adjustment:* -₹${formatCurrency(ol
         lot_id: i.id.replace('stk-pur-', 'LOT-'),
         item_name: i.item_name,
         category: i.category,
-        gross_wt: `${formatWeight(i.gross_wt)}g`,
-        net_wt: `${formatWeight(i.net_wt)}g`,
+        gross_wt: `${formatWeight(i.gross_wt)}`,
+        net_wt: `${formatWeight(i.net_wt)}`,
         purity: `${i.purity}%`,
-        fine_wt: `${formatWeight(i.fine_wt)}g`,
+        fine_wt: `${formatWeight(i.fine_wt)}`,
         val: formatCurrency(i.total_value || (i.net_wt * (i.rate_per_gm || this.context.gold22kRate))),
       }));
 
       const resp = lang === 'mr'
-        ? `### 📦 लूज स्टॉक (विना-टॅग लॉट) तपशील\n- एकूण लूज लॉट्स: **${looseItems.length}**\n- एकूण लूज धातू वजन: **${formatWeight(totalLooseGross)}g**\n- शुद्ध सोने (Fine Gold): **${formatWeight(totalLooseFine)}g**\n- अंदाजे मूल्य: **${formatCurrency(totalLooseVal)}**\nहे लॉट तुम्ही बारकोड स्टुडिओमधून टॅग मध्ये रूपांतरित करू शकता:`
+        ? `### 📦 लूज स्टॉक (विना-टॅग लॉट) तपशील\n- एकूण लूज लॉट्स: **${looseItems.length}**\n- एकूण लूज धातू वजन: **${formatWeight(totalLooseGross)}**\n- शुद्ध सोने (Fine Gold): **${formatWeight(totalLooseFine)}**\n- अंदाजे मूल्य: **${formatCurrency(totalLooseVal)}**\nहे लॉट तुम्ही बारकोड स्टुडिओमधून टॅग मध्ये रूपांतरित करू शकता:`
         : lang === 'hi'
-        ? `### 📦 लूज स्टॉक (बिना-टैग लॉट) विवरण\n- कुल लूज लॉट्स: **${looseItems.length}**\n- कुल लूज वजन: **${formatWeight(totalLooseGross)}g**\n- शुद्ध सोना (Fine Gold): **${formatWeight(totalLooseFine)}g**\n- अनुमानित मूल्य: **${formatCurrency(totalLooseVal)}**\nइन लॉट्स को आप बारकोड स्टूडियो से टैग में बदल सकते हैं:`
-        : `### 📦 Loose Inventory (Untagged Inward Lots)\n- Total Loose Lots: **${looseItems.length}**\n- Total Loose Gross Weight: **${formatWeight(totalLooseGross)}g**\n- Fine Gold Equivalent: **${formatWeight(totalLooseFine)}g**\n- Valuation: **${formatCurrency(totalLooseVal)}**\nConvert these wholesale lots into tagged showroom display pieces in Barcode Studio:`;
+        ? `### 📦 लूज स्टॉक (बिना-टैग लॉट) विवरण\n- कुल लूज लॉट्स: **${looseItems.length}**\n- कुल लूज वजन: **${formatWeight(totalLooseGross)}**\n- शुद्ध सोना (Fine Gold): **${formatWeight(totalLooseFine)}**\n- अनुमानित मूल्य: **${formatCurrency(totalLooseVal)}**\nइन लॉट्स को आप बारकोड स्टूडियो से टैग में बदल सकते हैं:`
+        : `### 📦 Loose Inventory (Untagged Inward Lots)\n- Total Loose Lots: **${looseItems.length}**\n- Total Loose Gross Weight: **${formatWeight(totalLooseGross)}**\n- Fine Gold Equivalent: **${formatWeight(totalLooseFine)}**\n- Valuation: **${formatCurrency(totalLooseVal)}**\nConvert these wholesale lots into tagged showroom display pieces in Barcode Studio:`;
 
       return {
         response: resp,
         language: lang,
         tableData: {
           title: lang === 'mr' ? 'लूज स्टॉक लॉट यादी' : lang === 'hi' ? 'लूज स्टॉक सूची' : 'Loose Stock Inventory Lots',
-          subtitle: `Total Weight: ${formatWeight(totalLooseGross)}g (${formatWeight(totalLooseFine)}g fine gold)`,
+          subtitle: `Total Weight: ${formatWeight(totalLooseGross)} (${formatWeight(totalLooseFine)} fine gold)`,
           columns: [
             { key: 'lot_id', label: 'Lot ID', align: 'left', format: 'badge' },
             { key: 'item_name', label: 'Item Lot Name', align: 'left', format: 'text' },
@@ -3390,23 +3562,23 @@ ${oldGoldAmount > 0 ? `🪙 *Old Gold (URD) Adjustment:* -₹${formatCurrency(ol
       const goldVal = goldItems.reduce((s, i) => s + (i.total_value || (i.net_wt * (i.rate_per_gm || this.context.gold22kRate))), 0);
 
       const rows = [
-        { category: '22K 916 Hallmarked Jewellery', purity: '91.6%', gross: `${formatWeight(goldGross * 0.72)}g`, fine: `${formatWeight(goldGross * 0.72 * 0.916)}g`, val: formatCurrency(goldVal * 0.72) },
-        { category: '24K Pure Bullion Bars & Coins', purity: '99.9%', gross: `${formatWeight(goldGross * 0.18)}g`, fine: `${formatWeight(goldGross * 0.18 * 0.999)}g`, val: formatCurrency(goldVal * 0.18) },
-        { category: 'URD Old Gold Scrap Vault', purity: '84.0%', gross: `${formatWeight(goldGross * 0.10)}g`, fine: `${formatWeight(goldGross * 0.10 * 0.84)}g`, val: formatCurrency(goldVal * 0.10) },
+        { category: '22K 916 Hallmarked Jewellery', purity: '91.6%', gross: `${formatWeight(goldGross * 0.72)}`, fine: `${formatWeight(goldGross * 0.72 * 0.916)}`, val: formatCurrency(goldVal * 0.72) },
+        { category: '24K Pure Bullion Bars & Coins', purity: '99.9%', gross: `${formatWeight(goldGross * 0.18)}`, fine: `${formatWeight(goldGross * 0.18 * 0.999)}`, val: formatCurrency(goldVal * 0.18) },
+        { category: 'URD Old Gold Scrap Vault', purity: '84.0%', gross: `${formatWeight(goldGross * 0.10)}`, fine: `${formatWeight(goldGross * 0.10 * 0.84)}`, val: formatCurrency(goldVal * 0.10) },
       ];
 
       const resp = lang === 'mr'
-        ? `### 👑 एकूण उपलब्ध सोने (Metal Stock Summary)\n- **एकूण ग्रॅम वजन**: **${formatWeight(goldGross)} ग्रॅम**\n- **तोळे मध्ये**: **${tolaCount} तोळे** (१ तोळा = ११.६६४ ग्रॅम)\n- **शुद्ध सोने (Fine Gold Equivalent)**: **${formatWeight(goldFine)}g 24K**\n- **अंदाजे एकूण भांडवल मूल्य**: **${formatCurrency(goldVal)}**\n- आजचा २२ कॅरेट भाव: ₹${this.context.gold22kRate.toLocaleString('en-IN')}/१० ग्रॅम`
+        ? `### 👑 एकूण उपलब्ध सोने (Metal Stock Summary)\n- **एकूण ग्रॅम वजन**: **${formatWeight(goldGross)} ग्रॅम**\n- **तोळे मध्ये**: **${tolaCount} तोळे** (१ तोळा = ११.६६४ ग्रॅम)\n- **शुद्ध सोने (Fine Gold Equivalent)**: **${formatWeight(goldFine)} 24K**\n- **अंदाजे एकूण भांडवल मूल्य**: **${formatCurrency(goldVal)}**\n- आजचा २२ कॅरेट भाव: ₹${this.context.gold22kRate.toLocaleString('en-IN')}/१० ग्रॅम`
         : lang === 'hi'
-        ? `### 👑 कुल उपलब्ध सोना (Metal Stock Summary)\n- **कुल ग्राम वजन**: **${formatWeight(goldGross)} ग्राम**\n- **तोला में**: **${tolaCount} तोला** (१ तोला = ११.६६४ ग्राम)\n- **शुद्ध सोना (Fine Gold)**: **${formatWeight(goldFine)}g 24K**\n- **कुल स्टॉक मूल्य**: **${formatCurrency(goldVal)}**\n- आज का २२ कैरेट भाव: ₹${this.context.gold22kRate.toLocaleString('en-IN')}/१० ग्राम`
-        : `### 👑 Total Gold Metal Inventory Breakdown\n- **Total Gross Metal**: **${formatWeight(goldGross)}g** (**${tolaCount} Tolas**)\n- **Pure Fine Gold Eq (24K)**: **${formatWeight(goldFine)}g**\n- **Total Stock Valuation**: **${formatCurrency(goldVal)}**\n- Live 22K 916 Rate: ₹${this.context.gold22kRate.toLocaleString('en-IN')}/10g | 24K: ₹${this.context.gold24kRate.toLocaleString('en-IN')}/10g`;
+        ? `### 👑 कुल उपलब्ध सोना (Metal Stock Summary)\n- **कुल ग्राम वजन**: **${formatWeight(goldGross)} ग्राम**\n- **तोला में**: **${tolaCount} तोला** (१ तोला = ११.६६४ ग्राम)\n- **शुद्ध सोना (Fine Gold)**: **${formatWeight(goldFine)} 24K**\n- **कुल स्टॉक मूल्य**: **${formatCurrency(goldVal)}**\n- आज का २२ कैरेट भाव: ₹${this.context.gold22kRate.toLocaleString('en-IN')}/१० ग्राम`
+        : `### 👑 Total Gold Metal Inventory Breakdown\n- **Total Gross Metal**: **${formatWeight(goldGross)}** (**${tolaCount} Tolas**)\n- **Pure Fine Gold Eq (24K)**: **${formatWeight(goldFine)}**\n- **Total Stock Valuation**: **${formatCurrency(goldVal)}**\n- Live 22K 916 Rate: ₹${this.context.gold22kRate.toLocaleString('en-IN')}/10g | 24K: ₹${this.context.gold24kRate.toLocaleString('en-IN')}/10g`;
 
       return {
         response: resp,
         language: lang,
         tableData: {
           title: lang === 'mr' ? 'धातू प्रकारानुसार सोने शिल्लक' : lang === 'hi' ? 'धातु प्रकार अनुसार सोना स्टॉक' : 'Metal Stock Breakdown by Category',
-          subtitle: `Total: ${formatWeight(goldGross)}g (${tolaCount} Tolas) • Value: ${formatCurrency(goldVal)}`,
+          subtitle: `Total: ${formatWeight(goldGross)} (${tolaCount} Tolas) • Value: ${formatCurrency(goldVal)}`,
           columns: [
             { key: 'category', label: 'Gold Category', align: 'left', format: 'text' },
             { key: 'purity', label: 'Purity %', align: 'center', format: 'text' },
@@ -3511,21 +3683,21 @@ ${oldGoldAmount > 0 ? `🪙 *Old Gold (URD) Adjustment:* -₹${formatCurrency(ol
         name: d.customer_name,
         phone: d.phone,
         balance: formatCurrency(d.balance),
-        pending_wt: `${formatWeight(d.pending_wt)}g`,
+        pending_wt: `${formatWeight(d.pending_wt)}`,
       }));
 
       const resp = lang === 'mr'
         ? `### 👥 नोंदणीकृत ग्राहक व उधारी बाकीदार यादी (Customer Master)\n- **एकूण ग्राहक/बाकीदार**: **${debtors.length} ग्राहक**\n- **एकूण बाकी रक्कम**: **${formatCurrency(totalPendingCash)}**\n- **एकूण प्रलंबित सोने**: **${formatWeight(totalPendingWt)} ग्रॅम**`
         : lang === 'hi'
         ? `### 👥 पंजीकृत ग्राहक व बकाया सूची (Customer Master)\n- **कुल ग्राहक/देनदार**: **${debtors.length} ग्राहक**\n- **कुल बकाया राशि**: **${formatCurrency(totalPendingCash)}**\n- **कुल बकाया सोना**: **${formatWeight(totalPendingWt)} ग्राम**`
-        : `### 👥 Customer Directory & Debtors Ledger\n- **Total Registered Debtors**: ${debtors.length} parties\n- **Total Cash Outstanding**: **${formatCurrency(totalPendingCash)}**\n- **Pending Metal Dues**: **${formatWeight(totalPendingWt)}g**`;
+        : `### 👥 Customer Directory & Debtors Ledger\n- **Total Registered Debtors**: ${debtors.length} parties\n- **Total Cash Outstanding**: **${formatCurrency(totalPendingCash)}**\n- **Pending Metal Dues**: **${formatWeight(totalPendingWt)}**`;
 
       return {
         response: resp,
         language: lang,
         tableData: {
           title: lang === 'mr' ? 'ग्राहक खाते व उधारी लेजर' : lang === 'hi' ? 'ग्राहक खाता व बकाया लेजर' : 'Customer Directory & Debtors Ledger',
-          subtitle: `Total Dues: ${formatCurrency(totalPendingCash)} | Metal Dues: ${formatWeight(totalPendingWt)}g`,
+          subtitle: `Total Dues: ${formatCurrency(totalPendingCash)} | Metal Dues: ${formatWeight(totalPendingWt)}`,
           columns: [
             { key: 'code', label: 'Code', align: 'left', format: 'badge' },
             { key: 'name', label: 'Customer Name', align: 'left', format: 'text' },
@@ -3577,10 +3749,10 @@ ${oldGoldAmount > 0 ? `🪙 *Old Gold (URD) Adjustment:* -₹${formatCurrency(ol
       }));
 
       const resp = lang === 'mr'
-        ? `### 🔨 कारागीर व सुवर्णकार मास्टर डिरेक्टरी (${karagirList.length} कारागीर)\n- **एकूण ॲक्टिव्ह कारागीर**: **${karagirList.length}**\n- **सध्या चालू जॉब्स (Active Jobs)**: **${totalActiveJobs} ऑर्डर्स**\n- **वर्कशॉपमधील फाइन गोल्ड शिल्लक**: **${formatWeight(totalFineGoldInWorkshop)}g**\nखालील तक्त्यातून कारागीर निवडून तुम्ही थेट **नवीन ऑर्डर (F7)** बुक करू शकता किंवा कारागीर मास्टर व्यवस्थापित करू शकता:`
+        ? `### 🔨 कारागीर व सुवर्णकार मास्टर डिरेक्टरी (${karagirList.length} कारागीर)\n- **एकूण ॲक्टिव्ह कारागीर**: **${karagirList.length}**\n- **सध्या चालू जॉब्स (Active Jobs)**: **${totalActiveJobs} ऑर्डर्स**\n- **वर्कशॉपमधील फाइन गोल्ड शिल्लक**: **${formatWeight(totalFineGoldInWorkshop)}**\nखालील तक्त्यातून कारागीर निवडून तुम्ही थेट **नवीन ऑर्डर (F7)** बुक करू शकता किंवा कारागीर मास्टर व्यवस्थापित करू शकता:`
         : lang === 'hi'
-        ? `### 🔨 कारीगर व सुनार मास्टर डायरेक्टरी (${karagirList.length} कारीगर)\n- **कुल सक्रिय कारीगर**: **${karagirList.length}**\n- **कार्य प्रगति पर (Active Jobs)**: **${totalActiveJobs} ऑर्डर्स**\n- **वर्कशॉप में शुद्ध सोना**: **${formatWeight(totalFineGoldInWorkshop)}g**\nनीचे दी गई तालिका से कारीगर चुनकर सीधे **नई ऑर्डर (F7)** बुक करें या कारीगर मास्टर प्रबंधित करें:`
-        : `### 🔨 Karagir & Goldsmith Master Directory (${karagirList.length} Artisans)\n- **Active Master Goldsmiths**: **${karagirList.length} registered**\n- **In-Progress Workshop Jobs**: **${totalActiveJobs} active orders**\n- **Fine Gold in Workshops**: **${formatWeight(totalFineGoldInWorkshop)}g**\nView making rates (₹/g), standard wastage tolerances, and assign jobs in New Order Booking (F7):`;
+        ? `### 🔨 कारीगर व सुनार मास्टर डायरेक्टरी (${karagirList.length} कारीगर)\n- **कुल सक्रिय कारीगर**: **${karagirList.length}**\n- **कार्य प्रगति पर (Active Jobs)**: **${totalActiveJobs} ऑर्डर्स**\n- **वर्कशॉप में शुद्ध सोना**: **${formatWeight(totalFineGoldInWorkshop)}**\nनीचे दी गई तालिका से कारीगर चुनकर सीधे **नई ऑर्डर (F7)** बुक करें या कारीगर मास्टर प्रबंधित करें:`
+        : `### 🔨 Karagir & Goldsmith Master Directory (${karagirList.length} Artisans)\n- **Active Master Goldsmiths**: **${karagirList.length} registered**\n- **In-Progress Workshop Jobs**: **${totalActiveJobs} active orders**\n- **Fine Gold in Workshops**: **${formatWeight(totalFineGoldInWorkshop)}**\nView making rates (₹/g), standard wastage tolerances, and assign jobs in New Order Booking (F7):`;
 
       return {
         response: resp,
@@ -3848,8 +4020,10 @@ ${oldGoldAmount > 0 ? `🪙 *Old Gold (URD) Adjustment:* -₹${formatCurrency(ol
       onSaveAccount: (account: AccountMaster) => void;
       onSaveRefinery: (record: RefineryRecord) => void;
       onAddItemToStock: (item: StockItem) => void;
+      onSaveSale?: (sale: SalesInvoiceRecord) => void;
       onSaveSalesInvoice?: (invoiceData: any) => void;
       onAddDayBookEntry?: (entry: DayBookEntry) => void;
+      onSaveCustomer?: (customer: CustomerRecord) => void;
     }
   ): {
     success: boolean;
@@ -3936,15 +4110,15 @@ ${oldGoldAmount > 0 ? `🪙 *Old Gold (URD) Adjustment:* -₹${formatCurrency(ol
 
         return {
           success: true,
-          message: `✅ **खरेदी व्हाउचर #${invoiceNo} यशस्वीरित्या नोंदवले! (Purchase Voucher Recorded)**\n- **${formatWeight(grossWt)}g** ${data.item_name} लूज स्टॉक मध्ये जमा झाले.\n- एकूण किंमत: **${formatCurrency(totalAmt)}** (+ ३% GST: ${formatCurrency(Math.round(totalAmt * 0.03))}).\n- डे बुक आणि सप्लायर खाते अपडेट झाले.`,
+          message: `✅ **खरेदी व्हाउचर #${invoiceNo} यशस्वीरित्या नोंदवले! (Purchase Voucher Recorded)**\n- **${formatWeight(grossWt)}** ${data.item_name} लूज स्टॉक मध्ये जमा झाले.\n- एकूण किंमत: **${formatCurrency(totalAmt)}** (+ ३% GST: ${formatCurrency(Math.round(totalAmt * 0.03))}).\n- डे बुक आणि सप्लायर खाते अपडेट झाले.`,
           cardData: {
             type: 'purchase_receipt',
             title: `Purchase Voucher #${invoiceNo}`,
             details: {
               'Supplier': data.supplier_name,
               'Item Lot': data.item_name,
-              'Gross / Net Weight': `${formatWeight(grossWt)}g / ${formatWeight(netWt)}g`,
-              'Purity & Fine Gold': `${purity}% (${formatWeight(fineWt)}g fine)`,
+              'Gross / Net Weight': `${formatWeight(grossWt)} / ${formatWeight(netWt)}`,
+              'Purity & Fine Gold': `${purity}% (${formatWeight(fineWt)} fine)`,
               'Rate per Gram': `₹${rate.toLocaleString('en-IN')}`,
               'Total Bill Amount': formatCurrency(Math.round(totalAmt * 1.03)),
               'Settlement Mode': data.payment_mode,
@@ -3990,7 +4164,7 @@ ${oldGoldAmount > 0 ? `🪙 *Old Gold (URD) Adjustment:* -₹${formatCurrency(ol
 
         return {
           success: true,
-          message: `✅ **बारकोड टॅग #${tagNo} जनरेट झाला! (Barcode Tag Created)**\n- दागिना: **${data.item_name}**\n- वजन: **${formatWeight(grossWt)}g** (निव्वळ: ${formatWeight(netWt)}g)\n- BIS HUID: **${huid}**\n- शोरूम डिस्प्ले स्टॉक मध्ये जोडले. बारकोड स्टुडिओमध्ये लेबल प्रिंटसाठी तयार!`,
+          message: `✅ **बारकोड टॅग #${tagNo} जनरेट झाला! (Barcode Tag Created)**\n- दागिना: **${data.item_name}**\n- वजन: **${formatWeight(grossWt)}** (निव्वळ: ${formatWeight(netWt)})\n- BIS HUID: **${huid}**\n- शोरूम डिस्प्ले स्टॉक मध्ये जोडले. बारकोड स्टुडिओमध्ये लेबल प्रिंटसाठी तयार!`,
           cardData: {
             type: 'barcode_tag',
             title: `Tag #${tagNo} • ${huid}`,
@@ -3998,7 +4172,7 @@ ${oldGoldAmount > 0 ? `🪙 *Old Gold (URD) Adjustment:* -₹${formatCurrency(ol
               'Tag No': tagNo,
               'HUID': huid,
               'Item Description': data.item_name,
-              'Gross / Net Weight': `${formatWeight(grossWt)}g / ${formatWeight(netWt)}g`,
+              'Gross / Net Weight': `${formatWeight(grossWt)} / ${formatWeight(netWt)}`,
               'Purity': `${purity}% (22K 916)`,
               'Making Charges': `₹${making}/g`,
               'Est. Tag Value': formatCurrency(totalVal),
@@ -4011,57 +4185,195 @@ ${oldGoldAmount > 0 ? `🪙 *Old Gold (URD) Adjustment:* -₹${formatCurrency(ol
         };
       }
 
-      // 3. EXECUTE SALES POS INVOICE
+      // 3. EXECUTE SALES POS INVOICE (REAL ERP INTEGRATION)
       case 'sales_invoice': {
-        const netWt = Number(data.net_wt) || 15.5;
-        const rate = Number(data.rate) || this.context.gold22kRate;
-        const making = Number(data.making_per_gm) || 450;
-        const metalVal = netWt * rate;
-        const makingVal = netWt * making;
-        const taxableVal = metalVal + makingVal + 45;
-        const gstVal = Math.round(taxableVal * 0.03);
-        const oldGold = Number(data.old_gold_amount) || 0;
-        const totalInvoice = Math.round(taxableVal + gstVal - oldGold);
-        const invNo = `INV-2026-${Math.floor(100 + Math.random() * 900)}`;
+        const custQuery = String(data.customer_name || 'Walk-in Customer').trim();
+        const phoneInput = String(data.phone || '').replace(/\D/g, '').slice(-10);
+        const matchedCustomer = (this.context.customers || []).find(
+          (c) =>
+            (custQuery && c.customer_name.toLowerCase() === custQuery.toLowerCase()) ||
+            (phoneInput.length === 10 && c.phone.replace(/\D/g, '').endsWith(phoneInput))
+        );
 
-        if (callbacks.onAddDayBookEntry) {
-          const isCash = data.payment_mode === 'Cash';
-          const isSplit = data.payment_mode === 'Split';
-          const isBank = data.payment_mode === 'UPI/Card';
+        const itemQuery = String(data.item_name || '22K 916 Gold Ornament').trim();
+        const itemTokens = itemQuery
+          .toLowerCase()
+          .split(/\s+/)
+          .filter((t) => t.length >= 3 && !['22k', '24k', '18k', '916', 'gold', 'item'].includes(t));
+        const matchedStock = (this.context.stockItems || []).find(
+          (s) =>
+            (data.stock_id && s.id === data.stock_id) ||
+            (s.tag_no && s.tag_no.toLowerCase() === itemQuery.toLowerCase()) ||
+            (s.huid && s.huid.toLowerCase() === itemQuery.toLowerCase()) ||
+            s.item_name.toLowerCase().includes(itemQuery.toLowerCase()) ||
+            (itemTokens.length > 0 && itemTokens.every((tok) => s.item_name.toLowerCase().includes(tok)))
+        );
 
+        const qty = Math.max(1, Number(data.qty) || 1);
+        const netWt = roundTo(Number(data.net_wt) || matchedStock?.net_wt || 15.5, 3);
+        const purity = Number(data.purity) || matchedStock?.purity || 91.6;
+        const defaultRate =
+          purity >= 99
+            ? this.context.gold24kRate
+            : matchedStock?.category === 'Silver'
+              ? this.context.silverRate
+              : this.context.gold22kRate;
+        const rate = Number(data.rate) || defaultRate;
+        const making = data.making_per_gm !== undefined && data.making_per_gm !== '' ? Number(data.making_per_gm) : 450;
+        const hallmark = 45;
+        const metalVal = roundTo(netWt * rate, 2);
+        const makingVal = roundTo(netWt * making, 2);
+        const taxableVal = roundTo(metalVal + makingVal + hallmark, 2);
+
+        const customerState = matchedCustomer?.state || SHOWROOM_STATE;
+        const interState = isInterStateSupply(customerState);
+        const gstVal = roundTo(taxableVal * 0.03, 2);
+        const cgstAmt = interState ? 0 : roundTo(gstVal / 2, 2);
+        const sgstAmt = interState ? 0 : roundTo(gstVal - cgstAmt, 2);
+        const igstAmt = interState ? gstVal : 0;
+
+        const grossBill = Math.round(taxableVal + gstVal);
+        const oldGold = Math.max(0, Number(data.old_gold_amount) || 0);
+        const orderAdvance = Math.max(0, Number(data.advance_adjusted) || 0);
+        const payableAfterDeductions = Math.max(0, grossBill - oldGold - orderAdvance);
+
+        const payMode = String(data.payment_mode || 'UPI/Card');
+        const isCash = payMode === 'Cash';
+        const isSplit = payMode === 'Split';
+        const isCredit = payMode === 'Credit';
+        const cashReceived = isCredit
+          ? 0
+          : isCash
+            ? payableAfterDeductions
+            : isSplit
+              ? Math.round(payableAfterDeductions / 2)
+              : 0;
+        const bankReceived = isCredit
+          ? 0
+          : !isCash
+            ? isSplit
+              ? payableAfterDeductions - cashReceived
+              : payableAfterDeductions
+            : 0;
+        const netDue = Math.max(0, payableAfterDeductions - cashReceived - bankReceived);
+        const invNo = `INV-${new Date().getFullYear()}-${Math.floor(1000 + Math.random() * 9000)}`;
+        const finalPhone = matchedCustomer?.phone || phoneInput || '9820123456';
+
+        // Optionally register new customer in Customer Master if valid mobile provided
+        if (
+          !matchedCustomer &&
+          custQuery &&
+          custQuery.toLowerCase() !== 'walk-in customer' &&
+          phoneInput.length === 10 &&
+          callbacks.onSaveCustomer
+        ) {
+          callbacks.onSaveCustomer({
+            id: `cust-${Date.now()}`,
+            customer_code: `CUST-${Math.floor(1000 + Math.random() * 9000)}`,
+            customer_name: custQuery,
+            phone: finalPhone,
+            city: 'Showroom Walk-in',
+            state: SHOWROOM_STATE,
+            opening_balance: netDue,
+            balance_type: 'Dr',
+            status: 'Active',
+            created_at: new Date().toISOString(),
+          });
+        }
+
+        const salesRecord: SalesInvoiceRecord = {
+          id: `sale-${Date.now()}`,
+          branch_id:
+            this.context.selectedBranch && this.context.selectedBranch !== 'all'
+              ? this.context.selectedBranch
+              : 'mumbai',
+          invoice_no: invNo,
+          invoice_date: today,
+          bill_mode: 'Tax Invoice',
+          customer_code: matchedCustomer?.customer_code,
+          customer_name: matchedCustomer?.customer_name || custQuery,
+          customer_phone: finalPhone,
+          customer_state: customerState,
+          salesman_name: 'Swarna AI Copilot',
+          items: [
+            {
+              id: `sli-${Date.now()}`,
+              stock_id: matchedStock?.id,
+              tag_no: matchedStock?.tag_no,
+              item_name: matchedStock?.item_name || itemQuery,
+              category: matchedStock?.category || 'Gold',
+              qty,
+              gross_wt: matchedStock?.gross_wt || netWt,
+              black_beats: 0,
+              stone_wt: 0,
+              net_wt: netWt,
+              purity,
+              rate,
+              making_per_gm: making,
+              making_amt: makingVal,
+              hallmark_charges: hallmark,
+              total_amt: taxableVal,
+              huid: matchedStock?.huid,
+            },
+          ],
+          subtotal: taxableVal,
+          discount: 0,
+          taxable_amount: taxableVal,
+          gst_pct: 3,
+          cgst_amt: cgstAmt,
+          sgst_amt: sgstAmt,
+          igst_amt: igstAmt,
+          gst_amt: gstVal,
+          is_inter_state: interState,
+          total_bill: grossBill,
+          urd_amount: oldGold,
+          order_advance_adjusted: orderAdvance,
+          cash_received: cashReceived,
+          bank_received: bankReceived,
+          net_due: netDue,
+          created_at: new Date().toISOString(),
+        };
+
+        if (callbacks.onSaveSale) {
+          callbacks.onSaveSale(salesRecord);
+        } else if (callbacks.onAddDayBookEntry) {
           callbacks.onAddDayBookEntry({
             id: `db-sale-${Date.now()}`,
             invoice_type: 'Sales Tax Invoice',
             invoice_no: invNo,
             total_amt: taxableVal,
             urd_amt: oldGold,
-            net_amt: totalInvoice,
-            cash_received: isCash ? totalInvoice : (isSplit ? Math.round(totalInvoice / 2) : 0),
+            net_amt: grossBill - oldGold,
+            cash_received: cashReceived,
             cash_payment: 0,
-            bank_received: isBank ? totalInvoice : (isSplit ? Math.round(totalInvoice / 2) : 0),
+            bank_received: bankReceived,
             bank_payment: 0,
             date: today,
-            details: `Customer: ${data.customer_name} (${data.item_name}, ${formatWeight(netWt)}g)`,
+            details: `Customer: ${salesRecord.customer_name} (${salesRecord.items[0].item_name}, ${formatWeight(netWt)})`,
             total_amt_without_disc: taxableVal,
           });
         }
 
+        const totalPaidNow = cashReceived + bankReceived;
+        const stockNote = matchedStock
+          ? `Inventory **${matchedStock.tag_no}** automatically deducted.`
+          : 'Day Book, GST Ledger & Accounts updated.';
+
         return {
           success: true,
-          message: `✅ **विक्री पावती #${invNo} तयार झाली! (Tax Invoice Generated)**\n- ग्राहक: **${data.customer_name}** (${data.phone || 'Walk-in'})\n- दागिना: **${data.item_name}** (${formatWeight(netWt)}g)\n- करपात्र मूल्य: **${formatCurrency(taxableVal)}** + ३% GST: **${formatCurrency(gstVal)}**\n- जुने सोने वजावट: **${formatCurrency(oldGold)}**\n- **एकूण भरलेली रक्कम: ${formatCurrency(totalInvoice)}** (${data.payment_mode})\n- डे बुक गल्ला अपडेट झाला!`,
+          message: `✅ **Sales Tax Invoice #${invNo} Saved!**\n- Customer: **${salesRecord.customer_name}** (${finalPhone})\n- Item: **${salesRecord.items[0].item_name}** (${qty} pc, Net **${formatWeight(netWt)}** @ ₹${rate.toLocaleString('en-IN')}/g)\n- Taxable Value: **${formatCurrency(taxableVal)}** + 3% GST: **${formatCurrency(gstVal)}** = Gross **${formatCurrency(grossBill)}**\n- Old Gold (URD) Deduction: **${formatCurrency(oldGold)}**\n- **Paid Now (${payMode}): ${formatCurrency(totalPaidNow)}**${netDue > 0 ? ` • Credit Due: **${formatCurrency(netDue)}**` : ''}\n- ${stockNote}`,
           cardData: {
             type: 'sales_receipt',
             title: `Tax Invoice #${invNo}`,
             details: {
-              'Customer Name': data.customer_name,
-              'Phone': data.phone || '9820123456',
-              'Item Sold': data.item_name,
-              'Net Metal Wt': `${formatWeight(netWt)}g`,
-              'Metal + Making': `${formatCurrency(taxableVal)}`,
-              'GST (1.5% CGST + 1.5% SGST)': formatCurrency(gstVal),
+              'Customer Name': `${salesRecord.customer_name} (${finalPhone})`,
+              'Item Sold': `${salesRecord.items[0].item_name}${matchedStock?.tag_no ? ` [${matchedStock.tag_no}]` : ''}`,
+              'Net Metal Wt': `${formatWeight(netWt)} (${purity}%)`,
+              'Taxable + 3% GST': `${formatCurrency(taxableVal)} + ${formatCurrency(gstVal)}`,
               'Old Gold Deduction': formatCurrency(oldGold),
-              'Net Paid': formatCurrency(totalInvoice),
-              'Payment Mode': data.payment_mode,
+              'Net Paid Now': formatCurrency(totalPaidNow),
+              'Credit Balance Due': formatCurrency(netDue),
+              'Payment Mode': payMode,
             },
             actions: [
               { label: 'View Sales POS (F4)', actionId: 'nav_sales', primary: true },
@@ -4071,30 +4383,51 @@ ${oldGoldAmount > 0 ? `🪙 *Old Gold (URD) Adjustment:* -₹${formatCurrency(ol
         };
       }
 
-      // 4. EXECUTE CUSTOM ORDER BOOKING
+      // 4. EXECUTE CUSTOM ORDER BOOKING (SUPPORTS BHISHI SCHEME ORDERS)
       case 'order_booking': {
-        const orderNo = `ORD-2026-${Math.floor(100 + Math.random() * 900)}`;
-        const approxWt = Number(data.approx_wt) || 45.0;
-        const advance = Number(data.advance_amount) || 25000;
+        const custQuery = String(data.customer_name || 'Customer').trim();
+        const extractedPhone = String(data.phone || custQuery.match(/\d{10}/)?.[0] || '').replace(/\D/g, '').slice(-10);
+        const cleanCustName = custQuery.replace(/\(?\d{10}\)?/g, '').trim() || 'Customer';
+        const matchedCustomer = (this.context.customers || []).find(
+          (c) =>
+            c.customer_name.toLowerCase() === cleanCustName.toLowerCase() ||
+            (extractedPhone.length === 10 && c.phone.replace(/\D/g, '').endsWith(extractedPhone))
+        );
+        const finalPhone = matchedCustomer?.phone || extractedPhone || '9822334455';
+        const orderNo = `ORD-${new Date().getFullYear()}-${Math.floor(1000 + Math.random() * 9000)}`;
+        const approxWt = roundTo(Number(data.approx_wt) || 45.0, 3);
+        const purity = Number(data.purity) || 91.6;
+        const rate = purity >= 99 ? this.context.gold24kRate : this.context.gold22kRate;
+        const makingAmt = roundTo(approxWt * 500, 2);
+        const estGrossTotal = roundTo(approxWt * rate + makingAmt, 2);
+        const advance = data.advance_amount !== undefined && data.advance_amount !== '' ? Math.max(0, Number(data.advance_amount) || 0) : 25000;
+        const bhishiTag = data.bhishi_member_no
+          ? ` | Bhishi Plan: ${data.bhishi_scheme_name || 'Gold Scheme'} (${data.bhishi_member_no})`
+          : '';
+        const karagirLink = buildPartnerPortalLink({ role: 'karagir', refNo: orderNo });
 
         const orderRecord: NewOrderBookingRecord = {
           id: `ord-${Date.now()}`,
+          branch_id:
+            this.context.selectedBranch && this.context.selectedBranch !== 'all'
+              ? this.context.selectedBranch
+              : 'mumbai',
           order_no: orderNo,
           header: {
-            customer_n: data.customer_name || 'Customer',
-            address: 'Pune Showroom Area',
-            ph_no: '9822334455',
-            remark: 'Booked via Swarna AI Copilot',
-            area: 'Main City',
+            customer_n: matchedCustomer?.customer_name || cleanCustName,
+            address: matchedCustomer?.address || matchedCustomer?.city || 'Main Showroom City',
+            ph_no: finalPhone,
+            remark: `Booked via Swarna AI Copilot${bhishiTag}`,
+            area: matchedCustomer?.city || 'Main City',
             aadhar_no: '',
-            pan_card: '',
+            pan_card: matchedCustomer?.pan_no || '',
             bill_type: 'Order Booking',
             n5: 'N5',
             bill_date: today,
             delivery_date: data.delivery_date || today,
             manual_no: orderNo,
-            state: 'Maharashtra',
-            salesman: 'Pooja Sharma (EMP-204)',
+            state: matchedCustomer?.state || SHOWROOM_STATE,
+            salesman: 'Swarna AI Copilot',
             gst_not_required: false,
             close_order: false,
           },
@@ -4103,28 +4436,28 @@ ${oldGoldAmount > 0 ? `🪙 *Old Gold (URD) Adjustment:* -₹${formatCurrency(ol
               id: `it-${Date.now()}`,
               trans_type: 'Order',
               item_name: data.item_name || 'Custom 22K Ornament',
-              description: data.item_name || 'Custom design',
+              description: `${data.item_name || 'Custom design'}${bhishiTag}`,
               qty: 1,
               gross_wt: approxWt,
               black_beats: 0,
               stone_wt: 0,
               stone_amt: 0,
               net_wt: approxWt,
-              purity: 91.6,
+              purity,
               mkg_per_gm: 500,
-              mkg_amt: approxWt * 500,
+              mkg_amt: makingAmt,
               hallm_charges: 45,
               making_pct: 0,
-              item_amt: approxWt * this.context.gold22kRate + (approxWt * 500),
+              item_amt: estGrossTotal,
             },
           ],
           payment: {
-            amount: approxWt * this.context.gold22kRate,
+            amount: estGrossTotal,
             bill_discount: 0,
-            purchase_amt: approxWt * this.context.gold22kRate,
-            balance_amount: (approxWt * this.context.gold22kRate) - advance,
+            purchase_amt: estGrossTotal,
+            balance_amount: Math.max(0, roundTo(estGrossTotal - advance, 2)),
             gst_pct: 3.0,
-            gst_amt: Math.round((approxWt * this.context.gold22kRate) * 0.03),
+            gst_amt: Math.round(estGrossTotal * 0.03),
             advance_amt: advance,
             other_amt: 0,
             cash_received: advance,
@@ -4137,16 +4470,16 @@ ${oldGoldAmount > 0 ? `🪙 *Old Gold (URD) Adjustment:* -₹${formatCurrency(ol
 
         return {
           success: true,
-          message: `✅ **ऑर्डर #${orderNo} यशस्वीरित्या बुक झाली! (Custom Order Confirmed)**\n- ग्राहक: **${data.customer_name}**\n- दागिना: **${data.item_name}** (अंदाजे वजन: **${formatWeight(approxWt)}g**)\n- देण्याची तारीख (Promise Date): **${data.delivery_date}**\n- मिळालेली ॲडव्हान्स: **${formatCurrency(advance)}**\n- ऑर्डर कारागीर वर्कशॉप पाईपलाईन मध्ये जोडली आहे!`,
+          message: `✅ **Custom Order #${orderNo} Confirmed!**${data.bhishi_member_no ? ` *(Funded via Bhishi ${data.bhishi_member_no})*` : ''}\n- Customer: **${orderRecord.header.customer_n}** (${finalPhone})\n- Ornament: **${orderRecord.items[0].item_name}** (${formatWeight(approxWt)} • ${purity}%)\n- Delivery Due: **${orderRecord.header.delivery_date}**\n- Advance / Bhishi Adjusted: **${formatCurrency(advance)}** | Est. Balance: **${formatCurrency(orderRecord.payment.balance_amount)}**\n- 🔗 [Karagir Portal Order Link](${karagirLink})`,
           cardData: {
             type: 'order_receipt',
             title: `Order Confirmation #${orderNo}`,
             details: {
-              'Customer': data.customer_name,
-              'Ornament Spec': data.item_name,
-              'Approx Weight': `${formatWeight(approxWt)}g (22K 916)`,
-              'Delivery Date': data.delivery_date,
-              'Advance Received': formatCurrency(advance),
+              'Customer': `${orderRecord.header.customer_n} (${finalPhone})`,
+              'Ornament Spec': orderRecord.items[0].item_name,
+              'Approx Weight': `${formatWeight(approxWt)} (${purity}%)`,
+              'Delivery Date': orderRecord.header.delivery_date,
+              'Advance / Bhishi Credit': formatCurrency(advance),
               'Status': 'Assigned to Workshop Queue',
             },
             actions: [
@@ -4233,15 +4566,15 @@ ${oldGoldAmount > 0 ? `🪙 *Old Gold (URD) Adjustment:* -₹${formatCurrency(ol
 
         return {
           success: true,
-          message: `✅ **रिफायनरी व्हाउचर #${refNo} तयार झाले! (Refinery Inward Recorded)**\n- जुने सोने वजन: **${formatWeight(grossWt)}g** (${purity}% टंच)\n- शुद्ध सोने जमा: **${formatWeight(fineWt)}g २४ कॅरेट**\n- शोरूम मेटल व्हॉल्ट मध्ये जमा झाले!`,
+          message: `✅ **रिफायनरी व्हाउचर #${refNo} तयार झाले! (Refinery Inward Recorded)**\n- जुने सोने वजन: **${formatWeight(grossWt)}** (${purity}% टंच)\n- शुद्ध सोने जमा: **${formatWeight(fineWt)} २४ कॅरेट**\n- शोरूम मेटल व्हॉल्ट मध्ये जमा झाले!`,
           cardData: {
             type: 'refinery_receipt',
             title: `Refinery Voucher #${refNo}`,
             details: {
               'Refinery Name': data.refinery_name,
-              'Scrap Gross Weight': `${formatWeight(grossWt)}g`,
+              'Scrap Gross Weight': `${formatWeight(grossWt)}`,
               'Assaying Touch': `${purity}%`,
-              'Fine Gold Equivalent': `${formatWeight(fineWt)}g 24K`,
+              'Fine Gold Equivalent': `${formatWeight(fineWt)} 24K`,
               'Settlement': data.settlement_mode === 'Cash' ? 'Cash Payout' : 'Metal Vault Credit',
             },
             actions: [
@@ -4327,6 +4660,110 @@ ${oldGoldAmount > 0 ? `🪙 *Old Gold (URD) Adjustment:* -₹${formatCurrency(ol
             },
             actions: [
               { label: 'View Day Book (F10)', actionId: 'nav_daybook', primary: true },
+            ],
+          },
+        };
+      }
+
+      // 8. ENROLL BHISHI / GOLD SAVINGS SCHEME MEMBER
+      case 'bhishi_enroll': {
+        const plans: GoldSchemePlan[] =
+          this.context.goldSchemePlans && this.context.goldSchemePlans.length > 0
+            ? this.context.goldSchemePlans
+            : localDb.getTable<GoldSchemePlan[]>('erp_gold_scheme_plans', INITIAL_GOLD_SCHEME_PLANS);
+        const existingMembers: GoldSchemeMemberRecord[] =
+          this.context.goldSchemeMembers && this.context.goldSchemeMembers.length > 0
+            ? this.context.goldSchemeMembers
+            : localDb.getTable<GoldSchemeMemberRecord[]>('erp_gold_scheme_members', INITIAL_GOLD_SCHEME_MEMBERS);
+
+        const chosenPlan =
+          plans.find((p) => p.id === data.scheme_id || p.scheme_name.toLowerCase().includes(String(data.scheme_id || '').toLowerCase())) ||
+          plans[0];
+
+        const custName = String(data.customer_name || 'Member').trim();
+        const phone10 = String(data.phone || '9820123456').replace(/\D/g, '').slice(-10) || '9820123456';
+        const matchedCustomer = (this.context.customers || []).find(
+          (c) => c.customer_name.toLowerCase() === custName.toLowerCase() || c.phone.endsWith(phone10)
+        );
+        const monthlyAmt = Math.max(500, Number(data.monthly_amt) || chosenPlan.installment_amount);
+
+        const { updatedMembers, createdMember } = enrollCustomerInScheme(existingMembers, chosenPlan, {
+          customer_code: matchedCustomer?.customer_code,
+          name: matchedCustomer?.customer_name || custName,
+          phone: matchedCustomer?.phone || phone10,
+          monthly_amt: monthlyAmt,
+        });
+
+        const firstMode = String(data.collect_first_installment || 'None');
+        let finalMembers = updatedMembers;
+        let firstInstallmentPaid = 0;
+
+        if (firstMode !== 'None') {
+          const validMode: 'Cash' | 'UPI' | 'Bank' | 'Card' =
+            firstMode === 'Cash' ? 'Cash' : 'UPI';
+          finalMembers = recordSchemeInstallmentTx(updatedMembers, createdMember.id, {
+            amount: monthlyAmt,
+            goldRate: this.context.gold22kRate,
+            paymentMode: validMode,
+          });
+          firstInstallmentPaid = monthlyAmt;
+
+          if (callbacks.onAddDayBookEntry) {
+            callbacks.onAddDayBookEntry({
+              id: `db-bhishi-${Date.now()}`,
+              invoice_type: 'Bhishi / Gold Scheme Receipt',
+              invoice_no: createdMember.member_no,
+              total_amt: monthlyAmt,
+              urd_amt: 0,
+              net_amt: monthlyAmt,
+              cash_received: validMode === 'Cash' ? monthlyAmt : 0,
+              cash_payment: 0,
+              bank_received: validMode !== 'Cash' ? monthlyAmt : 0,
+              bank_payment: 0,
+              date: today,
+              details: `Bhishi Enroll & 1st Installment: ${createdMember.name} (${chosenPlan.scheme_name})`,
+              total_amt_without_disc: monthlyAmt,
+            });
+          }
+        }
+
+        const savedMember = finalMembers.find((m) => m.id === createdMember.id) || createdMember;
+        localDb.saveTable('erp_gold_scheme_members', finalMembers);
+        if (typeof window !== 'undefined') {
+          window.dispatchEvent(new CustomEvent('swarna-scheme-sync'));
+        }
+
+        if (!matchedCustomer && callbacks.onSaveCustomer) {
+          callbacks.onSaveCustomer({
+            id: `cust-bh-${Date.now()}`,
+            customer_code: `CUST-${Math.floor(1000 + Math.random() * 9000)}`,
+            customer_name: createdMember.name,
+            phone: createdMember.phone,
+            city: 'Showroom',
+            state: SHOWROOM_STATE,
+            opening_balance: 0,
+            balance_type: 'Cr',
+            status: 'Active',
+            created_at: new Date().toISOString(),
+          });
+        }
+
+        return {
+          success: true,
+          message: `✅ **Bhishi Passbook #${savedMember.member_no} Created!**\n- Member: **${savedMember.name}** (${savedMember.phone})\n- Plan: **${chosenPlan.scheme_name}** (${chosenPlan.duration_months} Months)\n- Monthly EMI: **${formatCurrency(savedMember.monthly_amt)}** | Maturity Bonus: **${formatCurrency(savedMember.bonus_contribution)}**\n- 1st Installment Collected: **${firstInstallmentPaid > 0 ? `${formatCurrency(firstInstallmentPaid)} (${firstMode}) • Gold Accrued: ${formatWeight(savedMember.gold_wt_accrued)}` : '₹0 (Passbook ready)'}**`,
+          cardData: {
+            type: 'bhishi_receipt',
+            title: `Bhishi Passbook • ${savedMember.member_no}`,
+            details: {
+              'Member': `${savedMember.name} (${savedMember.phone})`,
+              'Scheme': `${chosenPlan.scheme_name} (${chosenPlan.duration_months}m)`,
+              'Monthly Installment': formatCurrency(savedMember.monthly_amt),
+              'Paid Now': firstInstallmentPaid > 0 ? `${formatCurrency(firstInstallmentPaid)} (${firstMode})` : '₹0 (Pending)',
+              'Gold Weight Accrued': `${formatWeight(savedMember.gold_wt_accrued)}`,
+              'Maturity Bonus': formatCurrency(savedMember.bonus_contribution),
+            },
+            actions: [
+              { label: 'Open Gold Scheme', actionId: 'nav_gold_scheme', primary: true },
             ],
           },
         };

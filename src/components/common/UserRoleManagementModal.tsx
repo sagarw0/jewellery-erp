@@ -23,12 +23,16 @@ import {
   HelpCircle
 } from 'lucide-react';
 import { useTheme } from '../../context/ThemeContext';
-import { UserRole, BranchId, AuthUser } from '../../types/erp';
+import { UserRole, BranchId, BranchInfo, AuthUser } from '../../types/erp';
 import { ROLE_NAV_PERMISSIONS, BRANCHES_CONFIG } from '../layout/Navbar';
+import { INITIAL_BRANCHES } from '../../utils/branchEngine';
+import { allocateNextDocNumber, previewNextDocNumber } from '../../utils/sequenceEngine';
 
 export interface ManagedUser extends AuthUser {
   email?: string;
   phone?: string;
+  password?: string;
+  tenant_id?: string;
   status: 'Active' | 'Suspended';
   lastActive?: string;
   isOwner?: boolean;
@@ -129,6 +133,8 @@ interface UserRoleManagementModalProps {
   onUpdateUserRole: (userCode: string, newRole: UserRole) => void;
   onAddNewUser?: (user: ManagedUser) => void;
   onSwitchUser?: (user: ManagedUser) => void;
+  branches?: BranchInfo[];
+  tenantId?: string;
 }
 
 const ROLE_DEFINITIONS: Record<
@@ -170,6 +176,12 @@ const ROLE_DEFINITIONS: Record<
     allowedModules: 'Workshop Orders (F5), Karagir Receive, Refinery In, Stock Vault, Messenger',
     level: 'Goldsmith / Artisan Staff',
   },
+  Vendor: {
+    badgeClass: 'bg-emerald-500/20 text-emerald-300 border-emerald-400/40',
+    description: 'Registered supplier partner portal for viewing assigned POs, raising supply POs & submitting dispatch info',
+    allowedModules: 'Vendor PO Portal, WhatsApp PO Links',
+    level: 'External Supplier Partner',
+  },
 };
 
 export const UserRoleManagementModal: React.FC<UserRoleManagementModalProps> = ({
@@ -180,6 +192,8 @@ export const UserRoleManagementModal: React.FC<UserRoleManagementModalProps> = (
   onUpdateUserRole,
   onAddNewUser,
   onSwitchUser,
+  branches = INITIAL_BRANCHES,
+  tenantId,
 }) => {
   const { isDark, computedTokens } = useTheme();
   const [searchTerm, setSearchTerm] = useState('');
@@ -187,18 +201,27 @@ export const UserRoleManagementModal: React.FC<UserRoleManagementModalProps> = (
   const [roleFilter, setRoleFilter] = useState<string>('all');
   const [feedbackMsg, setFeedbackMsg] = useState<string | null>(null);
 
+  const nextEmpPreview = previewNextDocNumber({
+    tenantId,
+    docType: 'EMPLOYEE',
+    existingNumbers: usersList.map((u) => u.code),
+  });
+
   // New Employee Form state
   const [showAddForm, setShowAddForm] = useState(false);
   const [newName, setNewName] = useState('');
   const [newCode, setNewCode] = useState('');
+  const [newPassword, setNewPassword] = useState('demo123');
   const [newRole, setNewRole] = useState<UserRole>('Cashier');
-  const [newBranchId, setNewBranchId] = useState<BranchId>('mumbai');
+  const [newBranchId, setNewBranchId] = useState<BranchId>(branches[0]?.id || 'mumbai');
   const [newPhone, setNewPhone] = useState('');
   const [newEmail, setNewEmail] = useState('');
 
   if (!isOpen) return null;
 
   const isCurrentOwner = currentUser?.role === 'Owner' || currentUser?.code === 'OWNER-01';
+  const protectedOwner =
+    usersList.find((u) => u.isOwner || u.code === 'OWNER-01' || u.role === 'Owner') || null;
 
   const filteredUsers = usersList.filter((u) => {
     const matchesSearch =
@@ -226,15 +249,33 @@ export const UserRoleManagementModal: React.FC<UserRoleManagementModalProps> = (
 
   const handleCreateUser = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!newName.trim() || !newCode.trim()) return;
+    if (!newName.trim()) return;
 
-    const selectedBranchObj = BRANCHES_CONFIG.find((b) => b.id === newBranchId);
+    const assignedCode = newCode.trim()
+      ? newCode.trim().toUpperCase()
+      : allocateNextDocNumber({
+          tenantId,
+          docType: 'EMPLOYEE',
+          existingNumbers: usersList.map((u) => u.code),
+        }).formattedNo;
+
+    const selectedBranchObj =
+      branches.find((b) => b.id === newBranchId) ||
+      BRANCHES_CONFIG.find((b) => b.id === newBranchId);
+    const branchDisplay = selectedBranchObj
+      ? 'name' in selectedBranchObj
+        ? `${selectedBranchObj.name} (${selectedBranchObj.license})`
+        : selectedBranchObj.label
+      : 'Showroom Branch';
     const newUser: ManagedUser = {
-      code: newCode.trim().toUpperCase(),
+      code: assignedCode,
       name: newName.trim(),
       role: newRole,
-      branch: selectedBranchObj?.label || 'Mumbai Flagship Showroom',
+      branch: branchDisplay,
       branchId: newBranchId,
+      tenantId,
+      tenant_id: tenantId,
+      password: newPassword.trim() || 'demo123',
       phone: newPhone.trim(),
       email: newEmail.trim(),
       status: 'Active',
@@ -246,9 +287,10 @@ export const UserRoleManagementModal: React.FC<UserRoleManagementModalProps> = (
     setShowAddForm(false);
     setNewName('');
     setNewCode('');
+    setNewPassword('demo123');
     setNewPhone('');
     setNewEmail('');
-    setFeedbackMsg(`✓ New employee ${newUser.name} (${newUser.role}) successfully created.`);
+    setFeedbackMsg(`✓ New employee ${newUser.name} (${newUser.code} • ${newUser.role}) created strictly under active tenant.`);
     setTimeout(() => setFeedbackMsg(null), 3000);
   };
 
@@ -301,11 +343,15 @@ export const UserRoleManagementModal: React.FC<UserRoleManagementModalProps> = (
           <div className="flex items-center space-x-2">
             {isCurrentOwner && !showAddForm && (
               <button
-                onClick={() => setShowAddForm(true)}
+                onClick={() => {
+                  setNewCode(nextEmpPreview);
+                  setNewBranchId(branches[0]?.id || 'mumbai');
+                  setShowAddForm(true);
+                }}
                 className="flex items-center space-x-1.5 px-3 py-1.5 rounded-xl bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 text-white text-xs font-bold shadow-xs cursor-pointer transition-all"
               >
                 <UserPlus className="w-3.5 h-3.5" />
-                <span className="hidden sm:inline">Add Employee</span>
+                <span>Add Employee</span>
               </button>
             )}
             <button
@@ -344,7 +390,9 @@ export const UserRoleManagementModal: React.FC<UserRoleManagementModalProps> = (
           <ShieldCheck className="w-4 h-4 text-amber-500 shrink-0" />
           <div className="leading-tight">
             <span className="font-bold">Owner Role Protection Active:</span> The showroom Owner role (
-            <span className="font-mono font-bold">OWNER-01 / Sagar Wadkar</span>) is permanently locked and cannot be demoted or changed. All other staff roles can be modified below.
+            <span className="font-mono font-bold">
+              {protectedOwner ? `${protectedOwner.code} / ${protectedOwner.name}` : 'OWNER-01 / Showroom Owner'}
+            </span>) is permanently locked and cannot be demoted or changed. All other staff roles can be modified below.
           </div>
         </div>
 
@@ -372,20 +420,19 @@ export const UserRoleManagementModal: React.FC<UserRoleManagementModalProps> = (
 
             <div className="grid grid-cols-1 sm:grid-cols-3 md:grid-cols-6 gap-2.5 text-xs">
               <div>
-                <label className="block text-[10.5px] font-bold opacity-75 mb-1">Employee Code *</label>
+                <label className="block text-[10.5px] font-bold opacity-75 mb-1">Employee Code (Sequential)</label>
                 <input
                   type="text"
-                  placeholder="e.g. CASH-105"
+                  placeholder={nextEmpPreview}
                   value={newCode}
-                  onChange={(e) => setNewCode(e.target.value)}
-                  required
+                  onChange={(e) => setNewCode(e.target.value.toUpperCase())}
                   className={`w-full px-2.5 py-1.5 rounded-lg border font-mono font-bold text-xs ${
                     isDark ? 'bg-white/10 border-white/20 text-white' : 'bg-white border-slate-300 text-slate-900'
                   }`}
                 />
               </div>
 
-              <div className="sm:col-span-2">
+              <div>
                 <label className="block text-[10.5px] font-bold opacity-75 mb-1">Full Name *</label>
                 <input
                   type="text"
@@ -394,6 +441,20 @@ export const UserRoleManagementModal: React.FC<UserRoleManagementModalProps> = (
                   onChange={(e) => setNewName(e.target.value)}
                   required
                   className={`w-full px-2.5 py-1.5 rounded-lg border font-semibold text-xs ${
+                    isDark ? 'bg-white/10 border-white/20 text-white' : 'bg-white border-slate-300 text-slate-900'
+                  }`}
+                />
+              </div>
+
+              <div>
+                <label className="block text-[10.5px] font-bold opacity-75 mb-1">Password *</label>
+                <input
+                  type="text"
+                  placeholder="demo123"
+                  value={newPassword}
+                  onChange={(e) => setNewPassword(e.target.value)}
+                  required
+                  className={`w-full px-2.5 py-1.5 rounded-lg border font-mono text-xs ${
                     isDark ? 'bg-white/10 border-white/20 text-white' : 'bg-white border-slate-300 text-slate-900'
                   }`}
                 />
@@ -424,9 +485,11 @@ export const UserRoleManagementModal: React.FC<UserRoleManagementModalProps> = (
                     isDark ? 'bg-slate-900 border-white/20 text-white' : 'bg-white border-slate-300 text-slate-900'
                   }`}
                 >
-                  <option value="mumbai">Mumbai Flagship</option>
-                  <option value="pune">Pune Camp</option>
-                  <option value="thane">Thane Boutique</option>
+                  {branches.map((b) => (
+                    <option key={b.id} value={b.id}>
+                      {b.shortName || b.name}
+                    </option>
+                  ))}
                 </select>
               </div>
 
@@ -475,9 +538,11 @@ export const UserRoleManagementModal: React.FC<UserRoleManagementModalProps> = (
               }`}
             >
               <option value="all">All Branches</option>
-              <option value="mumbai">Mumbai</option>
-              <option value="pune">Pune</option>
-              <option value="thane">Thane</option>
+              {branches.map((b) => (
+                <option key={b.id} value={b.id}>
+                  {b.city} ({b.code})
+                </option>
+              ))}
             </select>
 
             {/* Role Filter */}
@@ -662,7 +727,7 @@ export const UserRoleManagementModal: React.FC<UserRoleManagementModalProps> = (
         {/* Footer Actions */}
         <div
           className={`p-4 border-t flex items-center justify-between text-xs ${
-            'bg-white border-slate-300 text-slate-900 font-medium'
+            isDark ? 'bg-[#081020] border-white/20 text-white placeholder-slate-500 font-medium' : 'bg-white border-slate-300 text-slate-900 font-medium'
           }`}
         >
           <div className="flex items-center space-x-2">

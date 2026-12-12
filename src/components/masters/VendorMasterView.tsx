@@ -1,35 +1,35 @@
 import React, { useState, useMemo } from 'react';
-import { Vendor, VendorType } from '../../types/erp';
+import { createPortal } from 'react-dom';
+import { BranchId, BranchInfo, Vendor, VendorOrderRecord, VendorType } from '../../types/erp';
 import {
   Building2,
   Plus,
   Search,
-  Filter,
   Edit2,
   Trash2,
   Phone,
-  Mail,
   MapPin,
   CreditCard,
   Scale,
   Coins,
-  CheckCircle2,
   X,
   Save,
   Download,
-  Printer,
   ShoppingBag,
-  ExternalLink,
-  HelpCircle,
-  FileText,
-  BadgePercent,
-  TrendingUp,
-  AlertCircle,
-  Clock,
-  Sparkles
+  ClipboardList,
+  ChevronDown,
+  ChevronUp,
+  CheckCircle2,
+  ArrowRight,
+  Send,
 } from 'lucide-react';
-import { formatCurrency, formatWeight } from '../../utils/calculations';
+import { formatCurrency, formatWeight, roundTo } from '../../utils/calculations';
 import { useTheme } from '../../context/ThemeContext';
+import { RaiseVendorPoModal } from '../transactions/RaiseVendorPoModal';
+import { INITIAL_BRANCHES } from '../../utils/branchEngine';
+import { getVendorRegisteredBranches } from '../../utils/vendorStockMonitor';
+import { normalizeMobile10 } from '../../utils/partnerLinks';
+import { allocateNextDocNumber, previewNextDocNumber } from '../../utils/sequenceEngine';
 
 interface VendorMasterViewProps {
   vendors: Vendor[];
@@ -37,6 +37,18 @@ interface VendorMasterViewProps {
   onDeleteVendor: (id: string) => void;
   onClose: () => void;
   onNavigateToPurchase?: (vendor: Vendor) => void;
+  vendorOrders?: VendorOrderRecord[];
+  onSaveVendorOrder?: (order: VendorOrderRecord) => void;
+  onConvertVendorOrderToPurchase?: (order: VendorOrderRecord) => void;
+  gold24kRate?: number;
+  gold22kRate?: number;
+  silverRate?: number;
+  onPreviewVendorPortal?: (vendor: Vendor, po: VendorOrderRecord) => void;
+  branches?: BranchInfo[];
+  activeBranchId?: BranchId;
+  tenantId?: string;
+  tenantSlug?: string;
+  companyName?: string;
 }
 
 const VENDOR_TYPES: VendorType[] = [
@@ -74,8 +86,24 @@ export const VendorMasterView: React.FC<VendorMasterViewProps> = ({
   onDeleteVendor,
   onClose,
   onNavigateToPurchase,
+  vendorOrders = [],
+  onSaveVendorOrder,
+  onConvertVendorOrderToPurchase,
+  gold24kRate = 11721,
+  gold22kRate = 10736,
+  silverRate = 138,
+  onPreviewVendorPortal,
+  branches = INITIAL_BRANCHES,
+  activeBranchId = 'all',
+  tenantId,
+  tenantSlug,
+  companyName,
 }) => {
   const { currentTheme, isDark } = useTheme();
+  const defaultOnboardingBranchId: BranchId =
+    activeBranchId && activeBranchId !== 'all'
+      ? activeBranchId
+      : branches[0]?.id || 'mumbai';
 
   // Search & Filters
   const [searchTerm, setSearchTerm] = useState('');
@@ -83,10 +111,15 @@ export const VendorMasterView: React.FC<VendorMasterViewProps> = ({
   const [selectedStatus, setSelectedStatus] = useState<string>('all');
   const [sortBy, setSortBy] = useState<'name' | 'code' | 'balance'>('name');
 
-  // Modal State for Add / Edit
+  // Minimal Modal State for Add / Edit Vendor
   const [showModal, setShowModal] = useState(false);
   const [editingVendor, setEditingVendor] = useState<Vendor | null>(null);
-  const [activeFormTab, setActiveFormTab] = useState<'basic' | 'gst' | 'bank' | 'balance'>('basic');
+  const [showOptionalDetails, setShowOptionalDetails] = useState(false);
+
+  // Unified Raise Vendor Purchase Order (PO) Modal State
+  const [showPoModal, setShowPoModal] = useState(false);
+  const [poTargetVendor, setPoTargetVendor] = useState<Vendor | null>(null);
+  const [sharingPo, setSharingPo] = useState<VendorOrderRecord | null>(null);
 
   // Form State
   const [formState, setFormState] = useState<Partial<Vendor>>({
@@ -98,7 +131,10 @@ export const VendorMasterView: React.FC<VendorMasterViewProps> = ({
     gstin: '',
     pan_no: '',
     city: '',
-    state: 'Maharashtra (27)',
+    state:
+      branches.find((b) => String(b.id) === String(defaultOnboardingBranchId))?.state ||
+      branches[0]?.state ||
+      'Maharashtra (27)',
     address: '',
     pincode: '',
     vendor_type: 'Bullion Dealer',
@@ -113,22 +149,25 @@ export const VendorMasterView: React.FC<VendorMasterViewProps> = ({
     opening_balance_cash: 0,
     balance_type: 'Cr',
     status: 'Active',
+    onboarded_branch_id: defaultOnboardingBranchId,
+    allowed_branch_ids: [defaultOnboardingBranchId],
+    portal_access_enabled: true,
+    portal_pin: '',
     notes: '',
   });
 
   const [formErrors, setFormErrors] = useState<Record<string, string>>({});
 
-  // Auto-generate next vendor code
-  const nextVendorCode = useMemo(() => {
-    const existingNumbers = vendors
-      .map((v) => {
-        const match = v.vendor_code.match(/\d+/);
-        return match ? parseInt(match[0], 10) : 0;
-      })
-      .filter((n) => !isNaN(n));
-    const maxNum = existingNumbers.length > 0 ? Math.max(...existingNumbers) : 100;
-    return `SUP-${maxNum + 1}`;
-  }, [vendors]);
+  // Auto-generate next sequential vendor code scoped inside active tenant
+  const nextVendorCode = useMemo(
+    () =>
+      previewNextDocNumber({
+        tenantId,
+        docType: 'VENDOR',
+        existingNumbers: vendors.map((v) => v.vendor_code),
+      }),
+    [vendors, tenantId]
+  );
 
   // Open Add Modal
   const handleOpenAdd = () => {
@@ -143,7 +182,10 @@ export const VendorMasterView: React.FC<VendorMasterViewProps> = ({
       gstin: '',
       pan_no: '',
       city: '',
-      state: 'Maharashtra (27)',
+      state:
+        branches.find((b) => String(b.id) === String(defaultOnboardingBranchId))?.state ||
+        branches[0]?.state ||
+        'Maharashtra (27)',
       address: '',
       pincode: '',
       vendor_type: 'Bullion Dealer',
@@ -158,20 +200,38 @@ export const VendorMasterView: React.FC<VendorMasterViewProps> = ({
       opening_balance_cash: 0,
       balance_type: 'Cr',
       status: 'Active',
+      onboarded_branch_id: defaultOnboardingBranchId,
+      allowed_branch_ids: [defaultOnboardingBranchId],
+      portal_access_enabled: true,
+      portal_pin: '',
       notes: '',
     });
     setFormErrors({});
-    setActiveFormTab('basic');
+    setShowOptionalDetails(false);
     setShowModal(true);
   };
 
   // Open Edit Modal
   const handleOpenEdit = (v: Vendor) => {
     setEditingVendor(v);
-    setFormState({ ...v });
+    const onb = v.onboarded_branch_id || defaultOnboardingBranchId;
+    setFormState({
+      ...v,
+      onboarded_branch_id: onb,
+      allowed_branch_ids:
+        v.allowed_branch_ids && v.allowed_branch_ids.length > 0 ? v.allowed_branch_ids : [onb],
+      portal_access_enabled: v.portal_access_enabled !== false,
+      portal_pin: v.portal_pin || '',
+    });
     setFormErrors({});
-    setActiveFormTab('basic');
+    setShowOptionalDetails(Boolean(v.contact_person || v.address || v.bank_name || v.opening_balance_cash));
     setShowModal(true);
+  };
+
+  const handleOpenCreatePo = (v?: Vendor) => {
+    setSharingPo(null);
+    setPoTargetVendor(v || vendors[0] || null);
+    setShowPoModal(true);
   };
 
   // Handle GSTIN change with state detection
@@ -211,19 +271,41 @@ export const VendorMasterView: React.FC<VendorMasterViewProps> = ({
     }
     if (!formState.phone?.trim()) {
       errors.phone = 'Mobile / Contact phone is required.';
+    } else {
+      const phone10 = normalizeMobile10(formState.phone);
+      const dupPhone = vendors.find(
+        (v) => v.id !== formState.id && phone10.length === 10 && normalizeMobile10(v.phone) === phone10
+      );
+      if (dupPhone) {
+        errors.phone = `Mobile already registered to ${dupPhone.vendor_name} (${dupPhone.vendor_code}). Share branches on that vendor record instead of duplicating.`;
+      }
     }
 
     if (Object.keys(errors).length > 0) {
       setFormErrors(errors);
-      if (errors.vendor_name || errors.vendor_code || errors.phone) {
-        setActiveFormTab('basic');
-      }
       return;
     }
 
+    const onboardedId = formState.onboarded_branch_id || defaultOnboardingBranchId;
+    const onboardedBranchObj = branches.find((b) => b.id === onboardedId);
+    const allowedIds =
+      formState.allowed_branch_ids && formState.allowed_branch_ids.length > 0
+        ? Array.from(new Set(formState.allowed_branch_ids))
+        : [onboardedId];
+
+    const finalCode =
+      !editingVendor && formState.vendor_code?.trim().toUpperCase() === nextVendorCode
+        ? allocateNextDocNumber({
+            tenantId,
+            docType: 'VENDOR',
+            existingNumbers: vendors.map((v) => v.vendor_code),
+          }).formattedNo
+        : formState.vendor_code!.trim().toUpperCase();
+
     const vendorToSave: Vendor = {
       id: formState.id || `ven-${Date.now()}`,
-      vendor_code: formState.vendor_code!.trim().toUpperCase(),
+      tenant_id: tenantId,
+      vendor_code: finalCode,
       vendor_name: formState.vendor_name!.trim(),
       contact_person: formState.contact_person?.trim() || '',
       phone: formState.phone!.trim(),
@@ -239,6 +321,11 @@ export const VendorMasterView: React.FC<VendorMasterViewProps> = ({
       bank_account_no: formState.bank_account_no?.trim() || '',
       ifsc_code: formState.ifsc_code?.trim().toUpperCase() || '',
       branch_name: formState.branch_name?.trim() || '',
+      onboarded_branch_id: onboardedId,
+      onboarded_branch_name: onboardedBranchObj?.shortName || onboardedBranchObj?.name || 'Head Office',
+      allowed_branch_ids: allowedIds,
+      portal_access_enabled: formState.portal_access_enabled !== false,
+      portal_pin: formState.portal_pin?.trim() || undefined,
       credit_limit: Number(formState.credit_limit) || 0,
       credit_days: Number(formState.credit_days) || 0,
       opening_balance_gold_fine_gm: Number(formState.opening_balance_gold_fine_gm) || 0,
@@ -407,6 +494,14 @@ export const VendorMasterView: React.FC<VendorMasterViewProps> = ({
           </button>
 
           <button
+            onClick={() => handleOpenCreatePo()}
+            className="px-3.5 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 text-white font-bold text-xs shadow-xs flex items-center space-x-1.5 transition-all cursor-pointer"
+          >
+            <ClipboardList className="w-4 h-4" />
+            <span>+ Vendor Order (PO)</span>
+          </button>
+
+          <button
             onClick={handleOpenAdd}
             className={`px-4 py-2 rounded-xl font-bold text-xs shadow-md flex items-center space-x-2 transition-all cursor-pointer active:scale-95 ${
               isDark
@@ -423,7 +518,7 @@ export const VendorMasterView: React.FC<VendorMasterViewProps> = ({
       {/* KPI Cards Strip */}
       <div className="grid grid-cols-2 md:grid-cols-4 gap-3 md:gap-4">
         <div className={`p-4 rounded-2xl border transition-all ${
-          'bg-white border-slate-300 text-slate-800 shadow-xs'
+          isDark ? 'bg-[#121a2d] border-white/10 text-slate-100 shadow-xs' : 'bg-white border-slate-300 text-slate-800 shadow-xs'
         }`}>
           <div className={`flex items-center justify-between text-xs font-bold mb-1 ${
             'text-slate-700'
@@ -440,7 +535,7 @@ export const VendorMasterView: React.FC<VendorMasterViewProps> = ({
         </div>
 
         <div className={`p-4 rounded-2xl border transition-all ${
-          'bg-white border-slate-300 text-slate-800 shadow-xs'
+          isDark ? 'bg-[#121a2d] border-white/10 text-slate-100 shadow-xs' : 'bg-white border-slate-300 text-slate-800 shadow-xs'
         }`}>
           <div className={`flex items-center justify-between text-xs font-bold mb-1 ${
             'text-slate-700'
@@ -457,7 +552,7 @@ export const VendorMasterView: React.FC<VendorMasterViewProps> = ({
         </div>
 
         <div className={`p-4 rounded-2xl border transition-all ${
-          'bg-white border-slate-300 text-slate-800 shadow-xs'
+          isDark ? 'bg-[#121a2d] border-white/10 text-slate-100 shadow-xs' : 'bg-white border-slate-300 text-slate-800 shadow-xs'
         }`}>
           <div className={`flex items-center justify-between text-xs font-bold mb-1 ${
             'text-slate-700'
@@ -474,7 +569,7 @@ export const VendorMasterView: React.FC<VendorMasterViewProps> = ({
         </div>
 
         <div className={`p-4 rounded-2xl border transition-all ${
-          'bg-white border-slate-300 text-slate-800 shadow-xs'
+          isDark ? 'bg-[#121a2d] border-white/10 text-slate-100 shadow-xs' : 'bg-white border-slate-300 text-slate-800 shadow-xs'
         }`}>
           <div className={`flex items-center justify-between text-xs font-bold mb-1 ${
             'text-slate-700'
@@ -493,7 +588,7 @@ export const VendorMasterView: React.FC<VendorMasterViewProps> = ({
 
       {/* Filter and Search Bar */}
       <div className={`p-3 rounded-2xl border flex flex-col md:flex-row items-center justify-between gap-3 ${
-        'bg-white border-slate-300 text-slate-800 shadow-xs'
+        isDark ? 'bg-[#121a2d] border-white/10 text-slate-100 shadow-xs' : 'bg-white border-slate-300 text-slate-800 shadow-xs'
       }`}>
         <div className="relative flex-1 w-full">
           <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-slate-600" />
@@ -503,7 +598,7 @@ export const VendorMasterView: React.FC<VendorMasterViewProps> = ({
             onChange={(e) => setSearchTerm(e.target.value)}
             placeholder="Search by vendor name, code (SUP-101), mobile, GSTIN, city..."
             className={`w-full pl-9 pr-4 py-2 rounded-xl text-xs outline-hidden border transition-all font-medium ${
-              'bg-white border-slate-300 text-slate-900 font-medium'
+              isDark ? 'bg-[#081020] border-white/20 text-white placeholder-slate-500 font-medium' : 'bg-white border-slate-300 text-slate-900 font-medium'
             }`}
           />
         </div>
@@ -513,7 +608,7 @@ export const VendorMasterView: React.FC<VendorMasterViewProps> = ({
             value={selectedType}
             onChange={(e) => setSelectedType(e.target.value)}
             className={`text-xs font-bold px-3 py-2 rounded-xl border outline-hidden cursor-pointer ${
-              'bg-white border-slate-300 text-slate-900 font-medium'
+              isDark ? 'bg-[#081020] border-white/20 text-white placeholder-slate-500 font-medium' : 'bg-white border-slate-300 text-slate-900 font-medium'
             }`}
           >
             <option value="all">All Vendor Categories</option>
@@ -526,7 +621,7 @@ export const VendorMasterView: React.FC<VendorMasterViewProps> = ({
             value={selectedStatus}
             onChange={(e) => setSelectedStatus(e.target.value)}
             className={`text-xs font-bold px-3 py-2 rounded-xl border outline-hidden cursor-pointer ${
-              'bg-white border-slate-300 text-slate-900 font-medium'
+              isDark ? 'bg-[#081020] border-white/20 text-white placeholder-slate-500 font-medium' : 'bg-white border-slate-300 text-slate-900 font-medium'
             }`}
           >
             <option value="all">All Status</option>
@@ -539,7 +634,7 @@ export const VendorMasterView: React.FC<VendorMasterViewProps> = ({
             value={sortBy}
             onChange={(e) => setSortBy(e.target.value as any)}
             className={`text-xs font-bold px-3 py-2 rounded-xl border outline-hidden cursor-pointer ${
-              'bg-white border-slate-300 text-slate-900 font-medium'
+              isDark ? 'bg-[#081020] border-white/20 text-white placeholder-slate-500 font-medium' : 'bg-white border-slate-300 text-slate-900 font-medium'
             }`}
           >
             <option value="name">Sort by Name</option>
@@ -551,7 +646,7 @@ export const VendorMasterView: React.FC<VendorMasterViewProps> = ({
 
       {/* Vendors Interactive Data Table */}
       <div className={`rounded-2xl border overflow-hidden transition-all shadow-sm ${
-        'bg-white border-slate-300 text-slate-800 shadow-xs'
+        isDark ? 'bg-[#121a2d] border-white/10 text-slate-100 shadow-xs' : 'bg-white border-slate-300 text-slate-800 shadow-xs'
       }`}>
         <div className="overflow-x-auto">
           <table className="w-full text-left text-xs border-collapse">
@@ -585,7 +680,7 @@ export const VendorMasterView: React.FC<VendorMasterViewProps> = ({
                 filteredVendors.map((v) => (
                   <tr
                     key={v.id}
-                    className="transition-colors hover:bg-amber-50/50 bg-white"
+                    className={`transition-colors ${isDark ? 'hover:bg-white/5 bg-[#0b1324]' : 'hover:bg-amber-50/50 bg-white'}`}
                   >
                     {/* Code */}
                     <td className="p-3.5 font-mono whitespace-nowrap">
@@ -621,6 +716,27 @@ export const VendorMasterView: React.FC<VendorMasterViewProps> = ({
                         <MapPin className="w-3 h-3 text-slate-600 shrink-0" />
                         <span>{v.city ? `${v.city}, ${v.state.split(' ')[0]}` : v.state}</span>
                       </div>
+                      {(() => {
+                        const reg = getVendorRegisteredBranches(v, branches);
+                        return (
+                          <div className="mt-1 flex flex-wrap gap-1">
+                            {reg.isAllBranches ? (
+                              <span className="px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-900 border border-emerald-300 text-[9.5px] font-bold">
+                                All {reg.allowedBranches.length} Showrooms
+                              </span>
+                            ) : (
+                              reg.allowedBranches.map((br) => (
+                                <span
+                                  key={String(br.id)}
+                                  className="px-1.5 py-0.5 rounded bg-amber-100 text-amber-950 border border-amber-300 text-[9.5px] font-bold"
+                                >
+                                  {br.code} Only
+                                </span>
+                              ))
+                            )}
+                          </div>
+                        );
+                      })()}
                     </td>
 
                     {/* GSTIN & PAN */}
@@ -680,6 +796,15 @@ export const VendorMasterView: React.FC<VendorMasterViewProps> = ({
                     {/* Actions */}
                     <td className="p-3.5 text-center whitespace-nowrap">
                       <div className="flex items-center justify-center space-x-1.5">
+                        <button
+                          onClick={() => handleOpenCreatePo(v)}
+                          className="px-2 py-1 rounded-lg bg-amber-600 hover:bg-amber-700 text-white font-bold text-[11px] shadow-sm flex items-center space-x-1 cursor-pointer"
+                          title={`Create & Assign Purchase Order to ${v.vendor_name}`}
+                        >
+                          <ClipboardList className="w-3 h-3" />
+                          <span className="hidden lg:inline text-[10px]">PO</span>
+                        </button>
+
                         {/* Create Purchase Bill Button */}
                         {onNavigateToPurchase && (
                           <button
@@ -723,114 +848,126 @@ export const VendorMasterView: React.FC<VendorMasterViewProps> = ({
         </div>
       </div>
 
-      {/* Add / Edit Vendor Modal Form */}
-      {showModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-6 bg-black/50 backdrop-blur-xs">
-          <div className={`w-full max-w-3xl rounded-3xl shadow-2xl border flex flex-col max-h-[90vh] overflow-hidden ${
-            'bg-white border-slate-300 text-slate-800 shadow-xs'
-          }`}>
-            {/* Modal Header */}
-            <div className={`px-5 py-4 border-b flex items-center justify-between shrink-0 ${
-              'bg-white border-slate-300 text-slate-900 font-medium'
-            }`}>
-              <div className="flex items-center space-x-3">
-                <div className="p-2 rounded-xl bg-blue-600 text-white shadow-xs">
-                  <Building2 className="w-5 h-5" />
-                </div>
-                <div>
-                  <h2 className="text-base font-bold">
-                    {editingVendor ? `Edit Vendor: ${editingVendor.vendor_name}` : 'Add New Vendor / Supplier'}
-                  </h2>
-                  <p className="text-xs text-slate-400">
-                    Enter supplier tax credentials, contact info, bank details & opening balances
-                  </p>
-                </div>
-              </div>
-              <button
-                onClick={() => setShowModal(false)}
-                className="p-1.5 rounded-xl hover:bg-white/10 text-slate-400 hover:text-white cursor-pointer"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
+      {/* Active Vendor Orders (PO) Pipeline */}
+      {vendorOrders.length > 0 && (
+        <div className={`rounded-2xl border p-4 space-y-3 ${isDark ? 'bg-[#181C20] border-[#23282D] text-white' : 'bg-white border-slate-300 text-slate-900 shadow-xs'}`}>
+          <div className="flex items-center justify-between">
+            <h2 className="text-xs font-bold uppercase tracking-wider flex items-center space-x-2">
+              <ClipboardList className="w-4 h-4 text-amber-500" />
+              <span>Active Vendor Purchase Orders ({vendorOrders.length})</span>
+            </h2>
+          </div>
+          <div className={`overflow-x-auto border rounded-xl ${isDark ? 'border-white/10' : 'border-slate-200'}`}>
+            <table className="w-full text-left text-xs border-collapse">
+              <thead className={isDark ? 'bg-white/5 text-slate-200 border-b border-white/10' : 'bg-slate-50 text-slate-700 border-b border-slate-200'}>
+                <tr>
+                  <th className="p-2.5">PO No</th>
+                  <th className="p-2.5">Assigned Vendor</th>
+                  <th className="p-2.5">Item & Purity</th>
+                  <th className="p-2.5 text-right">Qty / Gross Wt</th>
+                  <th className="p-2.5 text-right">Est. Value</th>
+                  <th className="p-2.5 text-center">Status</th>
+                  <th className="p-2.5 text-center">Next Step</th>
+                </tr>
+              </thead>
+              <tbody className={`divide-y ${isDark ? 'divide-white/10' : 'divide-slate-200'}`}>
+                {vendorOrders.map((po) => (
+                  <tr key={po.id} className={isDark ? 'hover:bg-white/5' : 'hover:bg-slate-50'}>
+                    <td className="p-2.5 font-mono font-bold text-[#97144d]">{po.po_no}</td>
+                    <td className="p-2.5 font-semibold">{po.vendor_name}</td>
+                    <td className="p-2.5">{po.item_name} ({po.purity}%)</td>
+                    <td className="p-2.5 text-right font-mono">{po.qty} pc / {formatWeight(po.gross_wt)}</td>
+                    <td className="p-2.5 text-right font-mono font-bold">{formatCurrency(po.estimated_amount)}</td>
+                    <td className="p-2.5 text-center">
+                      <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                        po.status === 'Received (Billed)'
+                          ? 'bg-emerald-500/20 text-emerald-500'
+                          : 'bg-amber-500/20 text-amber-500'
+                      }`}>
+                        {po.status}
+                      </span>
+                    </td>
+                    <td className="p-2.5 text-center space-x-1.5 whitespace-nowrap">
+                      {po.status !== 'Received (Billed)' && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSharingPo(po);
+                            setPoTargetVendor(
+                              vendors.find((v) => v.id === po.vendor_id || v.vendor_name === po.vendor_name) || null
+                            );
+                            setShowPoModal(true);
+                          }}
+                          className="px-2 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[10.5px] font-bold inline-flex items-center space-x-1 cursor-pointer"
+                          title="Send PO Portal Link via WhatsApp"
+                        >
+                          <Send className="w-3 h-3" />
+                          <span>WhatsApp</span>
+                        </button>
+                      )}
+                      {po.status !== 'Received (Billed)' && onConvertVendorOrderToPurchase ? (
+                        <button
+                          onClick={() => onConvertVendorOrderToPurchase(po)}
+                          className="px-2.5 py-1 rounded-lg bg-[#97144d] hover:bg-[#831244] text-white text-[10.5px] font-bold inline-flex items-center space-x-1 cursor-pointer"
+                        >
+                          <span>Receive in Purchase (F5)</span>
+                          <ArrowRight className="w-3 h-3" />
+                        </button>
+                      ) : (
+                        <span className="text-[11px] font-bold text-emerald-500 inline-flex items-center space-x-1">
+                          <CheckCircle2 className="w-3.5 h-3.5" />
+                          <span>{po.linked_purchase_invoice_no || 'Received'}</span>
+                        </span>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
 
-            {/* Modal Tabs */}
-            <div className={`flex border-b px-5 pt-2 space-x-4 text-xs font-bold overflow-x-auto shrink-0 ${
-              isDark ? 'border-[#2E363D] bg-[#1A1F24]' : 'border-slate-200 bg-slate-100/60'
-            }`}>
-              <button
-                type="button"
-                onClick={() => setActiveFormTab('basic')}
-                className={`pb-2.5 px-2 border-b-2 transition-all cursor-pointer flex items-center space-x-1.5 ${
-                  activeFormTab === 'basic'
-                    ? isDark
-                      ? 'border-[#E879F9] text-[#E879F9] font-bold'
-                      : 'border-blue-600 text-blue-600 font-bold'
-                    : isDark
-                    ? 'border-transparent text-slate-400 hover:text-white'
-                    : 'border-transparent text-slate-500 hover:text-slate-800'
-                }`}
-              >
-                <Building2 className="w-3.5 h-3.5" />
-                <span>1. Basic Profile</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setActiveFormTab('gst')}
-                className={`pb-2.5 px-2 border-b-2 transition-all cursor-pointer flex items-center space-x-1.5 ${
-                  activeFormTab === 'gst'
-                    ? isDark
-                      ? 'border-[#E879F9] text-[#E879F9] font-bold'
-                      : 'border-blue-600 text-blue-600 font-bold'
-                    : isDark
-                    ? 'border-transparent text-slate-400 hover:text-white'
-                    : 'border-transparent text-slate-500 hover:text-slate-800'
-                }`}
-              >
-                <MapPin className="w-3.5 h-3.5" />
-                <span>2. GST & Address</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setActiveFormTab('bank')}
-                className={`pb-2.5 px-2 border-b-2 transition-all cursor-pointer flex items-center space-x-1.5 ${
-                  activeFormTab === 'bank'
-                    ? isDark
-                      ? 'border-[#E879F9] text-[#E879F9] font-bold'
-                      : 'border-blue-600 text-blue-600 font-bold'
-                    : isDark
-                    ? 'border-transparent text-slate-400 hover:text-white'
-                    : 'border-transparent text-slate-500 hover:text-slate-800'
-                }`}
-              >
-                <CreditCard className="w-3.5 h-3.5" />
-                <span>3. Banking Details</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setActiveFormTab('balance')}
-                className={`pb-2.5 px-2 border-b-2 transition-all cursor-pointer flex items-center space-x-1.5 ${
-                  activeFormTab === 'balance'
-                    ? isDark
-                      ? 'border-[#E879F9] text-[#E879F9] font-bold'
-                      : 'border-blue-600 text-blue-600 font-bold'
-                    : isDark
-                    ? 'border-transparent text-slate-400 hover:text-white'
-                    : 'border-transparent text-slate-500 hover:text-slate-800'
-                }`}
-              >
-                <Scale className="w-3.5 h-3.5" />
-                <span>4. Balances & Terms</span>
-              </button>
-            </div>
-
-            {/* Modal Body Form */}
-            <form onSubmit={handleSubmitForm} className="flex-1 overflow-y-auto p-5 space-y-4 text-xs font-sans">
-              {/* Tab 1: Basic Profile */}
-              {activeFormTab === 'basic' && (
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 animate-in fade-in duration-150">
+      {/* Minimal Add / Edit Vendor Modal Form (Portal, Required Fields Only) */}
+      {showModal &&
+        createPortal(
+          <div
+            style={{ top: 0, left: 0, right: 0, bottom: 0, margin: 0 }}
+            className="fixed inset-0 z-[100] flex items-start sm:items-center justify-center p-3 sm:p-4 bg-slate-950/60 backdrop-blur-[2px]"
+          >
+            <div
+              className={`w-full max-w-lg rounded-2xl shadow-2xl border flex flex-col max-h-[90vh] overflow-hidden ${
+                isDark ? 'bg-[#0b1324] border-white/20 text-white' : 'bg-white border-slate-300 text-slate-900'
+              }`}
+            >
+              <div className="px-4 py-3 bg-gradient-to-r from-[#880d43] via-[#97144d] to-[#6a0a34] text-white flex items-center justify-between shrink-0">
+                <div className="flex items-center space-x-2">
+                  <Building2 className="w-4 h-4 text-amber-300" />
                   <div>
-                    <label className="block font-semibold mb-1">
+                    <h2 className="text-sm font-bold leading-tight">
+                      {editingVendor ? `Edit Vendor: ${editingVendor.vendor_name}` : 'New Vendor / Supplier'}
+                    </h2>
+                    <p className="text-[10.5px] text-rose-100/90">Required fields for GST billing & purchase inward</p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowModal(false)}
+                  className="p-1 rounded-lg hover:bg-white/15 cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <form onSubmit={handleSubmitForm} className="flex-1 overflow-y-auto p-4 space-y-3 text-xs font-sans">
+                {Object.values(formErrors).length > 0 && (
+                  <div className="p-2 rounded-lg bg-rose-500/15 border border-rose-500/40 text-rose-500 text-[11px] font-semibold">
+                    {Object.values(formErrors)[0]}
+                  </div>
+                )}
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="block font-bold mb-1 text-[11px]">
                       Vendor Code <span className="text-rose-500">*</span>
                     </label>
                     <input
@@ -838,18 +975,31 @@ export const VendorMasterView: React.FC<VendorMasterViewProps> = ({
                       value={formState.vendor_code || ''}
                       onChange={(e) => setFormState({ ...formState, vendor_code: e.target.value.toUpperCase() })}
                       placeholder="e.g. SUP-108"
-                      className={`w-full px-3 py-2 rounded-xl border font-mono outline-hidden ${
-                        'bg-white border-slate-300 text-slate-900 font-medium'
+                      className={`w-full px-2.5 py-1.5 rounded-lg border font-mono font-bold ${
+                        isDark ? 'bg-slate-800 border-white/20 text-white' : 'bg-white border-slate-300 text-slate-900'
                       }`}
                       required
                     />
-                    {formErrors.vendor_code && (
-                      <p className="text-rose-500 text-[10px] mt-1">{formErrors.vendor_code}</p>
-                    )}
                   </div>
 
                   <div>
-                    <label className="block font-semibold mb-1">
+                    <label className="block font-bold mb-1 text-[11px]">
+                      Mobile / Phone <span className="text-rose-500">*</span>
+                    </label>
+                    <input
+                      type="text"
+                      value={formState.phone || ''}
+                      onChange={(e) => setFormState({ ...formState, phone: e.target.value })}
+                      placeholder="+91 98201 98201"
+                      className={`w-full px-2.5 py-1.5 rounded-lg border font-mono ${
+                        isDark ? 'bg-slate-800 border-white/20 text-white' : 'bg-white border-slate-300 text-slate-900'
+                      }`}
+                      required
+                    />
+                  </div>
+
+                  <div className="col-span-2">
+                    <label className="block font-bold mb-1 text-[11px]">
                       Vendor / Company Name <span className="text-rose-500">*</span>
                     </label>
                     <input
@@ -857,435 +1007,308 @@ export const VendorMasterView: React.FC<VendorMasterViewProps> = ({
                       value={formState.vendor_name || ''}
                       onChange={(e) => setFormState({ ...formState, vendor_name: e.target.value })}
                       placeholder="e.g. Zaveri Bullion & Refinery"
-                      className={`w-full px-3 py-2 rounded-xl border outline-hidden ${
-                        'bg-white border-slate-300 text-slate-900 font-medium'
+                      className={`w-full px-2.5 py-1.5 rounded-lg border font-semibold ${
+                        isDark ? 'bg-slate-800 border-white/20 text-white' : 'bg-white border-slate-300 text-slate-900'
                       }`}
                       required
                     />
-                    {formErrors.vendor_name && (
-                      <p className="text-rose-500 text-[10px] mt-1">{formErrors.vendor_name}</p>
-                    )}
                   </div>
 
                   <div>
-                    <label className="block font-semibold mb-1">
-                      Vendor Category / Type <span className="text-rose-500">*</span>
+                    <label className="block font-bold mb-1 text-[11px]">
+                      Category <span className="text-rose-500">*</span>
                     </label>
                     <select
                       value={formState.vendor_type || 'Bullion Dealer'}
                       onChange={(e) => setFormState({ ...formState, vendor_type: e.target.value as VendorType })}
-                      className={`w-full px-3 py-2 rounded-xl border outline-hidden cursor-pointer ${
-                        'bg-white border-slate-300 text-slate-900 font-medium'
+                      className={`w-full px-2.5 py-1.5 rounded-lg border cursor-pointer ${
+                        isDark ? 'bg-slate-800 border-white/20 text-white' : 'bg-white border-slate-300 text-slate-900'
                       }`}
                     >
                       {VENDOR_TYPES.map((t) => (
-                        <option key={t} value={t}>{t}</option>
+                        <option key={t} value={t}>
+                          {t}
+                        </option>
                       ))}
                     </select>
                   </div>
 
                   <div>
-                    <label className="block font-semibold mb-1">
-                      Contact Person (Proprietor / Manager)
-                    </label>
-                    <input
-                      type="text"
-                      value={formState.contact_person || ''}
-                      onChange={(e) => setFormState({ ...formState, contact_person: e.target.value })}
-                      placeholder="e.g. Hareshbhai Zaveri"
-                      className={`w-full px-3 py-2 rounded-xl border outline-hidden ${
-                        'bg-white border-slate-300 text-slate-900 font-medium'
-                      }`}
-                    />
-                  </div>
-
-                  <div>
-                    <label className="block font-semibold mb-1">
-                      Mobile / WhatsApp Phone <span className="text-rose-500">*</span>
-                    </label>
-                    <input
-                      type="text"
-                      value={formState.phone || ''}
-                      onChange={(e) => setFormState({ ...formState, phone: e.target.value })}
-                      placeholder="e.g. +91 98201 98201"
-                      className={`w-full px-3 py-2 rounded-xl border outline-hidden ${
-                        'bg-white border-slate-300 text-slate-900 font-medium'
-                      }`}
-                      required
-                    />
-                    {formErrors.phone && (
-                      <p className="text-rose-500 text-[10px] mt-1">{formErrors.phone}</p>
-                    )}
-                  </div>
-
-                  <div>
-                    <label className="block font-semibold mb-1">
-                      Email Address
-                    </label>
-                    <input
-                      type="email"
-                      value={formState.email || ''}
-                      onChange={(e) => setFormState({ ...formState, email: e.target.value })}
-                      placeholder="e.g. accounts@zaveri.in"
-                      className={`w-full px-3 py-2 rounded-xl border outline-hidden ${
-                        'bg-white border-slate-300 text-slate-900 font-medium'
-                      }`}
-                    />
-                  </div>
-
-                  <div>
-                    <label className="block font-semibold mb-1">
-                      Status
+                    <label className="block font-bold mb-1 text-[11px]">
+                      Supply State (GST) <span className="text-rose-500">*</span>
                     </label>
                     <select
-                      value={formState.status || 'Active'}
-                      onChange={(e) => setFormState({ ...formState, status: e.target.value as 'Active' | 'Inactive' })}
-                      className={`w-full px-3 py-2 rounded-xl border outline-hidden cursor-pointer ${
-                        'bg-white border-slate-300 text-slate-900 font-medium'
+                      value={formState.state || 'Maharashtra (27)'}
+                      onChange={(e) => setFormState({ ...formState, state: e.target.value })}
+                      className={`w-full px-2.5 py-1.5 rounded-lg border cursor-pointer ${
+                        isDark ? 'bg-slate-800 border-white/20 text-white' : 'bg-white border-slate-300 text-slate-900'
                       }`}
                     >
-                      <option value="Active">Active (सक्रिय - खरेदीसाठी उपलब्ध)</option>
-                      <option value="Inactive">Inactive (अक्रिय)</option>
+                      {Object.values(GST_STATE_CODES).map((st) => (
+                        <option key={st} value={st}>
+                          {st}
+                        </option>
+                      ))}
                     </select>
                   </div>
-                </div>
-              )}
 
-              {/* Tab 2: GST & Address */}
-              {activeFormTab === 'gst' && (
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 animate-in fade-in duration-150">
-                  <div>
-                    <label className="block font-semibold mb-1">
-                      GSTIN (15 Digits)
-                    </label>
+                  <div className="col-span-2">
+                    <label className="block font-bold mb-1 text-[11px]">GSTIN (Optional — auto-detects State)</label>
                     <input
                       type="text"
                       maxLength={15}
                       value={formState.gstin || ''}
                       onChange={(e) => handleGstinChange(e.target.value)}
                       placeholder="e.g. 27AAACZ1234F1Z5"
-                      className={`w-full px-3 py-2 rounded-xl border font-mono uppercase outline-hidden ${
-                        'bg-white border-slate-300 text-slate-900 font-medium'
-                      }`}
-                    />
-                    <span className="text-[10px] text-slate-400 mt-1 block">
-                      State code (first 2 digits) automatically selects State
-                    </span>
-                  </div>
-
-                  <div>
-                    <label className="block font-semibold mb-1">
-                      Income Tax PAN Number
-                    </label>
-                    <input
-                      type="text"
-                      maxLength={10}
-                      value={formState.pan_no || ''}
-                      onChange={(e) => setFormState({ ...formState, pan_no: e.target.value.toUpperCase() })}
-                      placeholder="e.g. AAACZ1234F"
-                      className={`w-full px-3 py-2 rounded-xl border font-mono uppercase outline-hidden ${
-                        'bg-white border-slate-300 text-slate-900 font-medium'
+                      className={`w-full px-2.5 py-1.5 rounded-lg border font-mono uppercase ${
+                        isDark ? 'bg-slate-800 border-white/20 text-white' : 'bg-white border-slate-300 text-slate-900'
                       }`}
                     />
                   </div>
 
-                  <div>
-                    <label className="block font-semibold mb-1">
-                      State (for CGST+SGST vs IGST calculation)
-                    </label>
-                    <select
-                      value={formState.state || 'Maharashtra (27)'}
-                      onChange={(e) => setFormState({ ...formState, state: e.target.value })}
-                      className={`w-full px-3 py-2 rounded-xl border outline-hidden cursor-pointer ${
-                        'bg-white border-slate-300 text-slate-900 font-medium'
-                      }`}
-                    >
-                      {Object.values(GST_STATE_CODES).map((st) => (
-                        <option key={st} value={st}>{st}</option>
-                      ))}
-                    </select>
-                  </div>
+                  {/* Branch Access Scope (Single Showroom vs Shared Across Branches) */}
+                  <div
+                    className={`col-span-2 p-3 rounded-xl border space-y-2 ${
+                      isDark ? 'bg-white/5 border-white/15' : 'bg-amber-50/60 border-amber-200'
+                    }`}
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <span className="text-[11px] font-bold block">Showroom Branch Access &amp; Portal Control</span>
+                        <span className="text-[10px] opacity-75">
+                          Control whether this vendor sees alerts &amp; POs only for their onboarding branch or multiple branches
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const allIds = branches.map((b) => b.id);
+                          const hasAll = allIds.every((id) => (formState.allowed_branch_ids || []).includes(id));
+                          const onb = formState.onboarded_branch_id || defaultOnboardingBranchId;
+                          setFormState((prev) => ({
+                            ...prev,
+                            allowed_branch_ids: hasAll ? [onb] : allIds,
+                          }));
+                        }}
+                        className="px-2 py-1 rounded-lg bg-[#97144d] text-white text-[10px] font-bold cursor-pointer"
+                      >
+                        {branches.every((b) => (formState.allowed_branch_ids || []).includes(b.id))
+                          ? 'Restrict to 1 Branch'
+                          : 'Share All Branches'}
+                      </button>
+                    </div>
 
-                  <div>
-                    <label className="block font-semibold mb-1">
-                      City / Town
-                    </label>
-                    <input
-                      type="text"
-                      value={formState.city || ''}
-                      onChange={(e) => setFormState({ ...formState, city: e.target.value })}
-                      placeholder="e.g. Mumbai / Rajkot / Surat / Coimbatore"
-                      className={`w-full px-3 py-2 rounded-xl border outline-hidden ${
-                        'bg-white border-slate-300 text-slate-900 font-medium'
-                      }`}
-                    />
-                  </div>
+                    <div className="grid grid-cols-2 gap-2">
+                      <div>
+                        <label className="block text-[10px] font-bold opacity-75 mb-0.5">Onboarded Branch</label>
+                        <select
+                          value={formState.onboarded_branch_id || defaultOnboardingBranchId}
+                          onChange={(e) => {
+                            const brId = e.target.value as BranchId;
+                            setFormState((prev) => ({
+                              ...prev,
+                              onboarded_branch_id: brId,
+                              allowed_branch_ids: prev.allowed_branch_ids?.includes(brId)
+                                ? prev.allowed_branch_ids
+                                : [...(prev.allowed_branch_ids || []), brId],
+                            }));
+                          }}
+                          className={`w-full px-2 py-1 rounded border text-[11px] font-semibold ${
+                            isDark ? 'bg-slate-800 border-white/20 text-white' : 'bg-white border-slate-300 text-slate-900'
+                          }`}
+                        >
+                          {branches.map((b) => (
+                            <option key={String(b.id)} value={String(b.id)}>
+                              {b.shortName || b.name} ({b.code})
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                      <div>
+                        <label className="block text-[10px] font-bold opacity-75 mb-0.5">Portal PIN (Optional 4-digit)</label>
+                        <input
+                          type="text"
+                          maxLength={6}
+                          value={formState.portal_pin || ''}
+                          onChange={(e) => setFormState({ ...formState, portal_pin: e.target.value.replace(/\D/g, '') })}
+                          placeholder="Auto OTP if blank"
+                          className={`w-full px-2 py-1 rounded border font-mono text-[11px] ${
+                            isDark ? 'bg-slate-800 border-white/20 text-white' : 'bg-white border-slate-300 text-slate-900'
+                          }`}
+                        />
+                      </div>
+                    </div>
 
-                  <div className="sm:col-span-2">
-                    <label className="block font-semibold mb-1">
-                      Full Address & Landmark
-                    </label>
-                    <textarea
-                      rows={2}
-                      value={formState.address || ''}
-                      onChange={(e) => setFormState({ ...formState, address: e.target.value })}
-                      placeholder="e.g. Shop 14, Bullion Complex, Shaikh Memon Street, Zaveri Bazaar"
-                      className={`w-full px-3 py-2 rounded-xl border outline-hidden ${
-                        'bg-white border-slate-300 text-slate-900 font-medium'
-                      }`}
-                    />
-                  </div>
+                    <div className="flex flex-wrap gap-1.5 pt-1">
+                      {branches.map((b) => {
+                        const checked = (formState.allowed_branch_ids || []).includes(b.id);
+                        return (
+                          <button
+                            key={String(b.id)}
+                            type="button"
+                            onClick={() => {
+                              setFormState((prev) => {
+                                const cur = prev.allowed_branch_ids || [];
+                                const exists = cur.includes(b.id);
+                                const next = exists ? cur.filter((x) => x !== b.id) : [...cur, b.id];
+                                return {
+                                  ...prev,
+                                  allowed_branch_ids: next.length > 0 ? next : [b.id],
+                                };
+                              });
+                            }}
+                            className={`px-2 py-1 rounded-lg border text-[10.5px] font-bold cursor-pointer ${
+                              checked
+                                ? 'bg-emerald-600 border-emerald-600 text-white'
+                                : isDark
+                                  ? 'bg-slate-800 border-white/20 text-slate-300'
+                                  : 'bg-white border-slate-300 text-slate-700'
+                            }`}
+                          >
+                            {checked ? '✓ ' : '+ '}
+                            {b.city} ({b.code})
+                          </button>
+                        );
+                      })}
+                    </div>
 
-                  <div>
-                    <label className="block font-semibold mb-1">
-                      PIN Code
+                    <label className="flex items-center space-x-2 text-[11px] font-semibold cursor-pointer pt-0.5">
+                      <input
+                        type="checkbox"
+                        checked={formState.portal_access_enabled !== false}
+                        onChange={(e) => setFormState({ ...formState, portal_access_enabled: e.target.checked })}
+                        className="rounded accent-[#97144d]"
+                      />
+                      <span>Allow Remote Vendor Portal Login via Mobile Number</span>
                     </label>
-                    <input
-                      type="text"
-                      maxLength={6}
-                      value={formState.pincode || ''}
-                      onChange={(e) => setFormState({ ...formState, pincode: e.target.value })}
-                      placeholder="e.g. 400002"
-                      className={`w-full px-3 py-2 rounded-xl border outline-hidden ${
-                        'bg-white border-slate-300 text-slate-900 font-medium'
-                      }`}
-                    />
                   </div>
                 </div>
-              )}
 
-              {/* Tab 3: Banking Details */}
-              {activeFormTab === 'bank' && (
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 animate-in fade-in duration-150">
-                  <div>
-                    <label className="block font-semibold mb-1">
-                      Bank Name
-                    </label>
-                    <input
-                      type="text"
-                      value={formState.bank_name || ''}
-                      onChange={(e) => setFormState({ ...formState, bank_name: e.target.value })}
-                      placeholder="e.g. HDFC Bank Ltd / State Bank of India"
-                      className={`w-full px-3 py-2 rounded-xl border outline-hidden ${
-                        'bg-white border-slate-300 text-slate-900 font-medium'
-                      }`}
-                    />
+                <button
+                  type="button"
+                  onClick={() => setShowOptionalDetails(!showOptionalDetails)}
+                  className={`flex items-center space-x-1 text-[11px] font-bold cursor-pointer ${
+                    isDark ? 'text-rose-300 hover:text-rose-200' : 'text-[#97144d] hover:underline'
+                  }`}
+                >
+                  {showOptionalDetails ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+                  <span>{showOptionalDetails ? 'Hide Optional Details' : '+ Optional City, Bank & Opening Balances'}</span>
+                </button>
+
+                {showOptionalDetails && (
+                  <div
+                    className={`grid grid-cols-2 gap-2.5 p-2.5 rounded-xl border ${
+                      isDark ? 'bg-white/5 border-white/10' : 'bg-slate-50 border-slate-200'
+                    }`}
+                  >
+                    <div>
+                      <label className="block text-[10px] font-bold opacity-75 mb-0.5">City</label>
+                      <input
+                        type="text"
+                        value={formState.city || ''}
+                        onChange={(e) => setFormState({ ...formState, city: e.target.value })}
+                        className={`w-full px-2 py-1 rounded border ${
+                          isDark ? 'bg-slate-800 border-white/20 text-white' : 'bg-white border-slate-300 text-slate-900'
+                        }`}
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[10px] font-bold opacity-75 mb-0.5">Contact Person</label>
+                      <input
+                        type="text"
+                        value={formState.contact_person || ''}
+                        onChange={(e) => setFormState({ ...formState, contact_person: e.target.value })}
+                        className={`w-full px-2 py-1 rounded border ${
+                          isDark ? 'bg-slate-800 border-white/20 text-white' : 'bg-white border-slate-300 text-slate-900'
+                        }`}
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[10px] font-bold opacity-75 mb-0.5">Bank / IFSC</label>
+                      <input
+                        type="text"
+                        value={formState.bank_name || ''}
+                        onChange={(e) => setFormState({ ...formState, bank_name: e.target.value })}
+                        placeholder="HDFC Bank"
+                        className={`w-full px-2 py-1 rounded border ${
+                          isDark ? 'bg-slate-800 border-white/20 text-white' : 'bg-white border-slate-300 text-slate-900'
+                        }`}
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[10px] font-bold opacity-75 mb-0.5">Opening Balance (₹)</label>
+                      <div className="flex space-x-1">
+                        <input
+                          type="number"
+                          value={formState.opening_balance_cash || 0}
+                          onChange={(e) => setFormState({ ...formState, opening_balance_cash: parseFloat(e.target.value) || 0 })}
+                          className={`w-2/3 px-2 py-1 rounded border font-mono text-right ${
+                            isDark ? 'bg-slate-800 border-white/20 text-white' : 'bg-white border-slate-300 text-slate-900'
+                          }`}
+                        />
+                        <select
+                          value={formState.balance_type || 'Cr'}
+                          onChange={(e) => setFormState({ ...formState, balance_type: e.target.value as 'Cr' | 'Dr' })}
+                          className={`w-1/3 px-1 py-1 rounded border font-bold ${
+                            isDark ? 'bg-slate-800 border-white/20 text-white' : 'bg-white border-slate-300 text-slate-900'
+                          }`}
+                        >
+                          <option value="Cr">Cr</option>
+                          <option value="Dr">Dr</option>
+                        </select>
+                      </div>
+                    </div>
                   </div>
+                )}
 
-                  <div>
-                    <label className="block font-semibold mb-1">
-                      Current / Cash Credit Account Number
-                    </label>
-                    <input
-                      type="text"
-                      value={formState.bank_account_no || ''}
-                      onChange={(e) => setFormState({ ...formState, bank_account_no: e.target.value })}
-                      placeholder="e.g. 50200089211244"
-                      className={`w-full px-3 py-2 rounded-xl border font-mono outline-hidden ${
-                        'bg-white border-slate-300 text-slate-900 font-medium'
-                      }`}
-                    />
-                  </div>
-
-                  <div>
-                    <label className="block font-semibold mb-1">
-                      IFSC Code
-                    </label>
-                    <input
-                      type="text"
-                      maxLength={11}
-                      value={formState.ifsc_code || ''}
-                      onChange={(e) => setFormState({ ...formState, ifsc_code: e.target.value.toUpperCase() })}
-                      placeholder="e.g. HDFC0000145"
-                      className={`w-full px-3 py-2 rounded-xl border font-mono uppercase outline-hidden ${
-                        'bg-white border-slate-300 text-slate-900 font-medium'
-                      }`}
-                    />
-                  </div>
-
-                  <div>
-                    <label className="block font-semibold mb-1">
-                      Bank Branch
-                    </label>
-                    <input
-                      type="text"
-                      value={formState.branch_name || ''}
-                      onChange={(e) => setFormState({ ...formState, branch_name: e.target.value })}
-                      placeholder="e.g. Fort Mumbai / Connaught Place"
-                      className={`w-full px-3 py-2 rounded-xl border outline-hidden ${
-                        'bg-white border-slate-300 text-slate-900 font-medium'
-                      }`}
-                    />
-                  </div>
-                </div>
-              )}
-
-              {/* Tab 4: Balances & Terms */}
-              {activeFormTab === 'balance' && (
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 animate-in fade-in duration-150">
-                  <div>
-                    <label className="block font-semibold mb-1">
-                      Opening Cash / Ledger Balance (₹)
-                    </label>
-                    <input
-                      type="number"
-                      value={formState.opening_balance_cash || 0}
-                      onChange={(e) => setFormState({ ...formState, opening_balance_cash: parseFloat(e.target.value) || 0 })}
-                      className={`w-full px-3 py-2 rounded-xl border font-mono outline-hidden ${
-                        'bg-white border-slate-300 text-slate-900 font-medium'
-                      }`}
-                    />
-                  </div>
-
-                  <div>
-                    <label className="block font-semibold mb-1">
-                      Balance Type
-                    </label>
-                    <select
-                      value={formState.balance_type || 'Cr'}
-                      onChange={(e) => setFormState({ ...formState, balance_type: e.target.value as 'Cr' | 'Dr' })}
-                      className={`w-full px-3 py-2 rounded-xl border outline-hidden cursor-pointer ${
-                        'bg-white border-slate-300 text-slate-900 font-medium'
-                      }`}
-                    >
-                      <option value="Cr">Cr - Payable (आपण पुरवठादारास देणे / We owe)</option>
-                      <option value="Dr">Dr - Receivable / Advance (आगाऊ रक्कम दिली / Advance)</option>
-                    </select>
-                  </div>
-
-                  <div>
-                    <label className="block font-semibold mb-1">
-                      Pure Gold Balance Due (Fine Grams)
-                    </label>
-                    <input
-                      type="number"
-                      step="0.001"
-                      value={formState.opening_balance_gold_fine_gm || 0}
-                      onChange={(e) => setFormState({ ...formState, opening_balance_gold_fine_gm: parseFloat(e.target.value) || 0 })}
-                      placeholder="e.g. 125.450"
-                      className={`w-full px-3 py-2 rounded-xl border font-mono outline-hidden ${
-                        'bg-white border-slate-300 text-slate-900 font-medium'
-                      }`}
-                    />
-                    <span className="text-[10px] text-slate-400 mt-0.5 block">
-                      Fine 999 gold weight balance with this bullion dealer/karigar
-                    </span>
-                  </div>
-
-                  <div>
-                    <label className="block font-semibold mb-1">
-                      Pure Silver Balance Due (Fine Grams)
-                    </label>
-                    <input
-                      type="number"
-                      step="0.001"
-                      value={formState.opening_balance_silver_fine_gm || 0}
-                      onChange={(e) => setFormState({ ...formState, opening_balance_silver_fine_gm: parseFloat(e.target.value) || 0 })}
-                      placeholder="e.g. 2450.000"
-                      className={`w-full px-3 py-2 rounded-xl border font-mono outline-hidden ${
-                        'bg-white border-slate-300 text-slate-900 font-medium'
-                      }`}
-                    />
-                  </div>
-
-                  <div>
-                    <label className="block font-semibold mb-1">
-                      Credit Limit (₹)
-                    </label>
-                    <input
-                      type="number"
-                      value={formState.credit_limit || 0}
-                      onChange={(e) => setFormState({ ...formState, credit_limit: parseFloat(e.target.value) || 0 })}
-                      className={`w-full px-3 py-2 rounded-xl border font-mono outline-hidden ${
-                        'bg-white border-slate-300 text-slate-900 font-medium'
-                      }`}
-                    />
-                  </div>
-
-                  <div>
-                    <label className="block font-semibold mb-1">
-                      Credit Period (Days)
-                    </label>
-                    <input
-                      type="number"
-                      value={formState.credit_days || 0}
-                      onChange={(e) => setFormState({ ...formState, credit_days: parseInt(e.target.value, 10) || 0 })}
-                      className={`w-full px-3 py-2 rounded-xl border font-mono outline-hidden ${
-                        'bg-white border-slate-300 text-slate-900 font-medium'
-                      }`}
-                    />
-                  </div>
-
-                  <div className="sm:col-span-2">
-                    <label className="block font-semibold mb-1">
-                      Internal Remarks & Trade Notes
-                    </label>
-                    <textarea
-                      rows={2}
-                      value={formState.notes || ''}
-                      onChange={(e) => setFormState({ ...formState, notes: e.target.value })}
-                      placeholder="e.g. Primary bullion dealer for 24K bars, delivers within 2 hours of booking"
-                      className={`w-full px-3 py-2 rounded-xl border outline-hidden ${
-                        'bg-white border-slate-300 text-slate-900 font-medium'
-                      }`}
-                    />
-                  </div>
-                </div>
-              )}
-
-              {/* Form Bottom Action Controls */}
-              <div className={`pt-4 border-t flex items-center justify-between shrink-0 ${
-                isDark ? 'border-white/10' : 'border-slate-200'
-              }`}>
-                <div className="flex items-center space-x-2">
-                  {activeFormTab !== 'basic' && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        if (activeFormTab === 'balance') setActiveFormTab('bank');
-                        else if (activeFormTab === 'bank') setActiveFormTab('gst');
-                        else if (activeFormTab === 'gst') setActiveFormTab('basic');
-                      }}
-                      className="px-3 py-1.5 rounded-xl border border-slate-300  hover:bg-slate-100 dark:hover:bg-white/10 font-medium cursor-pointer"
-                    >
-                      &larr; Previous Step
-                    </button>
-                  )}
-                  {activeFormTab !== 'balance' && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        if (activeFormTab === 'basic') setActiveFormTab('gst');
-                        else if (activeFormTab === 'gst') setActiveFormTab('bank');
-                        else if (activeFormTab === 'bank') setActiveFormTab('balance');
-                      }}
-                      className="px-3 py-1.5 rounded-xl bg-slate-200  hover:bg-slate-300 font-bold cursor-pointer"
-                    >
-                      Next Step &rarr;
-                    </button>
-                  )}
-                </div>
-
-                <div className="flex items-center space-x-2">
+                <div className={`pt-2.5 border-t flex items-center justify-end space-x-2 ${isDark ? 'border-white/10' : 'border-slate-200'}`}>
                   <button
                     type="button"
                     onClick={() => setShowModal(false)}
-                    className="px-4 py-2 rounded-xl border border-slate-300  hover:bg-slate-100 dark:hover:bg-white/10 font-medium cursor-pointer"
+                    className={`px-3.5 py-1.5 rounded-lg border text-xs font-semibold cursor-pointer ${
+                      isDark ? 'border-white/20 text-slate-300 hover:bg-white/10' : 'border-slate-300 text-slate-700 hover:bg-slate-100'
+                    }`}
                   >
                     Cancel
                   </button>
                   <button
                     type="submit"
-                    className="px-5 py-2 rounded-xl bg-gradient-to-r from-blue-600 to-indigo-700 hover:from-blue-700 hover:to-indigo-800 text-white font-bold shadow-md flex items-center space-x-1.5 cursor-pointer active:scale-95"
+                    className="px-4 py-1.5 rounded-lg bg-[#97144d] hover:bg-[#831244] text-white text-xs font-bold shadow flex items-center space-x-1.5 cursor-pointer"
                   >
-                    <Save className="w-4 h-4" />
-                    <span>Save Vendor Master</span>
+                    <Save className="w-3.5 h-3.5" />
+                    <span>Save Vendor</span>
                   </button>
                 </div>
-              </div>
-            </form>
-          </div>
-        </div>
+              </form>
+            </div>
+          </div>,
+          document.body
+        )}
+
+      {/* Unified Raise / Share Vendor Purchase Order Modal */}
+      {onSaveVendorOrder && (
+        <RaiseVendorPoModal
+          isOpen={showPoModal}
+          onClose={() => {
+            setShowPoModal(false);
+            setSharingPo(null);
+          }}
+          vendors={vendors}
+          gold24kRate={gold24kRate}
+          gold22kRate={gold22kRate}
+          silverRate={silverRate}
+          existingPoCount={vendorOrders.length}
+          existingPoNumbers={vendorOrders.map((p) => p.po_no)}
+          branches={branches}
+          activeBranchId={activeBranchId}
+          tenantId={tenantId}
+          tenantSlug={tenantSlug}
+          companyName={companyName}
+          preselectedVendor={poTargetVendor}
+          existingPo={sharingPo}
+          onSavePo={(po) => onSaveVendorOrder(po)}
+          onPreviewVendorPortal={onPreviewVendorPortal}
+        />
       )}
     </div>
   );

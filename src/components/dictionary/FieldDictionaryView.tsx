@@ -25,7 +25,7 @@ export const FieldDictionaryView: React.FC = () => {
     <div className="space-y-4 animate-in fade-in duration-200">
       {/* Header */}
       <div className={`border rounded-xl p-4 flex items-center justify-between shadow-sm transition-all ${
-        'bg-white border-slate-300 text-slate-800 shadow-xs'
+        isDark ? 'bg-[#121a2d] border-white/10 text-slate-100 shadow-xs' : 'bg-white border-slate-300 text-slate-800 shadow-xs'
       }`}>
         <div className="flex items-center space-x-3">
           <div className={`p-2 rounded-lg border ${
@@ -55,7 +55,7 @@ export const FieldDictionaryView: React.FC = () => {
 
       {/* Search & Filter Strip */}
       <div className={`border rounded-xl p-3 shadow-sm flex flex-wrap items-center justify-between gap-3 text-xs transition-all ${
-        'bg-white border-slate-300 text-slate-800 shadow-xs'
+        isDark ? 'bg-[#121a2d] border-white/10 text-slate-100 shadow-xs' : 'bg-white border-slate-300 text-slate-800 shadow-xs'
       }`}>
         <div className="flex items-center space-x-2">
           <span className={`font-semibold ${isDark ? 'text-slate-300' : 'text-slate-500'}`}>Filter by Screen:</span>
@@ -63,7 +63,7 @@ export const FieldDictionaryView: React.FC = () => {
             value={selectedScreen}
             onChange={(e) => setSelectedScreen(e.target.value)}
             className={`px-2.5 py-1 rounded-lg font-medium text-xs border outline-hidden ${
-              'bg-white border-slate-300 text-slate-900 font-medium'
+              isDark ? 'bg-[#081020] border-white/20 text-white placeholder-slate-500 font-medium' : 'bg-white border-slate-300 text-slate-900 font-medium'
             }`}
           >
             {screens.map((s) => (
@@ -82,7 +82,7 @@ export const FieldDictionaryView: React.FC = () => {
             value={searchTerm}
             onChange={(e) => setSearchTerm(e.target.value)}
             className={`w-full pl-8 pr-3 py-1.5 rounded-lg text-xs border outline-hidden ${
-              'bg-white border-slate-300 text-slate-900 font-medium'
+              isDark ? 'bg-[#081020] border-white/20 text-white placeholder-slate-500 font-medium' : 'bg-white border-slate-300 text-slate-900 font-medium'
             }`}
           />
         </div>
@@ -90,12 +90,12 @@ export const FieldDictionaryView: React.FC = () => {
 
       {/* Dictionary Table */}
       <div className={`border rounded-xl p-4 shadow-sm space-y-3 transition-all ${
-        'bg-white border-slate-300 text-slate-800 shadow-xs'
+        isDark ? 'bg-[#121a2d] border-white/10 text-slate-100 shadow-xs' : 'bg-white border-slate-300 text-slate-800 shadow-xs'
       }`}>
         <div className={`overflow-x-auto border rounded-lg ${isDark ? 'border-white/10' : 'border-slate-200'}`}>
           <table className="w-full text-left text-xs border-collapse">
             <thead className={`font-bold border-b ${
-              'bg-white border-slate-300 text-slate-900 font-medium'
+              isDark ? 'bg-[#081020] border-white/20 text-white placeholder-slate-500 font-medium' : 'bg-white border-slate-300 text-slate-900 font-medium'
             }`}>
               <tr>
                 <th className={`p-2.5 border-r w-12 text-center ${isDark ? 'border-white/10' : 'border-slate-200'}`}>#</th>

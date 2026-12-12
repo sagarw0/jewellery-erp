@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   Boxes,
   SlidersHorizontal,
@@ -23,11 +24,21 @@ import {
   ArrowUpDown,
   Copy,
   ChevronDown,
-  Trash2
+  Trash2,
+  Hammer,
+  Bell,
 } from 'lucide-react';
 import { useTheme } from '../../context/ThemeContext';
-import { StockRefillItem, AuthUser, Vendor, Karagir } from '../../types/erp';
+import {
+  StockRefillItem,
+  AuthUser,
+  Vendor,
+  Karagir,
+  VendorLowStockNotification,
+} from '../../types/erp';
 import { formatCurrency, formatWeight } from '../../utils/calculations';
+import { resolveMappedPartner } from '../../utils/vendorStockMonitor';
+import { normalizeMobile10 } from '../../utils/partnerLinks';
 
 interface StockRefillManagerViewProps {
   refillItems: StockRefillItem[];
@@ -35,6 +46,7 @@ interface StockRefillManagerViewProps {
   onAddRefillItem?: (item: StockRefillItem) => void;
   onDeleteRefillItem?: (id: string) => void;
   onOpenAlertModal?: () => void;
+  lowStockNotifications?: VendorLowStockNotification[];
   currentUser?: AuthUser | null;
   vendors?: Vendor[];
   karagirs?: Karagir[];
@@ -48,6 +60,7 @@ export const StockRefillManagerView: React.FC<StockRefillManagerViewProps> = ({
   onAddRefillItem,
   onDeleteRefillItem,
   onOpenAlertModal,
+  lowStockNotifications = [],
   currentUser,
   vendors = [],
   karagirs = [],
@@ -69,9 +82,10 @@ export const StockRefillManagerView: React.FC<StockRefillManagerViewProps> = ({
   const [categoryFilter, setCategoryFilter] = useState('all');
   const [statusFilter, setStatusFilter] = useState<'all' | 'deficit_only' | 'critical' | 'adequate'>('all');
 
-  // Inline editing state for Desired Stock target
+  // Inline editing state for Minimum Stock Limit & Mapped Vendor
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editDesiredQty, setEditDesiredQty] = useState<number>(0);
+  const [editVendorId, setEditVendorId] = useState<string>('');
   const [editVendorName, setEditVendorName] = useState<string>('');
   const [editVendorPhone, setEditVendorPhone] = useState<string>('');
 
@@ -84,8 +98,9 @@ export const StockRefillManagerView: React.FC<StockRefillManagerViewProps> = ({
   const [newItemCurrent, setNewItemCurrent] = useState(5);
   const [newItemSold, setNewItemSold] = useState(5);
   const [newItemUnitWt, setNewItemUnitWt] = useState(15.0);
-  const [newItemVendor, setNewItemVendor] = useState('Shree Ganesh Karagir Works');
-  const [newItemPhone, setNewItemPhone] = useState('9820123456');
+  const [newItemVendorId, setNewItemVendorId] = useState<string>(() => vendors[0]?.id || '');
+  const [newItemVendor, setNewItemVendor] = useState(() => vendors[0]?.vendor_name || 'Shree Ganesh Karagir Works');
+  const [newItemPhone, setNewItemPhone] = useState(() => vendors[0]?.phone || '9820123456');
 
   // WhatsApp Single Item preview modal
   const [previewItem, setPreviewItem] = useState<StockRefillItem | null>(null);
@@ -110,55 +125,88 @@ export const StockRefillManagerView: React.FC<StockRefillManagerViewProps> = ({
     }
 
     // Status
-    if (statusFilter === 'deficit_only' && item.current_stock >= item.desired_stock) {
+    if (statusFilter === 'deficit_only' && item.current_stock > item.desired_stock) {
       return false;
     }
     if (statusFilter === 'critical' && item.status !== 'critical') {
       return false;
     }
-    if (statusFilter === 'adequate' && item.current_stock < item.desired_stock) {
+    if (statusFilter === 'adequate' && item.current_stock <= item.desired_stock) {
       return false;
     }
 
     return true;
   });
 
-  // KPI Calculations
+  // KPI Calculations (triggers when available stock reaches or falls below configured min limit)
   const totalSKUs = refillItems.length;
-  const deficitItemsList = refillItems.filter((i) => i.current_stock < i.desired_stock);
+  const deficitItemsList = refillItems.filter(
+    (i) => i.desired_stock > 0 && i.current_stock <= i.desired_stock
+  );
   const totalDeficitCount = deficitItemsList.length;
   const totalDeficitPcs = deficitItemsList.reduce(
-    (acc, it) => acc + (it.desired_stock - it.current_stock),
+    (acc, it) => acc + Math.max(1, it.desired_stock - it.current_stock),
     0
   );
   const totalDeficitEstWt = deficitItemsList.reduce(
-    (acc, it) => acc + (it.desired_stock - it.current_stock) * (it.gross_wt_per_unit || 15),
+    (acc, it) => acc + Math.max(1, it.desired_stock - it.current_stock) * (it.gross_wt_per_unit || 15),
     0
   );
 
+  const [copiedPhoneId, setCopiedPhoneId] = useState<string | null>(null);
+
+  const handleCopyPartnerPhone = (itemId: string, rawPhone: string) => {
+    const clean10 = normalizeMobile10(rawPhone) || rawPhone;
+    navigator.clipboard?.writeText(clean10).catch(() => {});
+    setCopiedPhoneId(itemId);
+    setTimeout(() => setCopiedPhoneId((prev) => (prev === itemId ? null : prev)), 1500);
+  };
+
   const handleStartEdit = (item: StockRefillItem) => {
+    const mapped = resolveMappedPartner(item, vendors, karagirs);
     setEditingId(item.id);
     setEditDesiredQty(item.desired_stock);
-    setEditVendorName(item.vendor_name);
-    setEditVendorPhone(item.vendor_phone);
+    setEditVendorId(mapped?.partner.id || item.vendor_id || '');
+    setEditVendorName(
+      mapped
+        ? mapped.kind === 'vendor'
+          ? mapped.partner.vendor_name
+          : mapped.partner.karagir_name
+        : item.vendor_name
+    );
+    setEditVendorPhone(mapped?.partner.phone || item.vendor_phone);
   };
 
   const handleSaveEdit = (item: StockRefillItem) => {
     const desired = Math.max(0, Number(editDesiredQty) || 0);
     const deficit = desired - item.current_stock;
-    const newStatus =
-      deficit <= 0
-        ? 'adequate'
-        : item.current_stock <= Math.ceil(desired * 0.25)
-        ? 'critical'
-        : 'low';
+    const isLowOrReached = desired > 0 && item.current_stock <= desired;
+    const newStatus: StockRefillItem['status'] = !isLowOrReached
+      ? 'adequate'
+      : item.current_stock <= Math.ceil(desired * 0.25)
+      ? 'critical'
+      : 'low';
 
+    const selectedVendor = vendors.find((v) => v.id === editVendorId);
+    const selectedKaragir = !selectedVendor
+      ? karagirs.find((k) => k.id === editVendorId)
+      : undefined;
     const updated: StockRefillItem = {
       ...item,
       desired_stock: desired,
-      vendor_name: editVendorName.trim() || item.vendor_name,
-      vendor_phone: editVendorPhone.trim() || item.vendor_phone,
+      vendor_id: selectedVendor?.id || selectedKaragir?.id || editVendorId || item.vendor_id,
+      vendor_name:
+        selectedVendor?.vendor_name ||
+        selectedKaragir?.karagir_name ||
+        editVendorName.trim() ||
+        item.vendor_name,
+      vendor_phone:
+        selectedVendor?.phone ||
+        selectedKaragir?.phone ||
+        editVendorPhone.trim() ||
+        item.vendor_phone,
       status: newStatus,
+      urgency: deficit > 5 ? 'HIGH' : 'MEDIUM',
     };
 
     onUpdateRefillItem(updated);
@@ -167,13 +215,12 @@ export const StockRefillManagerView: React.FC<StockRefillManagerViewProps> = ({
 
   const handleQuickAdjustDesired = (item: StockRefillItem, delta: number) => {
     const newDesired = Math.max(0, item.desired_stock + delta);
-    const deficit = newDesired - item.current_stock;
-    const newStatus =
-      deficit <= 0
-        ? 'adequate'
-        : item.current_stock <= Math.ceil(newDesired * 0.25)
-        ? 'critical'
-        : 'low';
+    const isLowOrReached = newDesired > 0 && item.current_stock <= newDesired;
+    const newStatus: StockRefillItem['status'] = !isLowOrReached
+      ? 'adequate'
+      : item.current_stock <= Math.ceil(newDesired * 0.25)
+      ? 'critical'
+      : 'low';
 
     onUpdateRefillItem({
       ...item,
@@ -252,10 +299,15 @@ _Authorized by: ${currentUser?.name || 'Inventory Manager'} (Swarna ERP Enterpri
     e.preventDefault();
     if (!newItemName.trim()) return;
 
-    const desired = Number(newItemDesired) || 10;
-    const current = Number(newItemCurrent) || 0;
-    const sold = Number(newItemSold) || 0;
+    const desired = Math.max(1, Number(newItemDesired) || 10);
+    const current = Math.max(0, Number(newItemCurrent) || 0);
+    const sold = Math.max(0, Number(newItemSold) || 0);
     const deficit = desired - current;
+    const isLowOrReached = desired > 0 && current <= desired;
+    const selectedVendor = vendors.find((v) => v.id === newItemVendorId);
+    const selectedKaragir = !selectedVendor
+      ? karagirs.find((k) => k.id === newItemVendorId)
+      : undefined;
 
     const newItem: StockRefillItem = {
       id: `stk-${Date.now()}`,
@@ -266,9 +318,20 @@ _Authorized by: ${currentUser?.name || 'Inventory Manager'} (Swarna ERP Enterpri
       sold_stock: sold,
       current_stock: current,
       gross_wt_per_unit: Number(newItemUnitWt) || 15.0,
-      vendor_name: newItemVendor.trim() || 'Central Karagir Unit',
-      vendor_phone: newItemPhone.trim() || '9820123456',
-      status: deficit <= 0 ? 'adequate' : current <= Math.ceil(desired * 0.25) ? 'critical' : 'low',
+      vendor_id: selectedVendor?.id || selectedKaragir?.id || newItemVendorId || undefined,
+      vendor_name:
+        selectedVendor?.vendor_name ||
+        selectedKaragir?.karagir_name ||
+        newItemVendor.trim() ||
+        vendors[0]?.vendor_name ||
+        'MMTC-PAMP India Bullion Ltd',
+      vendor_phone:
+        selectedVendor?.phone ||
+        selectedKaragir?.phone ||
+        newItemPhone.trim() ||
+        vendors[0]?.phone ||
+        '+91 98200 11223',
+      status: !isLowOrReached ? 'adequate' : current <= Math.ceil(desired * 0.25) ? 'critical' : 'low',
       urgency: deficit > 5 ? 'HIGH' : 'MEDIUM',
       is_ordered: false,
     };
@@ -332,44 +395,48 @@ _Authorized by: ${currentUser?.name || 'Inventory Manager'} (Swarna ERP Enterpri
     <div className="space-y-4 animate-in fade-in duration-200">
       {/* Top Header & Action Toolbar */}
       <div
-        className={`p-4 rounded-2xl border flex flex-wrap items-center justify-between gap-3 shadow-xs ${
-          'bg-white border-slate-300 text-slate-800 shadow-xs'
+        className={`flex flex-col md:flex-row md:items-center justify-between gap-4 p-4 rounded-2xl border shadow-xs ${
+          isDark ? 'bg-[#121a2d] border-white/10 text-slate-100' : 'bg-white border-slate-200 text-slate-900'
         }`}
       >
         <div className="flex items-center space-x-3.5">
-          <div className="p-2.5 rounded-xl bg-amber-500 text-slate-950 shadow-xs">
+          <div className="p-2.5 rounded-xl bg-[#97144d] text-white shadow-xs shrink-0">
             <SlidersHorizontal className="w-5 h-5" />
           </div>
           <div>
-            <div className="flex items-center space-x-2">
-              <h1 className="text-base font-bold tracking-normal text-slate-900 text-slate-900">
-                Stock Refill & Desired Targets Management Hub
+            <div className="flex items-center flex-wrap gap-2">
+              <h1 className={`text-base font-bold tracking-tight ${isDark ? 'text-white' : 'text-slate-900'}`}>
+                Stock Refill &amp; Vendor Notification Hub
               </h1>
-              <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold uppercase tracking-wider bg-amber-500/15 text-amber-700 text-amber-700 border border-amber-400/30">
-                Formula Enabled
+              <span className="px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider bg-amber-500/15 text-amber-600 border border-amber-500/30 whitespace-nowrap">
+                Auto-Monitoring Active
               </span>
             </div>
-            <p className="text-xs text-slate-500 text-slate-600">
-              Configure target minimum stock levels for every SKU, calculate sold vs available floor deficit, and dispatch WhatsApp purchase orders to makers.
+            <p className={`text-xs mt-0.5 ${isDark ? 'text-slate-400' : 'text-slate-600'}`}>
+              Configure SKU minimum stock limits, map registered Vendors / Karagirs, and trigger automatic portal alerts &amp; WhatsApp POs.
             </p>
           </div>
         </div>
 
-        <div className="flex items-center space-x-2 flex-wrap">
+        <div className="flex items-center gap-2 flex-nowrap">
           {onOpenAlertModal && (
             <button
               onClick={onOpenAlertModal}
-              className="flex items-center space-x-1.5 px-3 py-1.5 rounded-xl bg-amber-500/10 hover:bg-amber-500/20 text-amber-700 text-amber-700 border border-amber-400/40 text-xs font-semibold transition-all cursor-pointer"
-              title="Preview the Morning First-Login Popup Alert"
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border text-xs font-semibold transition cursor-pointer whitespace-nowrap ${
+                isDark
+                  ? 'bg-amber-500/15 hover:bg-amber-500/25 border-amber-400/30 text-amber-300'
+                  : 'bg-amber-50 hover:bg-amber-100 border-amber-300 text-amber-800'
+              }`}
+              title="Preview Stock Refill Alert Summary"
             >
               <AlertTriangle className="w-3.5 h-3.5 text-amber-500" />
-              <span>Show 1st-Login Alert ({totalDeficitCount})</span>
+              <span>Alert Summary ({totalDeficitCount})</span>
             </button>
           )}
 
           <button
             onClick={() => setShowAddModal(true)}
-            className="flex items-center space-x-1.5 px-3 py-1.5 rounded-xl bg-gradient-to-r from-amber-500 to-yellow-500 hover:from-amber-600 hover:to-yellow-600 text-slate-950 text-xs font-bold shadow-xs transition-all cursor-pointer"
+            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-[#97144d] hover:bg-[#7d103f] text-white text-xs font-bold shadow-xs transition cursor-pointer whitespace-nowrap"
           >
             <Plus className="w-3.5 h-3.5" />
             <span>Add Target SKU</span>
@@ -377,155 +444,152 @@ _Authorized by: ${currentUser?.name || 'Inventory Manager'} (Swarna ERP Enterpri
 
           <button
             onClick={handleExportCSV}
-            className={`flex items-center space-x-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold border transition-all cursor-pointer ${
-              'bg-white border-slate-300 text-slate-900 font-medium'
+            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold border transition cursor-pointer whitespace-nowrap ${
+              isDark ? 'bg-[#081020] border-white/15 text-slate-200 hover:bg-white/5' : 'bg-white border-slate-300 text-slate-800 hover:bg-slate-50'
             }`}
           >
-            <Download className="w-3.5 h-3.5 text-blue-500" />
+            <Download className="w-3.5 h-3.5 text-sky-500" />
             <span>Export CSV</span>
           </button>
 
           <button
             onClick={() => window.print()}
-            className={`flex items-center space-x-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold border transition-all cursor-pointer ${
-              'bg-white border-slate-300 text-slate-900 font-medium'
+            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold border transition cursor-pointer whitespace-nowrap ${
+              isDark ? 'bg-[#081020] border-white/15 text-slate-200 hover:bg-white/5' : 'bg-white border-slate-300 text-slate-800 hover:bg-slate-50'
             }`}
           >
             <Printer className="w-3.5 h-3.5" />
-            <span>Print Sheet</span>
+            <span>Print</span>
           </button>
         </div>
       </div>
 
-      {/* Mathematical Rule Banner */}
+      {/* Monitoring Threshold Strip */}
       <div
-        className={`p-4 rounded-2xl border flex flex-col md:flex-row items-center justify-between gap-3 ${
+        className={`px-4 py-3 rounded-2xl border flex flex-col lg:flex-row lg:items-center justify-between gap-3 ${
           isDark
-            ? 'bg-gradient-to-r from-amber-500/10 via-sky-500/10 to-indigo-500/10 border-amber-400/20'
-            : 'bg-white border-amber-300 shadow-2xs'
+            ? 'bg-[#0f172a] border-white/10 text-slate-200'
+            : 'bg-slate-50/90 border-slate-200 text-slate-800'
         }`}
       >
-        <div className="flex items-center space-x-2.5">
-          <div className="p-2 rounded-xl bg-amber-500/20 text-amber-700 text-amber-700">
+        <div className="flex items-center gap-2.5">
+          <div className="p-2 rounded-xl bg-[#97144d]/15 text-[#97144d] shrink-0">
             <Calculator className="w-4 h-4" />
           </div>
           <div>
-            <span className="text-xs font-bold uppercase tracking-wider text-amber-800 text-amber-700 block">
-              Core Inventory Math:
+            <span className="text-[11px] font-bold uppercase tracking-wider block">
+              Automatic Vendor Notification Rule
             </span>
-            <span className="text-[11px] text-slate-500 text-slate-600">
-              Floor balance is dynamically updated as sales invoices are billed.
+            <span className={`text-[11px] ${isDark ? 'text-slate-400' : 'text-slate-600'}`}>
+              When Available Qty &le; Min Limit Qty, the mapped vendor receives a live replenishment notification in their portal.
             </span>
           </div>
         </div>
 
-        {/* Formula Representation */}
-        <div className="flex items-center flex-wrap gap-2 text-xs font-mono font-bold justify-center">
-          <div className="px-3 py-1.5 rounded-xl border bg-blue-500/10 text-blue-700 text-blue-700 border-blue-400/30">
-            Desired Stock (Target)
-          </div>
-          <span className="text-base font-bold opacity-60">−</span>
-          <div className="px-3 py-1.5 rounded-xl border bg-rose-500/10 text-rose-700 text-rose-700 border-rose-400/30">
-            Sold Stock
-          </div>
-          <span className="text-base font-bold opacity-60">=</span>
-          <div className="px-3 py-1.5 rounded-xl border bg-emerald-500/10 text-emerald-700 text-emerald-700 border-emerald-400/30">
-            Current Stock (Available)
-          </div>
-          <span className="text-base font-bold opacity-60">➔</span>
-          <div className="px-3 py-1.5 rounded-xl border bg-amber-500/20 text-amber-900 text-amber-700 border-amber-400/50">
-            Shortfall to Refill
-          </div>
+        <div className="flex items-center flex-wrap gap-1.5 text-[11px] font-mono font-semibold">
+          <span className="px-2.5 py-1 rounded-lg bg-sky-500/10 text-sky-600 border border-sky-500/20 whitespace-nowrap">
+            Min Limit (Qty)
+          </span>
+          <span className="opacity-50">&minus;</span>
+          <span className="px-2.5 py-1 rounded-lg bg-emerald-500/10 text-emerald-600 border border-emerald-500/20 whitespace-nowrap">
+            Current Stock
+          </span>
+          <span className="opacity-50">=</span>
+          <span className="px-2.5 py-1 rounded-lg bg-rose-500/10 text-rose-600 border border-rose-500/20 whitespace-nowrap">
+            Required Refill &rarr; Notify Mapped Vendor
+          </span>
         </div>
       </div>
 
-      {/* 4 Summary KPI Tiles */}
+      {/* 4 Executive KPI Cards */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
         <div
-          className={`p-4 rounded-2xl border shadow-sm ${
-            'bg-white border-slate-300 text-slate-800 shadow-xs'
+          className={`p-4 rounded-2xl border shadow-xs ${
+            isDark ? 'bg-[#121a2d] border-white/10 text-slate-100' : 'bg-white border-slate-200 text-slate-900'
           }`}
         >
           <div className="flex items-center justify-between">
-            <span className="text-xs font-bold text-slate-800 text-slate-800 uppercase tracking-wider">
-              Monitored Inventory SKUs
+            <span className={`text-[11px] font-bold uppercase tracking-wider ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
+              Monitored SKUs
             </span>
-            <div className="p-1.5 rounded-xl bg-blue-100 text-blue-700  text-blue-700">
+            <div className="p-1.5 rounded-lg bg-sky-500/15 text-sky-500">
               <Package className="w-4 h-4" />
             </div>
           </div>
-          <div className="text-2xl font-bold mt-2 font-mono text-slate-950 text-slate-900">
-            {totalSKUs} <span className="text-xs font-semibold text-slate-600 text-slate-600">Items</span>
+          <div className="text-2xl font-bold mt-1.5 font-mono tabular-nums">
+            {totalSKUs}{' '}
+            <span className={`text-xs font-semibold ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>Items</span>
           </div>
-          <span className="text-[11px] font-medium text-slate-600 text-slate-600 block mt-1">
-            Active showroom target lines
+          <span className={`text-[11px] block mt-0.5 ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
+            Active threshold rules
           </span>
         </div>
 
         <div
-          className={`p-4 rounded-2xl border shadow-sm ${
-            'bg-white border-slate-300 text-slate-800 shadow-xs'
+          className={`p-4 rounded-2xl border shadow-xs ${
+            isDark ? 'bg-[#121a2d] border-white/10 text-slate-100' : 'bg-white border-slate-200 text-slate-900'
           }`}
         >
           <div className="flex items-center justify-between">
-            <span className="text-xs font-bold text-slate-800 text-slate-800 uppercase tracking-wider">
-              Items in Deficit
+            <span className={`text-[11px] font-bold uppercase tracking-wider ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
+              Low / At-Limit Alerts
             </span>
-            <div className="p-1.5 rounded-xl bg-rose-100 text-rose-700  text-rose-700">
+            <div className="p-1.5 rounded-lg bg-rose-500/15 text-rose-500">
               <AlertTriangle className="w-4 h-4" />
             </div>
           </div>
-          <div className="text-2xl font-bold mt-2 font-mono text-rose-700 text-rose-700">
+          <div className="text-2xl font-bold mt-1.5 font-mono tabular-nums text-rose-600">
             {totalDeficitCount}{' '}
-            <span className="text-xs font-semibold text-rose-600 text-rose-700">
+            <span className="text-xs font-semibold opacity-80">
               ({Math.round((totalDeficitCount / (totalSKUs || 1)) * 100)}%)
             </span>
           </div>
-          <span className="text-[11px] font-medium text-slate-600 text-slate-600 block mt-1">
-            Require maker PO dispatch
+          <span className={`text-[11px] block mt-0.5 ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
+            Vendors notified automatically
           </span>
         </div>
 
         <div
-          className={`p-4 rounded-2xl border shadow-sm ${
-            'bg-white border-slate-300 text-slate-800 shadow-xs'
+          className={`p-4 rounded-2xl border shadow-xs ${
+            isDark ? 'bg-[#121a2d] border-white/10 text-slate-100' : 'bg-white border-slate-200 text-slate-900'
           }`}
         >
           <div className="flex items-center justify-between">
-            <span className="text-xs font-bold text-slate-800 text-slate-800 uppercase tracking-wider">
-              Total Deficit Quantity
+            <span className={`text-[11px] font-bold uppercase tracking-wider ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
+              Total Required Qty
             </span>
-            <div className="p-1.5 rounded-xl bg-amber-100 text-amber-800  text-amber-700">
+            <div className="p-1.5 rounded-lg bg-amber-500/15 text-amber-500">
               <Layers className="w-4 h-4" />
             </div>
           </div>
-          <div className="text-2xl font-bold mt-2 font-mono text-amber-900 text-amber-700">
-            +{totalDeficitPcs} <span className="text-xs font-semibold text-slate-600 text-slate-600">Pcs</span>
+          <div className="text-2xl font-bold mt-1.5 font-mono tabular-nums text-amber-600">
+            +{totalDeficitPcs}{' '}
+            <span className={`text-xs font-semibold ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>Pcs</span>
           </div>
-          <span className="text-[11px] font-medium text-slate-600 text-slate-600 block mt-1">
-            Shortfall across all categories
+          <span className={`text-[11px] block mt-0.5 ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
+            Shortfall across SKUs
           </span>
         </div>
 
         <div
-          className={`p-4 rounded-2xl border shadow-sm ${
-            'bg-white border-slate-300 text-slate-800 shadow-xs'
+          className={`p-4 rounded-2xl border shadow-xs ${
+            isDark ? 'bg-[#121a2d] border-white/10 text-slate-100' : 'bg-white border-slate-200 text-slate-900'
           }`}
         >
           <div className="flex items-center justify-between">
-            <span className="text-xs font-bold text-slate-800 text-slate-800 uppercase tracking-wider">
-              Estimated Refill Weight
+            <span className={`text-[11px] font-bold uppercase tracking-wider ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
+              Est. Refill Weight
             </span>
-            <div className="p-1.5 rounded-xl bg-emerald-100 text-emerald-800  text-emerald-700">
+            <div className="p-1.5 rounded-lg bg-emerald-500/15 text-emerald-500">
               <Sparkles className="w-4 h-4" />
             </div>
           </div>
-          <div className="text-2xl font-bold mt-2 font-mono text-emerald-800 text-emerald-700">
+          <div className="text-2xl font-bold mt-1.5 font-mono tabular-nums text-emerald-600">
             ~{totalDeficitEstWt.toFixed(2)}{' '}
-            <span className="text-xs font-semibold text-slate-600 text-slate-600">gm</span>
+            <span className={`text-xs font-semibold ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>gm</span>
           </div>
-          <span className="text-[11px] font-medium text-slate-600 text-slate-600 block mt-1">
-            Approx. bullion casting weight
+          <span className={`text-[11px] block mt-0.5 ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
+            Approx. replenishment metal
           </span>
         </div>
       </div>
@@ -533,7 +597,7 @@ _Authorized by: ${currentUser?.name || 'Inventory Manager'} (Swarna ERP Enterpri
       {/* Search & Filter Strip */}
       <div
         className={`p-3 rounded-2xl border flex flex-wrap items-center justify-between gap-3 ${
-          'bg-white border-slate-300 text-slate-800 shadow-xs'
+          isDark ? 'bg-[#121a2d] border-white/10 text-slate-100' : 'bg-white border-slate-200 text-slate-900'
         }`}
       >
         <div className="flex items-center space-x-2 flex-1 min-w-[240px]">
@@ -543,29 +607,28 @@ _Authorized by: ${currentUser?.name || 'Inventory Manager'} (Swarna ERP Enterpri
               type="text"
               value={searchTerm}
               onChange={(e) => setSearchTerm(e.target.value)}
-              placeholder="Search by ornament name, supplier or category..."
+              placeholder="Search by item name, mapped vendor or category..."
               className={`w-full pl-9 pr-3 py-1.5 rounded-xl text-xs border transition-all ${
-                'bg-white border-slate-300 text-slate-900 font-medium'
+                isDark ? 'bg-[#081020] border-white/20 text-white placeholder-slate-500' : 'bg-white border-slate-300 text-slate-900'
               }`}
             />
           </div>
           {searchTerm && (
             <button
               onClick={() => setSearchTerm('')}
-              className="text-xs text-slate-400 hover:text-slate-600 px-2 py-1"
+              className="text-xs text-slate-400 hover:text-slate-600 px-2 py-1 cursor-pointer"
             >
               Clear
             </button>
           )}
         </div>
 
-        <div className="flex items-center space-x-2 flex-wrap">
-          {/* Category Filter */}
+        <div className="flex items-center gap-2 flex-nowrap">
           <select
             value={categoryFilter}
             onChange={(e) => setCategoryFilter(e.target.value)}
             className={`px-3 py-1.5 rounded-xl text-xs font-semibold border transition-all ${
-              'bg-white border-slate-300 text-slate-900 font-medium'
+              isDark ? 'bg-[#081020] border-white/20 text-white' : 'bg-white border-slate-300 text-slate-900'
             }`}
           >
             <option value="all">All Categories</option>
@@ -575,34 +638,45 @@ _Authorized by: ${currentUser?.name || 'Inventory Manager'} (Swarna ERP Enterpri
             <option value="Platinum">Platinum (950)</option>
           </select>
 
-          {/* Status Filter */}
-          <div className="flex items-center space-x-1 p-0.5 rounded-xl bg-slate-100  border border-slate-200  text-xs">
+          <div
+            className={`flex items-center space-x-1 p-1 rounded-xl border text-xs ${
+              isDark ? 'bg-[#081020] border-white/15' : 'bg-slate-100 border-slate-200'
+            }`}
+          >
             <button
               onClick={() => setStatusFilter('all')}
-              className={`px-2.5 py-1 rounded-lg font-bold transition-all cursor-pointer ${
+              className={`px-2.5 py-1 rounded-lg font-bold transition cursor-pointer whitespace-nowrap ${
                 statusFilter === 'all'
-                  ? 'bg-white  text-slate-900 dark:text-slate-950 shadow-2xs'
-                  : 'text-slate-500 hover:text-slate-800 text-slate-600'
+                  ? isDark
+                    ? 'bg-white/15 text-white'
+                    : 'bg-white text-slate-950 shadow-2xs'
+                  : isDark
+                  ? 'text-slate-400 hover:text-white'
+                  : 'text-slate-600 hover:text-slate-900'
               }`}
             >
               All ({totalSKUs})
             </button>
             <button
               onClick={() => setStatusFilter('deficit_only')}
-              className={`px-2.5 py-1 rounded-lg font-bold transition-all cursor-pointer ${
+              className={`px-2.5 py-1 rounded-lg font-bold transition cursor-pointer whitespace-nowrap ${
                 statusFilter === 'deficit_only'
-                  ? 'bg-rose-500 text-white shadow-2xs'
-                  : 'text-slate-500 hover:text-rose-600 text-slate-600'
+                  ? 'bg-rose-600 text-white shadow-2xs'
+                  : isDark
+                  ? 'text-slate-400 hover:text-rose-400'
+                  : 'text-slate-600 hover:text-rose-600'
               }`}
             >
-              Deficit Only ({totalDeficitCount})
+              Alerts ({totalDeficitCount})
             </button>
             <button
               onClick={() => setStatusFilter('adequate')}
-              className={`px-2.5 py-1 rounded-lg font-bold transition-all cursor-pointer ${
+              className={`px-2.5 py-1 rounded-lg font-bold transition cursor-pointer whitespace-nowrap ${
                 statusFilter === 'adequate'
-                  ? 'bg-emerald-500 text-white shadow-2xs'
-                  : 'text-slate-500 hover:text-emerald-600 text-slate-600'
+                  ? 'bg-emerald-600 text-white shadow-2xs'
+                  : isDark
+                  ? 'text-slate-400 hover:text-emerald-400'
+                  : 'text-slate-600 hover:text-emerald-600'
               }`}
             >
               Healthy ({totalSKUs - totalDeficitCount})
@@ -611,34 +685,34 @@ _Authorized by: ${currentUser?.name || 'Inventory Manager'} (Swarna ERP Enterpri
         </div>
       </div>
 
-      {/* Main Stock Refill Management Table */}
+      {/* Main Executive Stock Refill Table */}
       <div
         className={`rounded-2xl border overflow-hidden shadow-xs ${
-          'bg-white border-slate-300 text-slate-800 shadow-xs'
+          isDark ? 'bg-[#121a2d] border-white/10 text-slate-100' : 'bg-white border-slate-200 text-slate-800'
         }`}
       >
         <div className="overflow-x-auto">
           <table className="w-full text-xs text-left border-collapse">
             <thead>
               <tr
-                className={`border-b font-mono font-bold uppercase tracking-wider text-[10.5px] ${
+                className={`border-b font-semibold uppercase tracking-wider text-[10.5px] ${
                   isDark
-                    ? 'bg-[#070b14]/90 text-slate-300 border-white/10'
-                    : 'bg-slate-100 text-slate-700 border-slate-200'
+                    ? 'bg-[#081020] text-slate-300 border-white/10'
+                    : 'bg-slate-50 text-slate-600 border-slate-200'
                 }`}
               >
-                <th className="p-3.5 pl-4">Item & Specification</th>
-                <th className="p-3.5 text-center">Category / Purity</th>
-                <th className="p-3.5 text-center">Desired Stock (Min Target)</th>
-                <th className="p-3.5 text-center">Sold Stock</th>
-                <th className="p-3.5 text-center">Current Stock</th>
-                <th className="p-3.5 text-center">Shortfall Deficit</th>
-                <th className="p-3.5">Assigned Maker / Vendor</th>
-                <th className="p-3.5 text-center">Status</th>
-                <th className="p-3.5 text-right pr-4">WhatsApp PO Action</th>
+                <th className="py-2.5 pl-3.5 pr-2 whitespace-nowrap">Item &amp; Specification</th>
+                <th className="py-2.5 px-2 text-center whitespace-nowrap">Category</th>
+                <th className="py-2.5 px-2 text-center whitespace-nowrap">Min Limit</th>
+                <th className="py-2.5 px-2 text-right whitespace-nowrap">Sold</th>
+                <th className="py-2.5 px-2 text-right whitespace-nowrap">Avail.</th>
+                <th className="py-2.5 px-2 text-center whitespace-nowrap">Required</th>
+                <th className="py-2.5 px-2 whitespace-nowrap">Mapped Vendor</th>
+                <th className="py-2.5 px-2 text-center whitespace-nowrap">Status</th>
+                <th className="py-2.5 pl-2 pr-3.5 text-right whitespace-nowrap">Action</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-200 dark:divide-white/10">
+            <tbody className={`divide-y ${isDark ? 'divide-white/10' : 'divide-slate-200/80'}`}>
               {filteredItems.length === 0 ? (
                 <tr>
                   <td colSpan={9} className="p-10 text-center text-slate-500">
@@ -649,8 +723,19 @@ _Authorized by: ${currentUser?.name || 'Inventory Manager'} (Swarna ERP Enterpri
                 filteredItems.map((item) => {
                   const isEditing = editingId === item.id;
                   const deficit = item.desired_stock - item.current_stock;
-                  const hasDeficit = deficit > 0;
+                  const hasDeficit = item.desired_stock > 0 && item.current_stock <= item.desired_stock;
+                  const requiredQty = deficit > 0 ? deficit : 1;
                   const isCritical = item.status === 'critical';
+                  const resolved = resolveMappedPartner(item, vendors, karagirs);
+                  const displayName = resolved
+                    ? resolved.kind === 'vendor'
+                      ? resolved.partner.vendor_name
+                      : resolved.partner.karagir_name
+                    : item.vendor_name;
+                  const displayPhone = resolved?.partner.phone || item.vendor_phone;
+                  const loginDigits10 = normalizeMobile10(displayPhone);
+                  const isKaragirPartner = resolved?.kind === 'karagir';
+                  const activeNotif = lowStockNotifications.find((n) => n.refill_item_id === item.id);
 
                   return (
                     <tr
@@ -658,81 +743,95 @@ _Authorized by: ${currentUser?.name || 'Inventory Manager'} (Swarna ERP Enterpri
                       className={`transition-colors ${
                         hasDeficit
                           ? isCritical
-                            ? 'bg-rose-500/5 hover:bg-rose-500/10'
-                            : 'bg-amber-500/5 hover:bg-amber-500/10'
+                            ? isDark
+                              ? 'bg-rose-500/[0.06] hover:bg-rose-500/10'
+                              : 'bg-rose-50/40 hover:bg-rose-50/75'
+                            : isDark
+                            ? 'hover:bg-white/[0.04]'
+                            : 'hover:bg-amber-50/40'
                           : isDark
-                          ? 'hover:bg-white/5'
+                          ? 'hover:bg-white/[0.04]'
                           : 'hover:bg-slate-50/80'
                       }`}
                     >
                       {/* Item Name */}
-                      <td className="p-3.5 pl-4 font-bold text-slate-950 text-slate-900">
-                        <div className="flex items-center space-x-2">
-                          <div>
-                            <span className="block text-xs font-bold text-slate-950 text-slate-900">{item.item_name}</span>
-                            <span className="text-[10.5px] text-slate-600 text-slate-700 font-semibold">
-                              Unit Wt: ~{item.gross_wt_per_unit || 15}g
-                            </span>
-                          </div>
+                      <td className="py-2.5 pl-3.5 pr-2 max-w-[210px]">
+                        <div className={`text-[12px] font-bold leading-snug ${isDark ? 'text-white' : 'text-slate-900'}`}>
+                          {item.item_name}
+                        </div>
+                        <div className={`text-[10.5px] font-medium mt-0.5 ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
+                          Unit Wt: ~{item.gross_wt_per_unit || 15}g
                         </div>
                       </td>
 
                       {/* Category & Purity */}
-                      <td className="p-3.5 text-center">
-                        <span className="px-2.5 py-0.5 rounded-full font-mono text-[10.5px] font-semibold bg-slate-200  text-slate-900 text-slate-900 border border-slate-300 ">
-                          {item.category} • {item.purity}%
+                      <td className="py-2.5 px-2 text-center whitespace-nowrap">
+                        <span
+                          className={`inline-flex items-center whitespace-nowrap px-2 py-0.5 rounded-md font-mono text-[10.5px] font-semibold border ${
+                            isDark
+                              ? 'bg-white/5 text-slate-200 border-white/15'
+                              : 'bg-slate-100 text-slate-800 border-slate-200'
+                          }`}
+                        >
+                          {item.category} &bull; {item.purity}%
                         </span>
                       </td>
 
-                      {/* Desired Stock Target (INLINE EDITABLE) */}
-                      <td className="p-3.5 text-center">
+                      {/* Min Limit Target (INLINE EDITABLE) */}
+                      <td className="py-2.5 px-2 text-center whitespace-nowrap">
                         {isEditing ? (
-                          <div className="flex items-center justify-center space-x-1">
+                          <div className="inline-flex items-center gap-1">
                             <input
                               type="number"
                               min="0"
                               value={editDesiredQty}
                               onChange={(e) => setEditDesiredQty(Number(e.target.value))}
-                              className="w-16 px-2 py-1 text-center font-bold text-xs rounded border border-amber-500 bg-amber-50 text-amber-950  dark:text-amber-200"
+                              className={`w-14 px-1.5 py-1 text-center font-bold text-xs rounded-lg border border-amber-500 ${
+                                isDark ? 'bg-[#081020] text-amber-300' : 'bg-amber-50 text-amber-950'
+                              }`}
                             />
                             <button
                               onClick={() => handleSaveEdit(item)}
-                              className="p-1 rounded bg-emerald-600 text-white hover:bg-emerald-500 cursor-pointer"
-                              title="Save Target"
+                              className="p-1.5 rounded-lg bg-emerald-600 text-white hover:bg-emerald-500 cursor-pointer"
+                              title="Save Min Limit & Mapped Vendor"
                             >
                               <Check className="w-3.5 h-3.5" />
                             </button>
                             <button
                               onClick={() => setEditingId(null)}
-                              className="p-1 rounded bg-slate-400 text-white hover:bg-slate-500 cursor-pointer"
+                              className="p-1.5 rounded-lg bg-slate-500 text-white hover:bg-slate-600 cursor-pointer"
                               title="Cancel"
                             >
                               <X className="w-3.5 h-3.5" />
                             </button>
                           </div>
                         ) : (
-                          <div className="flex items-center justify-center space-x-1.5 group">
+                          <div className="inline-flex items-center gap-1 group">
                             <button
                               onClick={() => handleQuickAdjustDesired(item, -1)}
-                              className="w-5 h-5 rounded flex items-center justify-center bg-slate-200  text-slate-600 text-slate-700 hover:bg-amber-500 hover:text-black opacity-0 group-hover:opacity-100 transition-opacity"
-                              title="Decrease desired target by 1"
+                              className="w-4 h-4 rounded flex items-center justify-center bg-slate-500/15 hover:bg-[#97144d] hover:text-white opacity-0 group-hover:opacity-100 transition cursor-pointer"
+                              title="Decrease min limit by 1"
                             >
                               -
                             </button>
-                            <span className="font-mono font-bold text-xs text-blue-700 text-blue-700 min-w-[32px] text-center">
+                            <span
+                              className={`inline-flex items-center whitespace-nowrap px-2 py-0.5 rounded-lg font-mono font-bold text-[11.5px] tabular-nums ${
+                                isDark ? 'bg-sky-500/15 text-sky-300' : 'bg-sky-50 text-sky-700 border border-sky-200'
+                              }`}
+                            >
                               {item.desired_stock} pcs
                             </span>
                             <button
                               onClick={() => handleQuickAdjustDesired(item, +1)}
-                              className="w-5 h-5 rounded flex items-center justify-center bg-slate-200  text-slate-600 text-slate-700 hover:bg-amber-500 hover:text-black opacity-0 group-hover:opacity-100 transition-opacity"
-                              title="Increase desired target by 1"
+                              className="w-4 h-4 rounded flex items-center justify-center bg-slate-500/15 hover:bg-[#97144d] hover:text-white opacity-0 group-hover:opacity-100 transition cursor-pointer"
+                              title="Increase min limit by 1"
                             >
                               +
                             </button>
                             <button
                               onClick={() => handleStartEdit(item)}
-                              className="p-1 text-slate-500 hover:text-amber-500 opacity-0 group-hover:opacity-100 transition-opacity ml-1"
-                              title="Edit Desired Target & Vendor"
+                              className="p-1 rounded-md text-slate-400 hover:text-amber-500 hover:bg-amber-500/10 cursor-pointer transition"
+                              title="Edit Min Limit & Mapped Vendor"
                             >
                               <Edit2 className="w-3 h-3" />
                             </button>
@@ -741,86 +840,195 @@ _Authorized by: ${currentUser?.name || 'Inventory Manager'} (Swarna ERP Enterpri
                       </td>
 
                       {/* Sold Stock */}
-                      <td className="p-3.5 text-center font-mono font-bold text-rose-700 text-rose-700">
+                      <td className="py-2.5 px-2 text-right font-mono font-bold tabular-nums whitespace-nowrap text-rose-600">
                         {item.sold_stock} pcs
                       </td>
 
                       {/* Current Stock */}
-                      <td className="p-3.5 text-center font-mono font-bold text-emerald-700 text-emerald-700">
+                      <td className="py-2.5 px-2 text-right font-mono font-bold tabular-nums whitespace-nowrap text-emerald-600">
                         {item.current_stock} pcs
                       </td>
 
                       {/* Shortfall Deficit */}
-                      <td className="p-3.5 text-center">
+                      <td className="py-2.5 px-2 text-center whitespace-nowrap">
                         {hasDeficit ? (
-                          <span className="px-2.5 py-1 rounded-xl font-mono font-bold text-xs bg-rose-500/20 text-rose-700 text-rose-700 border border-rose-400/40">
-                            +{deficit} pcs (~{(deficit * (item.gross_wt_per_unit || 15)).toFixed(1)}g)
-                          </span>
+                          <div className="inline-flex flex-col items-center px-2 py-0.5 rounded-lg bg-rose-500/10 border border-rose-500/25 whitespace-nowrap">
+                            <span className="font-mono font-bold text-[11.5px] text-rose-600 tabular-nums">
+                              +{requiredQty} pcs
+                            </span>
+                            <span className={`font-mono text-[9.5px] ${isDark ? 'text-rose-300/80' : 'text-rose-700/80'}`}>
+                              ~{(requiredQty * (item.gross_wt_per_unit || 15)).toFixed(1)}g
+                            </span>
+                          </div>
                         ) : (
-                          <span className="text-emerald-700 text-emerald-700 font-bold text-xs">
-                            ✓ Adequate (0)
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-emerald-500/10 text-emerald-600 border border-emerald-500/20 font-bold text-[10.5px] whitespace-nowrap">
+                            Adequate
                           </span>
                         )}
                       </td>
 
-                      {/* Assigned Vendor */}
-                      <td className="p-3.5">
-                        <div className="flex items-center space-x-2">
-                          <div className="p-1 rounded-lg bg-amber-500 text-slate-950 shrink-0">
-                            <Building2 className="w-3 h-3" />
+                      {/* Mapped Vendor / Karagir */}
+                      <td className="py-2.5 px-2 max-w-[205px]">
+                        {isEditing ? (
+                          <div className="space-y-1">
+                            {vendors.length > 0 || karagirs.length > 0 ? (
+                              <select
+                                value={editVendorId}
+                                onChange={(e) => {
+                                  const v = vendors.find((x) => x.id === e.target.value);
+                                  const k = !v ? karagirs.find((x) => x.id === e.target.value) : undefined;
+                                  setEditVendorId(e.target.value);
+                                  if (v) {
+                                    setEditVendorName(v.vendor_name);
+                                    setEditVendorPhone(v.phone);
+                                  } else if (k) {
+                                    setEditVendorName(k.karagir_name);
+                                    setEditVendorPhone(k.phone);
+                                  }
+                                }}
+                                className={`w-48 px-2 py-1.5 rounded-lg border text-xs font-semibold ${
+                                  isDark ? 'bg-[#081020] border-white/20 text-white' : 'bg-white border-slate-300 text-slate-900'
+                                }`}
+                              >
+                                <option value="">-- Select Partner --</option>
+                                {vendors.length > 0 && (
+                                  <optgroup label="Registered Vendors (Vendor Master)">
+                                    {vendors.map((v) => (
+                                      <option key={v.id} value={v.id}>
+                                        {v.vendor_name} ({normalizeMobile10(v.phone)})
+                                      </option>
+                                    ))}
+                                  </optgroup>
+                                )}
+                                {karagirs.length > 0 && (
+                                  <optgroup label="Registered Karagirs (Karagir Master)">
+                                    {karagirs.map((k) => (
+                                      <option key={k.id} value={k.id}>
+                                        {k.karagir_name} ({normalizeMobile10(k.phone)})
+                                      </option>
+                                    ))}
+                                  </optgroup>
+                                )}
+                              </select>
+                            ) : (
+                              <input
+                                type="text"
+                                value={editVendorName}
+                                onChange={(e) => setEditVendorName(e.target.value)}
+                                className="w-40 px-2 py-1 rounded border border-amber-400 text-xs"
+                              />
+                            )}
                           </div>
-                          <div className="min-w-0">
-                            <span className="font-bold text-slate-950 text-slate-900 block truncate max-w-[170px] text-xs">
-                              {item.vendor_name}
-                            </span>
-                            <span className="text-[10.5px] text-slate-700 text-slate-700 font-mono font-semibold block">
-                              {item.vendor_phone}
-                            </span>
+                        ) : (
+                          <div className="flex items-start gap-2">
+                            <div
+                              className={`p-1 rounded-lg shrink-0 mt-0.5 ${
+                                isKaragirPartner
+                                  ? 'bg-emerald-500/15 text-emerald-600'
+                                  : 'bg-[#97144d]/10 text-[#97144d]'
+                              }`}
+                            >
+                              {isKaragirPartner ? (
+                                <Hammer className="w-3 h-3" />
+                              ) : (
+                                <Building2 className="w-3 h-3" />
+                              )}
+                            </div>
+                            <div className="min-w-0 space-y-0.5">
+                              <div
+                                className={`font-bold text-[11.5px] leading-snug truncate max-w-[175px] ${isDark ? 'text-white' : 'text-slate-900'}`}
+                                title={displayName}
+                              >
+                                {displayName}
+                              </div>
+                              <div className="flex items-center gap-1 flex-wrap">
+                                <button
+                                  type="button"
+                                  onClick={() => handleCopyPartnerPhone(item.id, displayPhone)}
+                                  className={`inline-flex items-center gap-1 font-mono text-[10.5px] font-semibold px-1.5 py-0.5 rounded border cursor-pointer transition whitespace-nowrap ${
+                                    copiedPhoneId === item.id
+                                      ? 'bg-emerald-500/15 text-emerald-600 border-emerald-500/30'
+                                      : isDark
+                                      ? 'bg-white/5 text-slate-300 border-white/10 hover:border-white/25'
+                                      : 'bg-slate-100 text-slate-700 border-slate-200 hover:border-slate-300'
+                                  }`}
+                                  title={`Click to copy login mobile (${loginDigits10})`}
+                                >
+                                  <span>{loginDigits10 || displayPhone}</span>
+                                  {copiedPhoneId === item.id ? (
+                                    <Check className="w-2.5 h-2.5 text-emerald-500" />
+                                  ) : (
+                                    <Copy className="w-2.5 h-2.5 opacity-60" />
+                                  )}
+                                </button>
+                                {hasDeficit && activeNotif && (
+                                  <span className="inline-flex items-center gap-0.5 text-[9.5px] font-semibold text-rose-500 whitespace-nowrap">
+                                    <Bell className="w-2.5 h-2.5" />
+                                    <span>Notified</span>
+                                  </span>
+                                )}
+                              </div>
+                            </div>
                           </div>
-                        </div>
+                        )}
                       </td>
 
                       {/* Status */}
-                      <td className="p-3.5 text-center">
+                      <td className="py-2.5 px-2 text-center whitespace-nowrap">
                         <span
-                          className={`px-2 py-0.5 rounded-full text-[10px] font-semibold uppercase tracking-wider ${
+                          className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wide whitespace-nowrap border ${
                             item.status === 'critical'
-                              ? 'bg-rose-500/15 text-rose-600 text-rose-700 border border-rose-400/30'
+                              ? 'bg-rose-500/15 text-rose-600 border-rose-500/30'
                               : item.status === 'low'
-                              ? 'bg-amber-500/15 text-amber-700 text-amber-700 border border-amber-400/30'
-                              : 'bg-emerald-500/15 text-emerald-600 text-emerald-700 border border-emerald-400/30'
+                              ? 'bg-amber-500/15 text-amber-600 border-amber-500/30'
+                              : 'bg-emerald-500/15 text-emerald-600 border-emerald-500/30'
                           }`}
                         >
-                          {item.status === 'critical'
-                            ? '🔴 Critical'
-                            : item.status === 'low'
-                            ? '🟡 Low'
-                            : '🟢 Healthy'}
+                          <span
+                            className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                              item.status === 'critical'
+                                ? 'bg-rose-500'
+                                : item.status === 'low'
+                                ? 'bg-amber-500'
+                                : 'bg-emerald-500'
+                            }`}
+                          />
+                          <span>
+                            {item.status === 'critical'
+                              ? 'Critical'
+                              : item.status === 'low'
+                              ? 'Low'
+                              : 'Healthy'}
+                          </span>
                         </span>
                       </td>
 
                       {/* Action */}
-                      <td className="p-3.5 text-right pr-4">
-                        <div className="flex items-center justify-end space-x-1.5">
+                      <td className="py-2.5 pl-2 pr-3.5 text-right whitespace-nowrap">
+                        <div className="inline-flex items-center justify-end gap-1">
                           {hasDeficit && (
                             <button
                               onClick={() => {
-                                setPreviewItem(item);
-                                setCustomOrderQty(deficit);
+                                setPreviewItem({
+                                  ...item,
+                                  vendor_name: displayName,
+                                  vendor_phone: displayPhone,
+                                });
+                                setCustomOrderQty(requiredQty);
                                 setCustomNotes('');
                               }}
-                              className="px-2.5 py-1.5 rounded-xl bg-gradient-to-r from-emerald-600 to-green-600 hover:from-emerald-500 hover:to-green-500 text-white font-semibold text-xs shadow-2xs flex items-center space-x-1 cursor-pointer transition-all"
-                              title="Order via WhatsApp"
+                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-semibold text-[11px] shadow-2xs cursor-pointer transition whitespace-nowrap"
+                              title="Send WhatsApp Refill PO"
                             >
-                              <Send className="w-3 h-3" />
-                              <span className="hidden sm:inline">WhatsApp PO</span>
+                              <Send className="w-3 h-3 shrink-0" />
+                              <span>WhatsApp PO</span>
                             </button>
                           )}
 
                           <button
                             onClick={() => handleDelete(item.id)}
-                            className="p-1.5 rounded-lg text-slate-400 hover:text-rose-500 hover:bg-rose-500/10 transition-colors cursor-pointer"
-                            title="Remove target"
+                            className="p-1.5 rounded-lg text-slate-400 hover:text-rose-500 hover:bg-rose-500/10 transition cursor-pointer"
+                            title="Remove target rule"
                           >
                             <Trash2 className="w-3.5 h-3.5" />
                           </button>
@@ -835,14 +1043,22 @@ _Authorized by: ${currentUser?.name || 'Inventory Manager'} (Swarna ERP Enterpri
         </div>
       </div>
 
-      {/* WhatsApp Modal Dialog */}
-      {previewItem && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm animate-in fade-in">
+      {/* WhatsApp Modal Dialog (Portaled above Nav) */}
+      {previewItem &&
+        createPortal(
           <div
-            className={`w-full max-w-lg rounded-3xl border shadow-2xl p-6 space-y-4 ${
-              'bg-white border-slate-300 text-slate-800 shadow-xs'
-            }`}
+            style={{ top: 0, left: 0, right: 0, bottom: 0, margin: 0 }}
+            className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm animate-in fade-in"
+            onClick={() => setPreviewItem(null)}
           >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className={`w-full max-w-lg rounded-2xl border shadow-2xl p-5 space-y-4 ${
+                isDark
+                  ? 'bg-[#0b1324] border-white/20 text-white'
+                  : 'bg-white border-slate-300 text-slate-800 shadow-xs'
+              }`}
+            >
             <div className="flex items-center justify-between border-b pb-3">
               <div className="flex items-center space-x-2">
                 <div className="p-2 rounded-xl bg-emerald-500 text-white">
@@ -875,7 +1091,7 @@ _Authorized by: ${currentUser?.name || 'Inventory Manager'} (Swarna ERP Enterpri
                   value={customOrderQty}
                   onChange={(e) => setCustomOrderQty(Number(e.target.value))}
                   className={`w-full px-3 py-1.5 rounded-xl border font-semibold ${
-                    'bg-white border-slate-300 text-slate-900 font-medium'
+                    isDark ? 'bg-[#081020] border-white/20 text-white placeholder-slate-500 font-medium' : 'bg-white border-slate-300 text-slate-900 font-medium'
                   }`}
                 />
               </div>
@@ -899,7 +1115,7 @@ _Authorized by: ${currentUser?.name || 'Inventory Manager'} (Swarna ERP Enterpri
                 value={customNotes}
                 onChange={(e) => setCustomNotes(e.target.value)}
                 className={`w-full p-2.5 rounded-xl border text-xs ${
-                  'bg-white border-slate-300 text-slate-900 font-medium'
+                  isDark ? 'bg-[#081020] border-white/20 text-white placeholder-slate-500 font-medium' : 'bg-white border-slate-300 text-slate-900 font-medium'
                 }`}
                 placeholder="Add special instructions or delivery deadlines..."
               />
@@ -941,17 +1157,26 @@ _Authorized by: ${currentUser?.name || 'Inventory Manager'} (Swarna ERP Enterpri
               </button>
             </div>
           </div>
-        </div>
+        </div>,
+        document.body
       )}
 
-      {/* Add New SKU Target Modal */}
-      {showAddModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm animate-in fade-in">
+      {/* Add New SKU Target Modal (Portaled Minimal) */}
+      {showAddModal &&
+        createPortal(
           <div
-            className={`w-full max-w-lg rounded-3xl border shadow-2xl p-6 space-y-4 ${
-              'bg-white border-slate-300 text-slate-800 shadow-xs'
-            }`}
+            style={{ top: 0, left: 0, right: 0, bottom: 0, margin: 0 }}
+            className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm animate-in fade-in"
+            onClick={() => setShowAddModal(false)}
           >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className={`w-full max-w-lg rounded-2xl border shadow-2xl p-5 space-y-4 ${
+                isDark
+                  ? 'bg-[#0b1324] border-white/20 text-white'
+                  : 'bg-white border-slate-300 text-slate-800 shadow-xs'
+              }`}
+            >
             <div className="flex items-center justify-between border-b pb-3">
               <div className="flex items-center space-x-2">
                 <div className="p-2 rounded-xl bg-amber-500 text-slate-950">
@@ -979,7 +1204,7 @@ _Authorized by: ${currentUser?.name || 'Inventory Manager'} (Swarna ERP Enterpri
                   onChange={(e) => setNewItemName(e.target.value)}
                   placeholder="e.g. 22K 916 Royal Peacock Kada Pair"
                   className={`w-full px-3 py-2 rounded-xl border ${
-                    'bg-white border-slate-300 text-slate-900 font-medium'
+                    isDark ? 'bg-[#081020] border-white/20 text-white placeholder-slate-500 font-medium' : 'bg-white border-slate-300 text-slate-900 font-medium'
                   }`}
                 />
               </div>
@@ -993,7 +1218,7 @@ _Authorized by: ${currentUser?.name || 'Inventory Manager'} (Swarna ERP Enterpri
                     value={newItemCategory}
                     onChange={(e) => setNewItemCategory(e.target.value)}
                     className={`w-full px-3 py-2 rounded-xl border ${
-                      'bg-white border-slate-300 text-slate-900 font-medium'
+                      isDark ? 'bg-[#081020] border-white/20 text-white placeholder-slate-500 font-medium' : 'bg-white border-slate-300 text-slate-900 font-medium'
                     }`}
                   >
                     <option value="Gold">Gold</option>
@@ -1013,7 +1238,7 @@ _Authorized by: ${currentUser?.name || 'Inventory Manager'} (Swarna ERP Enterpri
                     value={newItemPurity}
                     onChange={(e) => setNewItemPurity(Number(e.target.value))}
                     className={`w-full px-3 py-2 rounded-xl border font-mono ${
-                      'bg-white border-slate-300 text-slate-900 font-medium'
+                      isDark ? 'bg-[#081020] border-white/20 text-white placeholder-slate-500 font-medium' : 'bg-white border-slate-300 text-slate-900 font-medium'
                     }`}
                   />
                 </div>
@@ -1022,7 +1247,7 @@ _Authorized by: ${currentUser?.name || 'Inventory Manager'} (Swarna ERP Enterpri
               <div className="grid grid-cols-3 gap-3">
                 <div>
                   <label className="block text-[11px] font-semibold text-blue-400 mb-1">
-                    Desired Target (Pcs)
+                    Min Stock Limit (Pcs)
                   </label>
                   <input
                     type="number"
@@ -1030,7 +1255,7 @@ _Authorized by: ${currentUser?.name || 'Inventory Manager'} (Swarna ERP Enterpri
                     value={newItemDesired}
                     onChange={(e) => setNewItemDesired(Number(e.target.value))}
                     className={`w-full px-3 py-2 rounded-xl border font-semibold ${
-                      'bg-white border-slate-300 text-slate-900 font-medium'
+                      isDark ? 'bg-[#081020] border-white/20 text-white placeholder-slate-500 font-medium' : 'bg-white border-slate-300 text-slate-900 font-medium'
                     }`}
                   />
                 </div>
@@ -1045,7 +1270,7 @@ _Authorized by: ${currentUser?.name || 'Inventory Manager'} (Swarna ERP Enterpri
                     value={newItemSold}
                     onChange={(e) => setNewItemSold(Number(e.target.value))}
                     className={`w-full px-3 py-2 rounded-xl border font-semibold ${
-                      'bg-white border-slate-300 text-slate-900 font-medium'
+                      isDark ? 'bg-[#081020] border-white/20 text-white placeholder-slate-500 font-medium' : 'bg-white border-slate-300 text-slate-900 font-medium'
                     }`}
                   />
                 </div>
@@ -1060,7 +1285,7 @@ _Authorized by: ${currentUser?.name || 'Inventory Manager'} (Swarna ERP Enterpri
                     value={newItemCurrent}
                     onChange={(e) => setNewItemCurrent(Number(e.target.value))}
                     className={`w-full px-3 py-2 rounded-xl border font-semibold ${
-                      'bg-white border-slate-300 text-slate-900 font-medium'
+                      isDark ? 'bg-[#081020] border-white/20 text-white placeholder-slate-500 font-medium' : 'bg-white border-slate-300 text-slate-900 font-medium'
                     }`}
                   />
                 </div>
@@ -1069,22 +1294,63 @@ _Authorized by: ${currentUser?.name || 'Inventory Manager'} (Swarna ERP Enterpri
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label className="block text-[11px] font-semibold text-slate-400 mb-1">
-                    Assigned Maker / Supplier
+                    Mapped Vendor / Karagir
                   </label>
-                  <input
-                    type="text"
-                    value={newItemVendor}
-                    onChange={(e) => setNewItemVendor(e.target.value)}
-                    placeholder="Supplier name"
-                    className={`w-full px-3 py-2 rounded-xl border ${
-                      'bg-white border-slate-300 text-slate-900 font-medium'
-                    }`}
-                  />
+                  {vendors.length > 0 || karagirs.length > 0 ? (
+                    <select
+                      value={newItemVendorId}
+                      onChange={(e) => {
+                        const v = vendors.find((x) => x.id === e.target.value);
+                        const k = !v ? karagirs.find((x) => x.id === e.target.value) : undefined;
+                        setNewItemVendorId(e.target.value);
+                        if (v) {
+                          setNewItemVendor(v.vendor_name);
+                          setNewItemPhone(v.phone);
+                        } else if (k) {
+                          setNewItemVendor(k.karagir_name);
+                          setNewItemPhone(k.phone);
+                        }
+                      }}
+                      className={`w-full px-3 py-2 rounded-xl border font-semibold ${
+                        isDark ? 'bg-[#081020] border-white/20 text-white font-medium' : 'bg-white border-slate-300 text-slate-900 font-medium'
+                      }`}
+                    >
+                      <option value="">-- Select Partner --</option>
+                      {vendors.length > 0 && (
+                        <optgroup label="Registered Vendors (Vendor Master)">
+                          {vendors.map((v) => (
+                            <option key={v.id} value={v.id}>
+                              {v.vendor_name} ({normalizeMobile10(v.phone)})
+                            </option>
+                          ))}
+                        </optgroup>
+                      )}
+                      {karagirs.length > 0 && (
+                        <optgroup label="Registered Karagirs (Karagir Master)">
+                          {karagirs.map((k) => (
+                            <option key={k.id} value={k.id}>
+                              {k.karagir_name} ({normalizeMobile10(k.phone)})
+                            </option>
+                          ))}
+                        </optgroup>
+                      )}
+                    </select>
+                  ) : (
+                    <input
+                      type="text"
+                      value={newItemVendor}
+                      onChange={(e) => setNewItemVendor(e.target.value)}
+                      placeholder="Supplier name"
+                      className={`w-full px-3 py-2 rounded-xl border ${
+                        isDark ? 'bg-[#081020] border-white/20 text-white placeholder-slate-500 font-medium' : 'bg-white border-slate-300 text-slate-900 font-medium'
+                      }`}
+                    />
+                  )}
                 </div>
 
                 <div>
                   <label className="block text-[11px] font-semibold text-slate-400 mb-1">
-                    WhatsApp Phone Number
+                    Vendor WhatsApp Phone
                   </label>
                   <input
                     type="text"
@@ -1092,7 +1358,7 @@ _Authorized by: ${currentUser?.name || 'Inventory Manager'} (Swarna ERP Enterpri
                     onChange={(e) => setNewItemPhone(e.target.value)}
                     placeholder="9820123456"
                     className={`w-full px-3 py-2 rounded-xl border font-mono ${
-                      'bg-white border-slate-300 text-slate-900 font-medium'
+                      isDark ? 'bg-[#081020] border-white/20 text-white placeholder-slate-500 font-medium' : 'bg-white border-slate-300 text-slate-900 font-medium'
                     }`}
                   />
                 </div>
@@ -1117,7 +1383,8 @@ _Authorized by: ${currentUser?.name || 'Inventory Manager'} (Swarna ERP Enterpri
               </div>
             </form>
           </div>
-        </div>
+        </div>,
+        document.body
       )}
     </div>
   );

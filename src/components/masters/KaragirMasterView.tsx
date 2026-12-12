@@ -1,4 +1,5 @@
 import React, { useState, useMemo } from 'react';
+import { createPortal } from 'react-dom';
 import { Karagir, KaragirSpecialty } from '../../types/erp';
 import {
   Hammer,
@@ -8,25 +9,17 @@ import {
   Edit2,
   Trash2,
   Phone,
-  Mail,
   MapPin,
-  CreditCard,
   Scale,
   Coins,
   CheckCircle2,
   X,
   Save,
   Download,
-  Printer,
-  FileText,
-  BadgePercent,
-  TrendingUp,
   AlertCircle,
-  Clock,
-  Sparkles,
   Layers,
-  Calendar,
-  Eye
+  ChevronDown,
+  ChevronUp,
 } from 'lucide-react';
 import { formatCurrency, formatWeight } from '../../utils/calculations';
 import { useTheme } from '../../context/ThemeContext';
@@ -82,7 +75,7 @@ export const KaragirMasterView: React.FC<KaragirMasterViewProps> = ({
   // Modal State
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingKaragir, setEditingKaragir] = useState<Karagir | null>(null);
-  const [activeTab, setActiveTab] = useState<'profile' | 'workshop' | 'rates' | 'balance'>('profile');
+  const [showOptionalDetails, setShowOptionalDetails] = useState(false);
 
   // Delete Confirmation Modal
   const [deleteTargetId, setDeleteTargetId] = useState<string | null>(null);
@@ -207,14 +200,14 @@ export const KaragirMasterView: React.FC<KaragirMasterViewProps> = ({
       notes: '',
       created_at: new Date().toISOString().slice(0, 10),
     });
-    setActiveTab('profile');
+    setShowOptionalDetails(false);
     setIsModalOpen(true);
   };
 
   const handleOpenEditModal = (karagir: Karagir) => {
     setEditingKaragir(karagir);
     setFormData({ ...karagir });
-    setActiveTab('profile');
+    setShowOptionalDetails(Boolean(karagir.workshop_name || karagir.gstin || karagir.opening_balance_cash));
     setIsModalOpen(true);
   };
 
@@ -390,7 +383,7 @@ export const KaragirMasterView: React.FC<KaragirMasterViewProps> = ({
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         {/* Card 1: Active Artisans */}
         <div className={`p-4 rounded-xl border flex items-center justify-between transition-all ${
-          'bg-white border-slate-300 text-slate-800 shadow-xs'
+          isDark ? 'bg-[#121a2d] border-white/10 text-slate-100 shadow-xs' : 'bg-white border-slate-300 text-slate-800 shadow-xs'
         }`}>
           <div>
             <span className={`text-xs font-bold block uppercase tracking-wider ${'text-slate-700'}`}>
@@ -414,7 +407,7 @@ export const KaragirMasterView: React.FC<KaragirMasterViewProps> = ({
 
         {/* Card 2: Fine Gold in Job Work */}
         <div className={`p-4 rounded-xl border flex items-center justify-between transition-all ${
-          'bg-white border-slate-300 text-slate-800 shadow-xs'
+          isDark ? 'bg-[#121a2d] border-white/10 text-slate-100 shadow-xs' : 'bg-white border-slate-300 text-slate-800 shadow-xs'
         }`}>
           <div>
             <span className={`text-xs font-bold block uppercase tracking-wider ${isDark ? 'text-slate-300' : 'text-amber-900'}`}>
@@ -436,7 +429,7 @@ export const KaragirMasterView: React.FC<KaragirMasterViewProps> = ({
 
         {/* Card 3: Labor / Making Dues */}
         <div className={`p-4 rounded-xl border flex items-center justify-between transition-all ${
-          'bg-white border-slate-300 text-slate-800 shadow-xs'
+          isDark ? 'bg-[#121a2d] border-white/10 text-slate-100 shadow-xs' : 'bg-white border-slate-300 text-slate-800 shadow-xs'
         }`}>
           <div>
             <span className={`text-xs font-bold block uppercase tracking-wider ${'text-slate-700'}`}>
@@ -458,7 +451,7 @@ export const KaragirMasterView: React.FC<KaragirMasterViewProps> = ({
 
         {/* Card 4: Active Job Orders */}
         <div className={`p-4 rounded-xl border flex items-center justify-between transition-all ${
-          'bg-white border-slate-300 text-slate-800 shadow-xs'
+          isDark ? 'bg-[#121a2d] border-white/10 text-slate-100 shadow-xs' : 'bg-white border-slate-300 text-slate-800 shadow-xs'
         }`}>
           <div>
             <span className={`text-xs font-bold block uppercase tracking-wider ${isDark ? 'text-slate-300' : 'text-indigo-900'}`}>
@@ -481,7 +474,7 @@ export const KaragirMasterView: React.FC<KaragirMasterViewProps> = ({
 
       {/* Filter Bar & Search */}
       <div className={`p-3.5 rounded-xl border flex flex-wrap items-center justify-between gap-3 transition-all ${
-        'bg-white border-slate-300 text-slate-800 shadow-xs'
+        isDark ? 'bg-[#121a2d] border-white/10 text-slate-100 shadow-xs' : 'bg-white border-slate-300 text-slate-800 shadow-xs'
       }`}>
         <div className="flex-1 min-w-[240px] max-w-md relative">
           <Search className="w-4 h-4 text-slate-500 absolute left-3 top-1/2 -translate-y-1/2" />
@@ -534,7 +527,7 @@ export const KaragirMasterView: React.FC<KaragirMasterViewProps> = ({
       </div>
 
       {/* Main Karagirs Directory Table */}
-      <div className="rounded-xl bg-white border border-slate-200 shadow-sm overflow-hidden">
+      <div className={`rounded-xl border shadow-sm overflow-hidden ${isDark ? 'bg-[#121a2d] border-white/10' : 'bg-white border-slate-200'}`}>
         <div className="overflow-x-auto">
           <table className="w-full text-xs text-left border-collapse">
             <thead>
@@ -551,7 +544,7 @@ export const KaragirMasterView: React.FC<KaragirMasterViewProps> = ({
                 <th className="p-3.5 text-center whitespace-nowrap text-slate-200">Actions</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-200 bg-white font-sans">
+            <tbody className={`divide-y font-sans ${isDark ? 'divide-white/10 bg-[#0b1324]' : 'divide-slate-200 bg-white'}`}>
               {filteredKaragirs.length === 0 ? (
                 <tr>
                   <td colSpan={10} className="p-8 text-center text-slate-400">
@@ -564,7 +557,7 @@ export const KaragirMasterView: React.FC<KaragirMasterViewProps> = ({
                 filteredKaragirs.map((k) => (
                   <tr
                     key={k.id}
-                    className="hover:bg-amber-50/50 transition-colors border-b border-slate-100"
+                    className={`transition-colors border-b ${isDark ? 'hover:bg-white/5 border-white/10 text-slate-200' : 'hover:bg-amber-50/50 border-slate-100'}`}
                   >
                     {/* Karagir Code */}
                     <td className="p-3.5 font-mono font-bold whitespace-nowrap">
@@ -709,88 +702,41 @@ export const KaragirMasterView: React.FC<KaragirMasterViewProps> = ({
         </div>
       </div>
 
-      {/* Add / Edit Karagir Modal */}
-      {isModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-4 animate-in fade-in duration-200">
-          <div className={`max-w-3xl w-full rounded-2xl ${currentTheme.cardBg} ${currentTheme.cardBorder} border shadow-2xl overflow-hidden flex flex-col max-h-[90vh]`}>
-            {/* Modal Header */}
-            <div className={`p-4 ${currentTheme.headerBg} border-b border-slate-200  flex items-center justify-between`}>
-              <div className="flex items-center space-x-2.5">
-                <div className="p-2 rounded-xl bg-amber-500 text-white shadow-xs">
-                  <Hammer className="w-5 h-5" />
-                </div>
-                <div>
-                  <h2 className="text-base font-bold text-slate-900 text-slate-900">
-                    {editingKaragir ? `Edit Karagir: ${editingKaragir.karagir_name}` : 'Register New Karagir / Maker'}
-                  </h2>
-                  <p className="text-[11px] text-slate-500 text-slate-600">
-                    Artisan profile, specialty, default making rate per gram, wastage %, and running metal balance.
-                  </p>
-                </div>
-              </div>
-              <button
-                onClick={() => setIsModalOpen(false)}
-                className="p-1.5 rounded-lg hover:bg-black/10 dark:hover:bg-white/10 text-slate-500 cursor-pointer"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-
-            {/* Modal Tabs */}
-            <div className="flex items-center space-x-1 px-4 pt-2 border-b border-slate-200  text-xs font-semibold bg-slate-50 ">
-              <button
-                type="button"
-                onClick={() => setActiveTab('profile')}
-                className={`px-3 py-2 border-b-2 transition-all cursor-pointer ${
-                  activeTab === 'profile'
-                    ? 'border-amber-500 text-amber-600 text-amber-700 font-bold'
-                    : 'border-transparent text-slate-500 hover:text-slate-800 dark:hover:text-slate-200'
-                }`}
-              >
-                1. Basic Profile & Specialty
-              </button>
-              <button
-                type="button"
-                onClick={() => setActiveTab('workshop')}
-                className={`px-3 py-2 border-b-2 transition-all cursor-pointer ${
-                  activeTab === 'workshop'
-                    ? 'border-amber-500 text-amber-600 text-amber-700 font-bold'
-                    : 'border-transparent text-slate-500 hover:text-slate-800 dark:hover:text-slate-200'
-                }`}
-              >
-                2. Workshop & Address
-              </button>
-              <button
-                type="button"
-                onClick={() => setActiveTab('rates')}
-                className={`px-3 py-2 border-b-2 transition-all cursor-pointer ${
-                  activeTab === 'rates'
-                    ? 'border-amber-500 text-amber-600 text-amber-700 font-bold'
-                    : 'border-transparent text-slate-500 hover:text-slate-800 dark:hover:text-slate-200'
-                }`}
-              >
-                3. Making Rates & Wastage %
-              </button>
-              <button
-                type="button"
-                onClick={() => setActiveTab('balance')}
-                className={`px-3 py-2 border-b-2 transition-all cursor-pointer ${
-                  activeTab === 'balance'
-                    ? 'border-amber-500 text-amber-600 text-amber-700 font-bold'
-                    : 'border-transparent text-slate-500 hover:text-slate-800 dark:hover:text-slate-200'
-                }`}
-              >
-                4. Metal & Cash Balances
-              </button>
-            </div>
-
-            {/* Modal Body Form */}
-            <form onSubmit={handleSave} className="flex-1 overflow-y-auto p-5 space-y-4">
-              {/* TAB 1: Profile */}
-              {activeTab === 'profile' && (
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+      {/* Minimal Add / Edit Karagir Modal (Portal, Required Fields Upfront) */}
+      {isModalOpen &&
+        createPortal(
+          <div
+            style={{ top: 0, left: 0, right: 0, bottom: 0, margin: 0 }}
+            className="fixed inset-0 z-[100] flex items-start sm:items-center justify-center bg-slate-950/60 backdrop-blur-[2px] p-4 animate-in fade-in duration-150"
+          >
+            <div
+              className={`max-w-lg w-full rounded-2xl border shadow-2xl overflow-hidden flex flex-col max-h-[90vh] ${
+                isDark ? 'bg-[#0b1324] border-white/20 text-white' : 'bg-white border-slate-300 text-slate-900'
+              }`}
+            >
+              <div className="px-4 py-3 bg-gradient-to-r from-[#880d43] via-[#97144d] to-[#6a0a34] text-white flex items-center justify-between shrink-0">
+                <div className="flex items-center space-x-2">
+                  <Hammer className="w-4 h-4 text-amber-300" />
                   <div>
-                    <label className="block text-xs font-semibold text-slate-700 text-slate-700 mb-1">
+                    <h2 className="text-sm font-bold leading-tight">
+                      {editingKaragir ? `Edit Karagir: ${editingKaragir.karagir_name}` : 'New Karagir / Artisan'}
+                    </h2>
+                    <p className="text-[10.5px] text-rose-100/90">Required fields to assign workshop job cards</p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setIsModalOpen(false)}
+                  className="p-1 rounded-lg hover:bg-white/15 cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <form onSubmit={handleSave} className="flex-1 overflow-y-auto p-4 space-y-3 text-xs">
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="block font-bold mb-1 text-[11px]">
                       Karagir Code <span className="text-rose-500">*</span>
                     </label>
                     <input
@@ -798,12 +744,28 @@ export const KaragirMasterView: React.FC<KaragirMasterViewProps> = ({
                       required
                       value={formData.karagir_code}
                       onChange={(e) => setFormData({ ...formData, karagir_code: e.target.value })}
-                      className="w-full px-3 py-2 text-xs rounded-xl bg-slate-50  border border-slate-300  font-mono font-bold text-slate-900 text-slate-900"
+                      className={`w-full px-2.5 py-1.5 rounded-lg border font-mono font-bold ${
+                        isDark ? 'bg-slate-800 border-white/20 text-white' : 'bg-white border-slate-300 text-slate-900'
+                      }`}
                     />
                   </div>
-
                   <div>
-                    <label className="block text-xs font-semibold text-slate-700 text-slate-700 mb-1">
+                    <label className="block font-bold mb-1 text-[11px]">
+                      Mobile / WhatsApp <span className="text-rose-500">*</span>
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      placeholder="+91 98920 44556"
+                      value={formData.phone}
+                      onChange={(e) => setFormData({ ...formData, phone: e.target.value })}
+                      className={`w-full px-2.5 py-1.5 rounded-lg border font-mono ${
+                        isDark ? 'bg-slate-800 border-white/20 text-white' : 'bg-white border-slate-300 text-slate-900'
+                      }`}
+                    />
+                  </div>
+                  <div className="col-span-2">
+                    <label className="block font-bold mb-1 text-[11px]">
                       Artisan / Karagir Name <span className="text-rose-500">*</span>
                     </label>
                     <input
@@ -812,18 +774,21 @@ export const KaragirMasterView: React.FC<KaragirMasterViewProps> = ({
                       placeholder="e.g., Soni Govindbhai & Sons"
                       value={formData.karagir_name}
                       onChange={(e) => setFormData({ ...formData, karagir_name: e.target.value })}
-                      className="w-full px-3 py-2 text-xs rounded-xl bg-slate-50  border border-slate-300  font-bold text-slate-900 text-slate-900"
+                      className={`w-full px-2.5 py-1.5 rounded-lg border font-semibold ${
+                        isDark ? 'bg-slate-800 border-white/20 text-white' : 'bg-white border-slate-300 text-slate-900'
+                      }`}
                     />
                   </div>
-
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-700 text-slate-700 mb-1">
+                  <div className="col-span-2">
+                    <label className="block font-bold mb-1 text-[11px]">
                       Craft Specialty <span className="text-rose-500">*</span>
                     </label>
                     <select
                       value={formData.specialty}
                       onChange={(e) => setFormData({ ...formData, specialty: e.target.value })}
-                      className="w-full px-3 py-2 text-xs rounded-xl bg-slate-50  border border-slate-300  font-medium text-slate-900 text-slate-900"
+                      className={`w-full px-2.5 py-1.5 rounded-lg border font-medium ${
+                        isDark ? 'bg-slate-800 border-white/20 text-white' : 'bg-white border-slate-300 text-slate-900'
+                      }`}
                     >
                       {KARAGIR_SPECIALTIES.map((spec) => (
                         <option key={spec} value={spec}>
@@ -832,428 +797,168 @@ export const KaragirMasterView: React.FC<KaragirMasterViewProps> = ({
                       ))}
                     </select>
                   </div>
-
                   <div>
-                    <label className="block text-xs font-semibold text-slate-700 text-slate-700 mb-1">
-                      Contact Person / Lead Master
-                    </label>
+                    <label className="block font-bold mb-1 text-[11px]">Making Rate (₹/g)</label>
                     <input
-                      type="text"
-                      placeholder="e.g., Govindbhai Soni"
-                      value={formData.contact_person}
-                      onChange={(e) => setFormData({ ...formData, contact_person: e.target.value })}
-                      className="w-full px-3 py-2 text-xs rounded-xl bg-slate-50  border border-slate-300  text-slate-900 text-slate-900"
+                      type="number"
+                      step="1"
+                      min="0"
+                      value={formData.default_making_rate_per_gm}
+                      onChange={(e) => setFormData({ ...formData, default_making_rate_per_gm: Number(e.target.value) })}
+                      className={`w-full px-2.5 py-1.5 rounded-lg border font-mono text-right ${
+                        isDark ? 'bg-slate-800 border-white/20 text-white' : 'bg-white border-slate-300 text-slate-900'
+                      }`}
                     />
                   </div>
-
                   <div>
-                    <label className="block text-xs font-semibold text-slate-700 text-slate-700 mb-1">
-                      Primary Phone <span className="text-rose-500">*</span>
-                    </label>
+                    <label className="block font-bold mb-1 text-[11px]">Wastage (%)</label>
                     <input
-                      type="text"
-                      required
-                      placeholder="+91 98920 44556"
-                      value={formData.phone}
-                      onChange={(e) => setFormData({ ...formData, phone: e.target.value })}
-                      className="w-full px-3 py-2 text-xs rounded-xl bg-slate-50  border border-slate-300  font-mono text-slate-900 text-slate-900"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-700 text-slate-700 mb-1">
-                      Email Address
-                    </label>
-                    <input
-                      type="email"
-                      placeholder="artisan@workshop.com"
-                      value={formData.email}
-                      onChange={(e) => setFormData({ ...formData, email: e.target.value })}
-                      className="w-full px-3 py-2 text-xs rounded-xl bg-slate-50  border border-slate-300  text-slate-900 text-slate-900"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-700 text-slate-700 mb-1">
-                      Status
-                    </label>
-                    <select
-                      value={formData.status}
-                      onChange={(e) => setFormData({ ...formData, status: e.target.value as 'Active' | 'Inactive' })}
-                      className="w-full px-3 py-2 text-xs rounded-xl bg-slate-50  border border-slate-300  font-bold text-slate-900 text-slate-900"
-                    >
-                      <option value="Active">Active (Accepting Job Cards)</option>
-                      <option value="Inactive">Inactive (Paused)</option>
-                    </select>
-                  </div>
-                </div>
-              )}
-
-              {/* TAB 2: Workshop & Address */}
-              {activeTab === 'workshop' && (
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                  <div className="md:col-span-2">
-                    <label className="block text-xs font-semibold text-slate-700 text-slate-700 mb-1">
-                      Workshop / Unit Name
-                    </label>
-                    <input
-                      type="text"
-                      placeholder="e.g., Dadar Jewellery Workshop Unit 4"
-                      value={formData.workshop_name}
-                      onChange={(e) => setFormData({ ...formData, workshop_name: e.target.value })}
-                      className="w-full px-3 py-2 text-xs rounded-xl bg-slate-50  border border-slate-300  text-slate-900 text-slate-900"
-                    />
-                  </div>
-
-                  <div className="md:col-span-2">
-                    <label className="block text-xs font-semibold text-slate-700 text-slate-700 mb-1">
-                      Workshop Street Address
-                    </label>
-                    <textarea
-                      rows={2}
-                      placeholder="Room / Gala no., Building, Street, Area..."
-                      value={formData.address}
-                      onChange={(e) => setFormData({ ...formData, address: e.target.value })}
-                      className="w-full px-3 py-2 text-xs rounded-xl bg-slate-50  border border-slate-300  text-slate-900 text-slate-900"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-700 text-slate-700 mb-1">
-                      City
-                    </label>
-                    <input
-                      type="text"
-                      value={formData.city}
-                      onChange={(e) => setFormData({ ...formData, city: e.target.value })}
-                      className="w-full px-3 py-2 text-xs rounded-xl bg-slate-50  border border-slate-300  text-slate-900 text-slate-900"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-700 text-slate-700 mb-1">
-                      State
-                    </label>
-                    <select
-                      value={formData.state}
-                      onChange={(e) => setFormData({ ...formData, state: e.target.value })}
-                      className="w-full px-3 py-2 text-xs rounded-xl bg-slate-50  border border-slate-300  text-slate-900 text-slate-900 font-medium"
-                    >
-                      {Object.values(GST_STATE_CODES).map((st) => (
-                        <option key={st} value={st}>
-                          {st}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-700 text-slate-700 mb-1">
-                      GSTIN (If Registered)
-                    </label>
-                    <input
-                      type="text"
-                      placeholder="e.g. 27AAQPS1244D1Z2"
-                      value={formData.gstin}
-                      onChange={(e) => handleGstinChange(e.target.value)}
-                      className="w-full px-3 py-2 text-xs rounded-xl bg-slate-50  border border-slate-300  font-mono text-slate-900 text-slate-900 uppercase"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-700 text-slate-700 mb-1">
-                      PAN Number
-                    </label>
-                    <input
-                      type="text"
-                      placeholder="e.g. AAQPS1244D"
-                      value={formData.pan_no}
-                      onChange={(e) => setFormData({ ...formData, pan_no: e.target.value.toUpperCase() })}
-                      className="w-full px-3 py-2 text-xs rounded-xl bg-slate-50  border border-slate-300  font-mono text-slate-900 text-slate-900 uppercase"
+                      type="number"
+                      step="0.1"
+                      min="0"
+                      max="10"
+                      value={formData.default_wastage_pct}
+                      onChange={(e) => setFormData({ ...formData, default_wastage_pct: Number(e.target.value) })}
+                      className={`w-full px-2.5 py-1.5 rounded-lg border font-mono text-right ${
+                        isDark ? 'bg-slate-800 border-white/20 text-white' : 'bg-white border-slate-300 text-slate-900'
+                      }`}
                     />
                   </div>
                 </div>
-              )}
 
-              {/* TAB 3: Rates & Wastage */}
-              {activeTab === 'rates' && (
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                  <div className="p-4 rounded-xl bg-amber-50  border border-amber-200  md:col-span-2">
-                    <span className="text-xs font-bold text-amber-900 text-amber-700 flex items-center space-x-1.5">
-                      <Sparkles className="w-4 h-4 text-amber-600" />
-                      <span>Standard Labor Charge Presets</span>
-                    </span>
-                    <p className="text-[11px] text-amber-700 text-amber-700 mt-1">
-                      These values will auto-populate on custom customer order job cards when this Karagir is selected.
-                    </p>
-                  </div>
+                <button
+                  type="button"
+                  onClick={() => setShowOptionalDetails(!showOptionalDetails)}
+                  className={`flex items-center space-x-1 text-[11px] font-bold cursor-pointer ${
+                    isDark ? 'text-rose-300 hover:text-rose-200' : 'text-[#97144d] hover:underline'
+                  }`}
+                >
+                  {showOptionalDetails ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+                  <span>{showOptionalDetails ? 'Hide Optional Details' : '+ Optional Workshop, GSTIN & Opening Balance'}</span>
+                </button>
 
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-700 text-slate-700 mb-1">
-                      Default Making Rate (₹ per Gram)
-                    </label>
-                    <div className="relative">
-                      <span className="absolute left-3 top-1/2 -translate-y-1/2 font-mono text-slate-400">₹</span>
+                {showOptionalDetails && (
+                  <div
+                    className={`grid grid-cols-2 gap-2.5 p-2.5 rounded-xl border ${
+                      isDark ? 'bg-white/5 border-white/10' : 'bg-slate-50 border-slate-200'
+                    }`}
+                  >
+                    <div>
+                      <label className="block text-[10px] font-bold opacity-75 mb-0.5">Workshop / City</label>
                       <input
-                        type="number"
-                        step="1"
-                        min="0"
-                        value={formData.default_making_rate_per_gm}
-                        onChange={(e) => setFormData({ ...formData, default_making_rate_per_gm: Number(e.target.value) })}
-                        className="w-full pl-7 pr-3 py-2 text-xs rounded-xl bg-slate-50  border border-slate-300  font-mono font-bold text-slate-900 text-slate-900"
+                        type="text"
+                        value={formData.workshop_name || ''}
+                        onChange={(e) => setFormData({ ...formData, workshop_name: e.target.value })}
+                        placeholder="Dadar Workshop"
+                        className={`w-full px-2 py-1 rounded border ${
+                          isDark ? 'bg-slate-800 border-white/20 text-white' : 'bg-white border-slate-300 text-slate-900'
+                        }`}
                       />
                     </div>
-                  </div>
-
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-700 text-slate-700 mb-1">
-                      Standard Wastage Tolerance (%)
-                    </label>
-                    <div className="relative">
+                    <div>
+                      <label className="block text-[10px] font-bold opacity-75 mb-0.5">GSTIN</label>
                       <input
-                        type="number"
-                        step="0.1"
-                        min="0"
-                        max="10"
-                        value={formData.default_wastage_pct}
-                        onChange={(e) => setFormData({ ...formData, default_wastage_pct: Number(e.target.value) })}
-                        className="w-full pr-7 pl-3 py-2 text-xs rounded-xl bg-slate-50  border border-slate-300  font-mono font-bold text-slate-900 text-slate-900"
+                        type="text"
+                        value={formData.gstin || ''}
+                        onChange={(e) => handleGstinChange(e.target.value)}
+                        placeholder="27AAQPS1244D1Z2"
+                        className={`w-full px-2 py-1 rounded border font-mono uppercase ${
+                          isDark ? 'bg-slate-800 border-white/20 text-white' : 'bg-white border-slate-300 text-slate-900'
+                        }`}
                       />
-                      <span className="absolute right-3 top-1/2 -translate-y-1/2 font-mono text-slate-400">%</span>
                     </div>
-                  </div>
-
-                  <div className="md:col-span-2">
-                    <label className="block text-xs font-semibold text-slate-700 text-slate-700 mb-1">
-                      Special Workshop Instructions & Quality Notes
-                    </label>
-                    <textarea
-                      rows={3}
-                      placeholder="e.g., Antique gheru finish preferred, laser hallmark test mandatory, strict delivery deadlines..."
-                      value={formData.notes}
-                      onChange={(e) => setFormData({ ...formData, notes: e.target.value })}
-                      className="w-full px-3 py-2 text-xs rounded-xl bg-slate-50  border border-slate-300  text-slate-900 text-slate-900"
-                    />
-                  </div>
-                </div>
-              )}
-
-              {/* TAB 4: Balances & Banking */}
-              {activeTab === 'balance' && (
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-700 text-slate-700 mb-1">
-                      Opening Fine Gold Balance (Grams 24K)
-                    </label>
-                    <div className="relative">
+                    <div>
+                      <label className="block text-[10px] font-bold opacity-75 mb-0.5">Fine Gold Bal (g)</label>
                       <input
                         type="number"
                         step="0.001"
-                        min="0"
-                        placeholder="0.000"
                         value={formData.opening_balance_gold_fine_gm}
                         onChange={(e) => setFormData({ ...formData, opening_balance_gold_fine_gm: Number(e.target.value) })}
-                        className="w-full pr-7 pl-3 py-2 text-xs rounded-xl bg-slate-50  border border-slate-300  font-mono font-bold text-amber-600 text-amber-700"
+                        className={`w-full px-2 py-1 rounded border font-mono text-right ${
+                          isDark ? 'bg-slate-800 border-white/20 text-white' : 'bg-white border-slate-300 text-slate-900'
+                        }`}
                       />
-                      <span className="absolute right-3 top-1/2 -translate-y-1/2 font-mono text-slate-400">g</span>
                     </div>
-                  </div>
-
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-700 text-slate-700 mb-1">
-                      Opening Fine Silver Balance (Grams 999)
-                    </label>
-                    <div className="relative">
+                    <div>
+                      <label className="block text-[10px] font-bold opacity-75 mb-0.5">Cash Bal (₹)</label>
                       <input
                         type="number"
-                        step="0.001"
-                        min="0"
-                        placeholder="0.000"
-                        value={formData.opening_balance_silver_fine_gm}
-                        onChange={(e) => setFormData({ ...formData, opening_balance_silver_fine_gm: Number(e.target.value) })}
-                        className="w-full pr-7 pl-3 py-2 text-xs rounded-xl bg-slate-50  border border-slate-300  font-mono font-bold text-slate-600 text-slate-700"
-                      />
-                      <span className="absolute right-3 top-1/2 -translate-y-1/2 font-mono text-slate-400">g</span>
-                    </div>
-                  </div>
-
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-700 text-slate-700 mb-1">
-                      Opening Cash / Labor Ledger Balance (₹)
-                    </label>
-                    <div className="relative">
-                      <span className="absolute left-3 top-1/2 -translate-y-1/2 font-mono text-slate-400">₹</span>
-                      <input
-                        type="number"
-                        step="1"
-                        min="0"
                         value={formData.opening_balance_cash}
                         onChange={(e) => setFormData({ ...formData, opening_balance_cash: Number(e.target.value) })}
-                        className="w-full pl-7 pr-3 py-2 text-xs rounded-xl bg-slate-50  border border-slate-300  font-mono font-bold text-slate-900 text-slate-900"
+                        className={`w-full px-2 py-1 rounded border font-mono text-right ${
+                          isDark ? 'bg-slate-800 border-white/20 text-white' : 'bg-white border-slate-300 text-slate-900'
+                        }`}
                       />
                     </div>
                   </div>
+                )}
 
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-700 text-slate-700 mb-1">
-                      Balance Type
-                    </label>
-                    <select
-                      value={formData.balance_type}
-                      onChange={(e) => setFormData({ ...formData, balance_type: e.target.value as 'Cr' | 'Dr' })}
-                      className="w-full px-3 py-2 text-xs rounded-xl bg-slate-50  border border-slate-300  font-bold text-slate-900 text-slate-900"
-                    >
-                      <option value="Cr">Cr - Payable (We owe making charges)</option>
-                      <option value="Dr">Dr - Advance (Advance cash paid)</option>
-                    </select>
-                  </div>
-
-                  <div className="md:col-span-2 border-t border-slate-200  pt-3">
-                    <span className="text-xs font-bold text-slate-700 text-slate-700 block mb-2">
-                      Bank Details for Direct RTGS/NEFT Payouts
-                    </span>
-                  </div>
-
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-700 text-slate-700 mb-1">
-                      Bank Name
-                    </label>
-                    <input
-                      type="text"
-                      placeholder="e.g. HDFC Bank Ltd"
-                      value={formData.bank_name}
-                      onChange={(e) => setFormData({ ...formData, bank_name: e.target.value })}
-                      className="w-full px-3 py-2 text-xs rounded-xl bg-slate-50  border border-slate-300  text-slate-900 text-slate-900"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-700 text-slate-700 mb-1">
-                      Account Number
-                    </label>
-                    <input
-                      type="text"
-                      placeholder="e.g. 50100299881122"
-                      value={formData.bank_account_no}
-                      onChange={(e) => setFormData({ ...formData, bank_account_no: e.target.value })}
-                      className="w-full px-3 py-2 text-xs rounded-xl bg-slate-50  border border-slate-300  font-mono text-slate-900 text-slate-900"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-700 text-slate-700 mb-1">
-                      IFSC Code
-                    </label>
-                    <input
-                      type="text"
-                      placeholder="e.g. HDFC0000244"
-                      value={formData.ifsc_code}
-                      onChange={(e) => setFormData({ ...formData, ifsc_code: e.target.value.toUpperCase() })}
-                      className="w-full px-3 py-2 text-xs rounded-xl bg-slate-50  border border-slate-300  font-mono text-slate-900 text-slate-900 uppercase"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-700 text-slate-700 mb-1">
-                      Branch Name
-                    </label>
-                    <input
-                      type="text"
-                      placeholder="e.g. Dadar West"
-                      value={formData.branch_name}
-                      onChange={(e) => setFormData({ ...formData, branch_name: e.target.value })}
-                      className="w-full px-3 py-2 text-xs rounded-xl bg-slate-50  border border-slate-300  text-slate-900 text-slate-900"
-                    />
-                  </div>
-                </div>
-              )}
-
-              {/* Modal Footer Buttons */}
-              <div className="pt-4 border-t border-slate-200  flex items-center justify-between">
-                <div className="flex items-center space-x-2">
-                  {activeTab !== 'profile' && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        if (activeTab === 'workshop') setActiveTab('profile');
-                        else if (activeTab === 'rates') setActiveTab('workshop');
-                        else if (activeTab === 'balance') setActiveTab('rates');
-                      }}
-                      className="px-3.5 py-1.5 rounded-xl text-xs font-semibold bg-slate-100  text-slate-700 text-slate-800 cursor-pointer"
-                    >
-                      ← Previous
-                    </button>
-                  )}
-                  {activeTab !== 'balance' && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        if (activeTab === 'profile') setActiveTab('workshop');
-                        else if (activeTab === 'workshop') setActiveTab('rates');
-                        else if (activeTab === 'rates') setActiveTab('balance');
-                      }}
-                      className="px-3.5 py-1.5 rounded-xl text-xs font-semibold bg-amber-500/20 text-amber-800 text-amber-700 cursor-pointer"
-                    >
-                      Next →
-                    </button>
-                  )}
-                </div>
-
-                <div className="flex items-center space-x-2">
+                <div className={`pt-2.5 border-t flex items-center justify-end space-x-2 ${isDark ? 'border-white/10' : 'border-slate-200'}`}>
                   <button
                     type="button"
                     onClick={() => setIsModalOpen(false)}
-                    className="px-4 py-2 rounded-xl text-xs font-semibold bg-slate-100  text-slate-700 text-slate-800 hover:bg-slate-200 cursor-pointer"
+                    className={`px-3.5 py-1.5 rounded-lg border text-xs font-semibold cursor-pointer ${
+                      isDark ? 'border-white/20 text-slate-300 hover:bg-white/10' : 'border-slate-300 text-slate-700 hover:bg-slate-100'
+                    }`}
                   >
                     Cancel
                   </button>
                   <button
                     type="submit"
-                    className={`px-5 py-2 rounded-xl text-xs font-bold ${currentTheme.primaryBtn} shadow-md flex items-center space-x-1.5 cursor-pointer`}
+                    className="px-4 py-1.5 rounded-lg bg-[#97144d] hover:bg-[#831244] text-white text-xs font-bold shadow flex items-center space-x-1.5 cursor-pointer"
                   >
-                    <Save className="w-4 h-4" />
+                    <Save className="w-3.5 h-3.5" />
                     <span>{editingKaragir ? 'Update Karagir' : 'Save Karagir'}</span>
                   </button>
                 </div>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
+              </form>
+            </div>
+          </div>,
+          document.body
+        )}
 
       {/* Delete Confirmation Modal */}
-      {deleteTargetId && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-4 animate-in fade-in duration-150">
-          <div className={`max-w-md w-full p-5 rounded-2xl ${currentTheme.cardBg} ${currentTheme.cardBorder} border shadow-2xl space-y-4`}>
-            <div className="flex items-center space-x-3 text-rose-600">
-              <AlertCircle className="w-6 h-6" />
-              <h3 className="text-base font-bold text-slate-900 text-slate-900">
-                Delete Karagir Record?
-              </h3>
+      {deleteTargetId &&
+        createPortal(
+          <div
+            style={{ top: 0, left: 0, right: 0, bottom: 0, margin: 0 }}
+            className="fixed inset-0 z-[100] flex items-center justify-center bg-slate-950/60 backdrop-blur-[2px] p-4 animate-in fade-in duration-150"
+          >
+            <div
+              className={`max-w-md w-full p-5 rounded-2xl border shadow-2xl space-y-4 ${
+                isDark ? 'bg-[#0b1324] border-white/20 text-white' : 'bg-white border-slate-300 text-slate-900'
+              }`}
+            >
+              <div className="flex items-center space-x-3 text-rose-500">
+                <AlertCircle className="w-6 h-6" />
+                <h3 className="text-base font-bold">Delete Karagir Record?</h3>
+              </div>
+              <p className={`text-xs ${isDark ? 'text-slate-300' : 'text-slate-600'}`}>
+                Are you sure you want to remove this Karagir? Metal balances and job histories linked to this artisan will be detached.
+              </p>
+              <div className="flex items-center justify-end space-x-2 pt-2">
+                <button
+                  onClick={() => setDeleteTargetId(null)}
+                  className={`px-4 py-1.5 rounded-lg text-xs font-semibold border cursor-pointer ${
+                    isDark ? 'border-white/20 text-slate-300 hover:bg-white/10' : 'border-slate-300 text-slate-700 hover:bg-slate-100'
+                  }`}
+                >
+                  Cancel
+                </button>
+                <button
+                  onClick={() => {
+                    onDeleteKaragir(deleteTargetId);
+                    setDeleteTargetId(null);
+                  }}
+                  className="px-4 py-1.5 rounded-lg text-xs font-bold bg-rose-600 hover:bg-rose-700 text-white shadow-xs cursor-pointer"
+                >
+                  Confirm Delete
+                </button>
+              </div>
             </div>
-            <p className="text-xs text-slate-600 text-slate-700">
-              Are you sure you want to remove this Karagir? All metal balances and labor transaction histories linked to this artisan will be detached.
-            </p>
-            <div className="flex items-center justify-end space-x-2 pt-2">
-              <button
-                onClick={() => setDeleteTargetId(null)}
-                className="px-4 py-1.5 rounded-xl text-xs font-semibold bg-slate-100  text-slate-700 text-slate-800 cursor-pointer"
-              >
-                Cancel
-              </button>
-              <button
-                onClick={() => {
-                  onDeleteKaragir(deleteTargetId);
-                  setDeleteTargetId(null);
-                }}
-                className="px-4 py-1.5 rounded-xl text-xs font-bold bg-rose-600 hover:bg-rose-700 text-white shadow-xs cursor-pointer"
-              >
-                Confirm Delete
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+          </div>,
+          document.body
+        )}
     </div>
   );
 };

@@ -1,7 +1,16 @@
-import React, { useState } from 'react';
-import { Settings, Save, Building, Scale, Percent, Users, ShieldCheck, Palette, Sun, Moon, Check } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { Settings, Save, Building, Scale, Percent, Users, Palette, Sun, Moon, Check, Hash, Plus, Copy, ExternalLink, Globe } from 'lucide-react';
 import { bullionRatesService } from '../../services/bullionRatesService';
 import { useTheme } from '../../context/ThemeContext';
+import { BranchInfo, DocumentSequenceConfig, SequenceDocumentType, TenantConfig } from '../../types/erp';
+import {
+  defaultPrefixForDoc,
+  getCurrentFinancialYearCode,
+  isBranchScopedDocType,
+  loadTenantSequences,
+  updateSequenceConfig,
+} from '../../utils/sequenceEngine';
+import { buildBuyerLaunchUrls, DEFAULT_TENANT } from '../../utils/tenantEngine';
 
 interface SettingsViewProps {
   gold24kRate: number;
@@ -9,7 +18,25 @@ interface SettingsViewProps {
   silverRate: number;
   onUpdateRates: (g24: number, g22: number, sil: number) => void;
   onOpenUserRoleManagement?: () => void;
+  activeTenant?: TenantConfig;
+  allTenants?: TenantConfig[];
+  branches?: BranchInfo[];
+  onSaveTenantProfile?: (updated: TenantConfig) => void;
+  onOpenTenantOnboarding?: () => void;
+  onOpenAddBranch?: () => void;
+  onSwitchTenant?: (tenantId: string) => void;
 }
+
+const SEQUENCE_DOC_LABELS: { docType: SequenceDocumentType; label: string }[] = [
+  { docType: 'SALE_INV', label: 'Sales Tax Invoice' },
+  { docType: 'ESTIMATE', label: 'Sales Estimate' },
+  { docType: 'ORDER', label: 'Custom Order Booking' },
+  { docType: 'PURCHASE', label: 'Purchase Voucher' },
+  { docType: 'VENDOR_PO', label: 'Vendor Purchase Order' },
+  { docType: 'CUSTOMER', label: 'Customer Master Code' },
+  { docType: 'VENDOR', label: 'Vendor Master Code' },
+  { docType: 'EMPLOYEE', label: 'Employee / Staff Code' },
+];
 
 export const SettingsView: React.FC<SettingsViewProps> = ({
   gold24kRate,
@@ -17,13 +44,39 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   silverRate,
   onUpdateRates,
   onOpenUserRoleManagement,
+  activeTenant = DEFAULT_TENANT,
+  allTenants = [],
+  branches = [],
+  onSaveTenantProfile,
+  onOpenTenantOnboarding,
+  onOpenAddBranch,
+  onSwitchTenant,
 }) => {
   const { isDark, themeMode, setThemeMode } = useTheme();
-  const [showroomName, setShowroomName] = useState('SWARNA JEWELLERS & BULLION');
-  const [gstin, setGstin] = useState('27AAACS1234F1Z8');
-  const [bisLicense, setBisLicense] = useState('HM-916-MH-4421');
-  const [address, setAddress] = useState('Shop 14-18, Zaveri Bazaar Bullion Tower, Kalbadevi, Mumbai - 400002');
-  const [phone, setPhone] = useState('022-23456789 / 9820011223');
+  const [copiedUrlId, setCopiedUrlId] = useState<string | null>(null);
+  const [showroomName, setShowroomName] = useState(activeTenant.company_name);
+  const [customDomain, setCustomDomain] = useState(activeTenant.custom_domain || '');
+  const [gstin, setGstin] = useState(branches[0]?.gstin || '27AAACS1234F1Z8');
+  const [bisLicense, setBisLicense] = useState(activeTenant.huid_license || 'HM-916-MH-4421');
+  const [address, setAddress] = useState(activeTenant.headquarters || 'Zaveri Bazaar, Mumbai, Maharashtra');
+  const [phone, setPhone] = useState(activeTenant.support_phone || '9820011223');
+
+  const currentFy = getCurrentFinancialYearCode();
+  const [seqBranchId, setSeqBranchId] = useState<string>(String(branches[0]?.id || 'mumbai'));
+  const [sequences, setSequences] = useState<DocumentSequenceConfig[]>(() =>
+    loadTenantSequences(activeTenant.id)
+  );
+  const [seqStatus, setSeqStatus] = useState<string | null>(null);
+
+  useEffect(() => {
+    setShowroomName(activeTenant.company_name);
+    setCustomDomain(activeTenant.custom_domain || '');
+    setBisLicense(activeTenant.huid_license);
+    setAddress(activeTenant.headquarters);
+    setPhone(activeTenant.support_phone);
+    setSequences(loadTenantSequences(activeTenant.id));
+    if (branches[0]?.id) setSeqBranchId(String(branches[0].id));
+  }, [activeTenant.id, branches.length]);
 
   const [rate24k, setRate24k] = useState(gold24kRate);
   const [rate22k, setRate22k] = useState(gold22kRate);
@@ -36,13 +89,45 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const handleSave = () => {
     bullionRatesService.setCustomRates(rate24k, rateSil);
     onUpdateRates(rate24k, rate22k, rateSil);
-    alert('System settings, tax configuration, and bullion rates saved successfully!');
+    if (onSaveTenantProfile) {
+      onSaveTenantProfile({
+        ...activeTenant,
+        company_name: showroomName.trim() || activeTenant.company_name,
+        custom_domain: customDomain.trim() || activeTenant.custom_domain,
+        huid_license: bisLicense.trim() || activeTenant.huid_license,
+        headquarters: address.trim() || activeTenant.headquarters,
+        support_phone: phone.trim() || activeTenant.support_phone,
+      });
+    }
+    setSeqStatus('Tenant profile, tax rules & bullion rates saved cleanly.');
+    setTimeout(() => setSeqStatus(null), 3000);
+  };
+
+  const handleSaveSeqRow = (docType: SequenceDocumentType, prefix: string, lastNumber: number, paddingDigits: number) => {
+    const branchScoped = isBranchScopedDocType(docType);
+    const scopeBranchId = branchScoped ? seqBranchId : 'ALL';
+    const fy = branchScoped ? currentFy : '*';
+    const record: DocumentSequenceConfig = {
+      id: `${activeTenant.id}::${scopeBranchId}::${docType}::${fy}`,
+      tenant_id: activeTenant.id,
+      scope_branch_id: scopeBranchId,
+      doc_type: docType,
+      fy,
+      prefix: prefix || defaultPrefixForDoc(docType, branches.find((b) => String(b.id) === seqBranchId)?.code || 'HO', fy),
+      last_number: Math.max(0, lastNumber),
+      padding_digits: Math.max(3, Math.min(6, paddingDigits || 4)),
+      updated_at: new Date().toISOString(),
+    };
+    const next = updateSequenceConfig(record, activeTenant.id);
+    setSequences(next);
+    setSeqStatus(`Updated ${docType} sequence for ${activeTenant.company_name} (${scopeBranchId}).`);
+    setTimeout(() => setSeqStatus(null), 2500);
   };
 
   return (
     <div className="space-y-4 animate-in fade-in duration-200">
       <div className={`border rounded-xl p-4 flex flex-wrap items-center justify-between gap-3 shadow-sm transition-all ${
-        'bg-white border-slate-300 text-slate-800 shadow-xs'
+        isDark ? 'bg-[#121a2d] border-white/10 text-slate-100 shadow-xs' : 'bg-white border-slate-300 text-slate-800 shadow-xs'
       }`}>
         <div className="flex items-center space-x-3">
           <div className={`p-2 rounded-lg border ${
@@ -60,7 +145,33 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           </div>
         </div>
 
-        <div className="flex items-center space-x-2">
+        <div className="flex flex-wrap items-center gap-2">
+          {onOpenAddBranch && (
+            <button
+              onClick={onOpenAddBranch}
+              className={`flex items-center space-x-1.5 px-3 py-2 text-xs font-bold rounded-lg border transition-all cursor-pointer ${
+                isDark
+                  ? 'bg-sky-500/15 hover:bg-sky-500/25 text-sky-300 border-sky-500/30'
+                  : 'bg-sky-50 hover:bg-sky-100 text-sky-800 border-sky-300 shadow-2xs'
+              }`}
+            >
+              <Plus className="w-4 h-4" />
+              <span>Add New Branch</span>
+            </button>
+          )}
+          {onOpenTenantOnboarding && (
+            <button
+              onClick={onOpenTenantOnboarding}
+              className={`flex items-center space-x-1.5 px-3 py-2 text-xs font-bold rounded-lg border transition-all cursor-pointer ${
+                isDark
+                  ? 'bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 border-emerald-500/30'
+                  : 'bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border-emerald-300 shadow-2xs'
+              }`}
+            >
+              <Plus className="w-4 h-4" />
+              <span>Add Sold Shop &amp; URL</span>
+            </button>
+          )}
           {onOpenUserRoleManagement && (
             <button
               onClick={onOpenUserRoleManagement}
@@ -92,7 +203,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
         {/* Showroom Profile */}
         <div className={`border rounded-xl p-5 shadow-sm space-y-3 text-xs transition-all ${
-          'bg-white border-slate-300 text-slate-800 shadow-xs'
+          isDark ? 'bg-[#121a2d] border-white/10 text-slate-100 shadow-xs' : 'bg-white border-slate-300 text-slate-800 shadow-xs'
         }`}>
           <div className={`flex items-center space-x-2 border-b pb-2 ${
             isDark ? 'text-amber-300 border-white/10' : 'text-blue-700 border-slate-100'
@@ -109,7 +220,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 value={showroomName}
                 onChange={(e) => setShowroomName(e.target.value)}
                 className={`w-full px-3 py-1.5 rounded-lg font-semibold border outline-hidden ${
-                  'bg-white border-slate-300 text-slate-900 font-medium'
+                  isDark ? 'bg-[#081020] border-white/20 text-white placeholder-slate-500 font-medium' : 'bg-white border-slate-300 text-slate-900 font-medium'
                 }`}
               />
             </div>
@@ -122,7 +233,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   value={gstin}
                   onChange={(e) => setGstin(e.target.value)}
                   className={`w-full px-3 py-1.5 rounded-lg font-mono font-bold border outline-hidden ${
-                    'bg-white border-slate-300 text-slate-900 font-medium'
+                    isDark ? 'bg-[#081020] border-white/20 text-white placeholder-slate-500 font-medium' : 'bg-white border-slate-300 text-slate-900 font-medium'
                   }`}
                 />
               </div>
@@ -133,7 +244,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   value={bisLicense}
                   onChange={(e) => setBisLicense(e.target.value)}
                   className={`w-full px-3 py-1.5 rounded-lg font-mono font-bold border outline-hidden ${
-                    'bg-white border-slate-300 text-slate-900 font-medium'
+                    isDark ? 'bg-[#081020] border-white/20 text-white placeholder-slate-500 font-medium' : 'bg-white border-slate-300 text-slate-900 font-medium'
                   }`}
                 />
               </div>
@@ -146,19 +257,37 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 value={address}
                 onChange={(e) => setAddress(e.target.value)}
                 className={`w-full px-3 py-1.5 rounded-lg border outline-hidden ${
-                  'bg-white border-slate-300 text-slate-900 font-medium'
+                  isDark ? 'bg-[#081020] border-white/20 text-white placeholder-slate-500 font-medium' : 'bg-white border-slate-300 text-slate-900 font-medium'
                 }`}
               />
             </div>
 
             <div>
-              <label className={`text-[11px] font-bold ${'text-slate-700'}`}>Phone Numbers</label>
+              <label className={`text-[11px] font-bold ${isDark ? 'text-slate-300' : 'text-slate-700'}`}>Tenant Domain / Slug</label>
+              <div className="flex items-center gap-2">
+                <input
+                  type="text"
+                  value={customDomain}
+                  onChange={(e) => setCustomDomain(e.target.value.toLowerCase())}
+                  placeholder="e.g. akshayjewellers.ogaworld.in"
+                  className={`flex-1 px-3 py-1.5 rounded-lg font-mono border outline-hidden ${
+                    isDark ? 'bg-[#081020] border-white/20 text-white placeholder-slate-500 font-medium' : 'bg-white border-slate-300 text-slate-900 font-medium'
+                  }`}
+                />
+                <span className="px-2 py-1.5 rounded-lg bg-amber-500/15 border border-amber-500/30 text-amber-600 font-mono text-[10.5px] font-bold">
+                  {activeTenant.shop_code}
+                </span>
+              </div>
+            </div>
+
+            <div>
+              <label className={`text-[11px] font-bold ${isDark ? 'text-slate-300' : 'text-slate-700'}`}>Phone Numbers</label>
               <input
                 type="text"
                 value={phone}
                 onChange={(e) => setPhone(e.target.value)}
                 className={`w-full px-3 py-1.5 rounded-lg border outline-hidden ${
-                  'bg-white border-slate-300 text-slate-900 font-medium'
+                  isDark ? 'bg-[#081020] border-white/20 text-white placeholder-slate-500 font-medium' : 'bg-white border-slate-300 text-slate-900 font-medium'
                 }`}
               />
             </div>
@@ -167,6 +296,85 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
         {/* Rates & Taxes */}
         <div className="space-y-4">
+          <div className={`border rounded-xl p-5 shadow-sm space-y-3 text-xs transition-all ${
+            isDark ? 'bg-[#121a2d] border-white/10 text-slate-100 shadow-xs' : 'bg-white border-slate-300 text-slate-800 shadow-xs'
+          }`}>
+            <div className={`flex items-center justify-between border-b pb-2 ${
+              isDark ? 'text-amber-300 border-white/10' : 'text-blue-700 border-slate-100'
+            }`}>
+              <div className="flex items-center space-x-2">
+                <Hash className="w-4 h-4" />
+                <h3 className="font-bold uppercase tracking-wider">Per-Tenant &amp; Per-Branch Serial Sequences (FY {currentFy})</h3>
+              </div>
+              <select
+                value={seqBranchId}
+                onChange={(e) => setSeqBranchId(e.target.value)}
+                className={`px-2 py-1 rounded border text-[11px] font-bold ${
+                  isDark ? 'bg-slate-800 border-white/20 text-white' : 'bg-white border-slate-300 text-slate-900'
+                }`}
+              >
+                {branches.map((b) => (
+                  <option key={String(b.id)} value={String(b.id)}>
+                    {b.shortName || b.name} ({b.code})
+                  </option>
+                ))}
+                <option value="ALL">ALL Branches (Consolidated Series)</option>
+              </select>
+            </div>
+            {seqStatus && (
+              <div className="p-2 rounded-lg bg-emerald-500/15 border border-emerald-500/30 text-emerald-500 text-[11px] font-bold">
+                {seqStatus}
+              </div>
+            )}
+            <div className="space-y-1.5 max-h-52 overflow-y-auto pr-1">
+              {SEQUENCE_DOC_LABELS.map(({ docType, label }) => {
+                const scoped = isBranchScopedDocType(docType) ? seqBranchId : 'ALL';
+                const fy = isBranchScopedDocType(docType) ? currentFy : '*';
+                const brCode = branches.find((b) => String(b.id) === seqBranchId)?.code || 'HO';
+                const existing = sequences.find(
+                  (s) => s.tenant_id === activeTenant.id && s.scope_branch_id === scoped && s.doc_type === docType && s.fy === fy
+                );
+                const defPrefix = defaultPrefixForDoc(docType, brCode, fy);
+                const curPrefix = existing?.prefix || defPrefix;
+                const curLast = existing?.last_number ?? 0;
+                const curPad = existing?.padding_digits ?? (isBranchScopedDocType(docType) ? 4 : 3);
+                return (
+                  <div
+                    key={docType}
+                    className={`grid grid-cols-12 gap-1.5 items-center p-1.5 rounded-lg border ${
+                      isDark ? 'bg-white/[0.03] border-white/10' : 'bg-slate-50 border-slate-200'
+                    }`}
+                  >
+                    <div className="col-span-4 font-semibold truncate" title={label}>
+                      {label}
+                      <span className="block text-[9.5px] opacity-65 font-mono">{scoped === 'ALL' ? 'Store-Wide' : brCode}</span>
+                    </div>
+                    <input
+                      type="text"
+                      defaultValue={curPrefix}
+                      onBlur={(e) => handleSaveSeqRow(docType, e.target.value, curLast, curPad)}
+                      className={`col-span-4 px-1.5 py-1 rounded border font-mono text-[11px] ${
+                        isDark ? 'bg-slate-800 border-white/20 text-white' : 'bg-white border-slate-300 text-slate-900'
+                      }`}
+                    />
+                    <input
+                      type="number"
+                      min={0}
+                      defaultValue={curLast}
+                      onBlur={(e) => handleSaveSeqRow(docType, curPrefix, parseInt(e.target.value, 10) || 0, curPad)}
+                      className={`col-span-2 px-1.5 py-1 rounded border font-mono text-right text-[11px] ${
+                        isDark ? 'bg-slate-800 border-white/20 text-white' : 'bg-white border-slate-300 text-slate-900'
+                      }`}
+                      title="Last issued number (next bill will be +1)"
+                    />
+                    <div className="col-span-2 text-right font-mono text-[10px] font-bold text-amber-500">
+                      #{String(curLast + 1).padStart(curPad, '0')}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
           {/* Appearance & Interface Theme Selector */}
           <div className="border rounded-xl p-5 shadow-xs space-y-3 text-xs bg-white border-slate-300 text-slate-800">
             <div className="flex items-center space-x-2 border-b border-slate-100 pb-2 text-blue-700">
@@ -195,7 +403,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 )}
                 <div className="flex items-center space-x-2 mb-1.5">
                   <Sun className="w-4 h-4 text-amber-500" />
-                  <span className="font-bold text-xs text-slate-900">Existing Theme</span>
+                  <span className="font-bold text-xs text-slate-900">White Theme</span>
                 </div>
                 <p className="text-[10.5px] text-slate-500 leading-snug mb-2">
                   Standardized clean enterprise light theme with pure white cards and royal blue accents.
@@ -225,7 +433,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 )}
                 <div className="flex items-center space-x-2 mb-1.5">
                   <Moon className="w-4 h-4 text-[#E879F9]" />
-                  <span className="font-bold text-xs text-slate-900">Modern Dark</span>
+                  <span className="font-bold text-xs text-slate-900">Dark Theme</span>
                 </div>
                 <p className="text-[10.5px] text-slate-500 leading-snug mb-2">
                   Obsidian charcoal surfaces, subtle borders, pinkish violet accent & crisp high contrast.
@@ -240,7 +448,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             </div>
           </div>
           <div className={`border rounded-xl p-5 shadow-sm space-y-3 text-xs transition-all ${
-            'bg-white border-slate-300 text-slate-800 shadow-xs'
+            isDark ? 'bg-[#121a2d] border-white/10 text-slate-100 shadow-xs' : 'bg-white border-slate-300 text-slate-800 shadow-xs'
           }`}>
             <div className={`flex items-center space-x-2 border-b pb-2 ${
               isDark ? 'text-amber-300 border-white/10' : 'text-amber-700 border-slate-100'
@@ -279,7 +487,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   value={rateSil}
                   onChange={(e) => setRateSil(parseFloat(e.target.value) || 0)}
                   className={`w-full px-2.5 py-1.5 rounded-lg font-mono text-center font-bold border outline-hidden ${
-                    'bg-white border-slate-300 text-slate-900 font-medium'
+                    isDark ? 'bg-[#081020] border-white/20 text-white placeholder-slate-500 font-medium' : 'bg-white border-slate-300 text-slate-900 font-medium'
                   }`}
                 />
               </div>
@@ -287,7 +495,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           </div>
 
           <div className={`border rounded-xl p-5 shadow-sm space-y-3 text-xs transition-all ${
-            'bg-white border-slate-300 text-slate-800 shadow-xs'
+            isDark ? 'bg-[#121a2d] border-white/10 text-slate-100 shadow-xs' : 'bg-white border-slate-300 text-slate-800 shadow-xs'
           }`}>
             <div className={`flex items-center space-x-2 border-b pb-2 ${
               isDark ? 'text-amber-300 border-white/10' : 'text-blue-700 border-slate-100'
@@ -305,7 +513,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   value={gstPct}
                   onChange={(e) => setGstPct(parseFloat(e.target.value) || 3.0)}
                   className={`w-full px-2.5 py-1.5 rounded-lg font-mono text-center font-bold border outline-hidden ${
-                    'bg-white border-slate-300 text-slate-900 font-medium'
+                    isDark ? 'bg-[#081020] border-white/20 text-white placeholder-slate-500 font-medium' : 'bg-white border-slate-300 text-slate-900 font-medium'
                   }`}
                 />
                 <span className={`text-[10px] block text-center mt-0.5 ${'text-slate-500'}`}>
@@ -320,7 +528,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   value={tdsPct}
                   onChange={(e) => setTdsPct(parseFloat(e.target.value) || 0.1)}
                   className={`w-full px-2.5 py-1.5 rounded-lg font-mono text-center font-bold border outline-hidden ${
-                    'bg-white border-slate-300 text-slate-900 font-medium'
+                    isDark ? 'bg-[#081020] border-white/20 text-white placeholder-slate-500 font-medium' : 'bg-white border-slate-300 text-slate-900 font-medium'
                   }`}
                 />
                 <span className={`text-[10px] block text-center mt-0.5 ${'text-slate-500'}`}>
@@ -335,7 +543,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   value={tcsPct}
                   onChange={(e) => setTcsPct(parseFloat(e.target.value) || 1.0)}
                   className={`w-full px-2.5 py-1.5 rounded-lg font-mono text-center font-bold border outline-hidden ${
-                    'bg-white border-slate-300 text-slate-900 font-medium'
+                    isDark ? 'bg-[#081020] border-white/20 text-white placeholder-slate-500 font-medium' : 'bg-white border-slate-300 text-slate-900 font-medium'
                   }`}
                 />
                 <span className={`text-[10px] block text-center mt-0.5 ${'text-slate-500'}`}>
@@ -346,6 +554,115 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           </div>
         </div>
       </div>
+
+      {/* Sold Jewellery Shops & Live Application URLs Directory */}
+      {allTenants.length > 0 && (
+        <div
+          className={`border rounded-xl p-5 shadow-sm space-y-3 text-xs transition-all ${
+            isDark ? 'bg-[#121a2d] border-white/10 text-slate-100' : 'bg-white border-slate-300 text-slate-800'
+          }`}
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-500/20 pb-2.5">
+            <div className="flex items-center gap-2">
+              <Globe className="w-4 h-4 text-[#97144d]" />
+              <h3 className="font-bold uppercase tracking-wider">
+                Sold Jewellery Shops &amp; Live Application URLs ({allTenants.length})
+              </h3>
+            </div>
+            {onOpenTenantOnboarding && (
+              <button
+                type="button"
+                onClick={onOpenTenantOnboarding}
+                className="px-3 py-1.5 rounded-lg bg-[#97144d] hover:bg-[#800f40] text-white font-bold text-xs flex items-center gap-1 cursor-pointer"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                <span>Provision Sold Shop</span>
+              </button>
+            )}
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+            {allTenants.map((t) => {
+              const urls = buildBuyerLaunchUrls(t);
+              const isCurrent = t.id === activeTenant.id;
+              return (
+                <div
+                  key={t.id}
+                  className={`rounded-xl border p-3.5 space-y-2 ${
+                    isCurrent
+                      ? isDark
+                        ? 'border-amber-400/50 bg-amber-400/5'
+                        : 'border-[#97144d]/40 bg-rose-50/40'
+                      : isDark
+                        ? 'border-white/10 bg-white/[0.02]'
+                        : 'border-slate-200 bg-slate-50/60'
+                  }`}
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div>
+                      <div className="font-bold text-xs flex items-center gap-1.5 flex-wrap">
+                        <span>{t.company_name}</span>
+                        <span className="px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-600 font-mono text-[10px]">
+                          {t.shop_code}
+                        </span>
+                        {isCurrent && (
+                          <span className="px-1.5 py-0.5 rounded bg-emerald-600 text-white text-[9.5px] font-bold">
+                            Active
+                          </span>
+                        )}
+                      </div>
+                      <div className="text-[10.5px] opacity-70 mt-0.5">
+                        {t.headquarters} • {t.plan_name || (t.is_demo ? 'Platform Demo' : 'Buyer Store')}
+                      </div>
+                    </div>
+                    {onSwitchTenant && !isCurrent && (
+                      <button
+                        type="button"
+                        onClick={() => onSwitchTenant(t.id)}
+                        className="px-2.5 py-1 rounded-lg bg-slate-700 hover:bg-slate-800 text-white text-[10.5px] font-bold cursor-pointer shrink-0"
+                      >
+                        Switch
+                      </button>
+                    )}
+                  </div>
+
+                  <div className="flex items-center gap-1.5">
+                    <input
+                      type="text"
+                      readOnly
+                      value={urls.directAppUrl}
+                      className={`flex-1 px-2.5 py-1 rounded-lg border font-mono text-[10.5px] ${
+                        isDark ? 'bg-[#081020] border-white/15 text-slate-200' : 'bg-white border-slate-300 text-slate-800'
+                      }`}
+                    />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        navigator.clipboard?.writeText(urls.directAppUrl)?.catch(() => {});
+                        setCopiedUrlId(t.id);
+                        setTimeout(() => setCopiedUrlId(null), 1800);
+                      }}
+                      className="px-2.5 py-1 rounded-lg bg-[#97144d] text-white text-[10.5px] font-bold flex items-center gap-1 cursor-pointer shrink-0"
+                    >
+                      {copiedUrlId === t.id ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
+                      <span>{copiedUrlId === t.id ? 'Copied' : 'Copy'}</span>
+                    </button>
+                    <a
+                      href={urls.directAppUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="p-1.5 rounded-lg border border-slate-500/30 hover:bg-slate-500/10"
+                      title="Open Store URL"
+                    >
+                      <ExternalLink className="w-3.5 h-3.5" />
+                    </a>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
     </div>
   );
 };
