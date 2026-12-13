@@ -675,16 +675,23 @@ export const TenantOnboardingModal: React.FC<TenantOnboardingModalProps> = ({
             </div>
             <div className="sm:col-span-2">
               <label className="block font-bold mb-1 text-[11px] flex items-center gap-1">
-                <Globe className="w-3.5 h-3.5 text-amber-500" />
-                <span>Optional Custom Domain (Leave blank for instant Zero-DNS Path URL)</span>
+                <Globe className="w-3.5 h-3.5 text-emerald-500" />
+                <span>Auto-Generated Store Application URL (No New Domain Needed)</span>
               </label>
-              <input
-                type="text"
-                value={customDomain}
-                onChange={(e) => setCustomDomain(e.target.value.toLowerCase())}
-                placeholder="Leave blank for /shopslug (or e.g. vip.ogaworld.in)"
-                className={`w-full px-3 py-1.5 rounded-lg border font-mono ${inputCls}`}
-              />
+              <div
+                className={`w-full px-3 py-1.5 rounded-lg border font-mono text-xs font-bold flex items-center justify-between gap-2 ${
+                  isDark
+                    ? 'bg-emerald-950/30 border-emerald-500/35 text-emerald-300'
+                    : 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                }`}
+              >
+                <span className="truncate">
+                  https://erp.ogaworld.in/{slugifyTenantCode(shopCode || companyName) || 'shopname'}
+                </span>
+                <span className="text-[10px] font-sans uppercase px-1.5 py-0.5 rounded bg-emerald-600 text-white shrink-0">
+                  Instant Fresh App
+                </span>
+              </div>
             </div>
             <div>
               <label className="block font-bold mb-1 text-[11px]">BIS HUID License</label>

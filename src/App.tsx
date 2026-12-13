@@ -35,13 +35,14 @@ import {
   buildTenantCatalogues,
   DEFAULT_TENANT_ID,
   detectRequestedUnmatchedTenantIdentifier,
-  ensureSecondSampleTenantSeeded,
   ensureTenantSeeded,
   extractTenantSlugFromPath,
   findTenantByIdentifier,
   getRegisteredTenants,
   isSharedPortalHost,
   ProvisionedStaffSeed,
+  purgeLegacySampleTenantsOnce,
+  reconcileRegisteredTenantsWithCloud,
   resolveActiveTenantFromBrowser,
   saveRegisteredTenant,
   setActiveTenantPreference,
@@ -168,11 +169,8 @@ export function App() {
   // Authentication State (Starts with Login Page)
   const [currentUser, setCurrentUser] = useState<AuthUser | null>(null);
 
-  // Multi-Tenant Registry & Domain/Subdomain Resolver
-  const [allTenants, setAllTenants] = useState<TenantConfig[]>(() => {
-    ensureSecondSampleTenantSeeded();
-    return getRegisteredTenants();
-  });
+  // Multi-Tenant Registry & Domain/Subdomain Resolver (only shows sold stores once added)
+  const [allTenants, setAllTenants] = useState<TenantConfig[]>(() => purgeLegacySampleTenantsOnce());
   const [tenantContext, setTenantContext] = useState<{ tenant: TenantConfig; lockedByDomain: boolean }>(() =>
     resolveActiveTenantFromBrowser()
   );
@@ -724,8 +722,8 @@ export function App() {
         if (activeTenant.id === DEFAULT_TENANT_ID && !requestedSlug) {
           cloudService.listAllTenants().then((remoteList) => {
             if (cancelled || !remoteList || remoteList.length === 0) return;
-            remoteList.forEach((rt) => saveRegisteredTenant(rt));
-            setAllTenants(getRegisteredTenants());
+            const reconciled = reconcileRegisteredTenantsWithCloud(remoteList);
+            setAllTenants(reconciled);
           });
         }
 
@@ -2236,7 +2234,7 @@ export function App() {
           </h1>
           <p className="text-xs text-rose-100/85 leading-relaxed">
             To protect multi-tenant data isolation, this store URL does not fall back to another jewellery shop&apos;s data.
-            Log in on <strong>https://akshayjewellers.ogaworld.in/</strong> as Owner → go to{' '}
+            Log in on <strong>https://erp.ogaworld.in/</strong> as Owner → go to{' '}
             <strong>Settings → Sold Jewellery Shops</strong> → click <strong>Sync</strong> next to this buyer shop, then refresh this page.
           </p>
           {remoteTenantStatus.diagMessage && (
@@ -2260,7 +2258,7 @@ export function App() {
               + Register &amp; Sync Store Here (Admin)
             </button>
             <a
-              href="https://akshayjewellers.ogaworld.in/"
+              href="https://erp.ogaworld.in/"
               className="px-4 py-2 rounded-xl border border-white/25 hover:bg-white/10 text-white font-semibold text-xs"
             >
               Open Platform Admin →
@@ -2276,11 +2274,7 @@ export function App() {
             }}
             sellerStaff={staffUsers}
             defaultCustomDomain={
-              remoteTenantStatus.requestedId?.includes('.')
-                ? remoteTenantStatus.requestedId
-                : remoteTenantStatus.requestedId
-                  ? `${remoteTenantStatus.requestedId}.ogaworld.in`
-                  : ''
+              remoteTenantStatus.requestedId?.includes('.') ? remoteTenantStatus.requestedId : ''
             }
             onTenantProvisioned={(res, opts) => {
               handleTenantProvisioned(res, { switchImmediately: opts?.switchImmediately ?? true });
@@ -3114,7 +3108,7 @@ export function App() {
           </button>
           <span>•</span>
           <span className={isDark ? 'text-[#8492A6]' : 'text-slate-500'}>
-            Tenant: {activeTenant.custom_domain || `${activeTenant.slug}.ogaworld.in`}
+            Tenant: {activeTenant.custom_domain || `erp.ogaworld.in/${activeTenant.slug}`}
           </span>
         </div>
       </footer>

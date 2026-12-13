@@ -276,7 +276,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   type="text"
                   value={customDomain}
                   onChange={(e) => setCustomDomain(e.target.value.toLowerCase())}
-                  placeholder="e.g. akshayjewellers.ogaworld.in"
+                  placeholder="e.g. erp.ogaworld.in/akshayjewellers"
                   className={`flex-1 px-3 py-1.5 rounded-lg font-mono border outline-hidden ${
                     isDark ? 'bg-[#081020] border-white/20 text-white placeholder-slate-500 font-medium' : 'bg-white border-slate-300 text-slate-900 font-medium'
                   }`}
@@ -563,7 +563,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       </div>
 
       {/* Sold Jewellery Shops & Live Application URLs Directory (Platform Seller Store Only) */}
-      {isPlatformSellerStore && allTenants.length > 0 && (
+      {isPlatformSellerStore && (() => {
+        const soldBuyerTenants = allTenants.filter((t) => t.id !== DEFAULT_TENANT_ID);
+        return (
         <div
           className={`border rounded-xl p-5 shadow-sm space-y-3 text-xs transition-all ${
             isDark ? 'bg-[#121a2d] border-white/10 text-slate-100' : 'bg-white border-slate-300 text-slate-800'
@@ -574,11 +576,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               <div className="flex items-center gap-2">
                 <Globe className="w-4 h-4 text-[#97144d]" />
                 <h3 className="font-bold uppercase tracking-wider">
-                  Sold Jewellery Shops &amp; Live Application URLs ({allTenants.length})
+                  Sold Jewellery Shops &amp; Live Application URLs ({soldBuyerTenants.length})
                 </h3>
               </div>
               <p className="text-[10.5px] opacity-70">
-                Every store goes live in 0s at <span className="font-mono font-semibold">https://jewelery.ogaworld.in/{'{shop_slug}'}</span> — zero per-buyer GoDaddy DNS setup required.
+                Every sold shop goes live immediately at <span className="font-mono font-semibold">https://erp.ogaworld.in/{'{shop_slug}'}</span> with a fresh database — zero domain additions needed.
               </p>
             </div>
             {isPlatformSellerStore && onOpenTenantOnboarding && (
@@ -593,8 +595,14 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             )}
           </div>
 
+          {soldBuyerTenants.length === 0 ? (
+            <div className={`p-4 rounded-xl border border-dashed text-center text-xs ${isDark ? 'border-white/15 bg-white/[0.02] text-slate-300' : 'border-slate-300 bg-slate-50 text-slate-600'}`}>
+              No sold buyer shops added yet. Click <strong>Provision Sold Shop</strong> above when selling Swarna ERP — only added shops appear here with their live{' '}
+              <span className="font-mono font-semibold">https://erp.ogaworld.in/&lt;shop&gt;</span> URL.
+            </div>
+          ) : (
           <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-            {allTenants.map((t) => {
+            {soldBuyerTenants.map((t) => {
               const urls = buildBuyerLaunchUrls(t);
               const isCurrent = t.id === activeTenant.id;
               return (
@@ -754,8 +762,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               );
             })}
           </div>
+          )}
         </div>
-      )}
+        );
+      })()}
     </div>
   );
 };

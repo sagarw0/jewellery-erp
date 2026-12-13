@@ -8,7 +8,7 @@ import {
 } from '../types/erp';
 
 export const DEFAULT_TENANT_ID = 'ten_akshay';
-export const SAAS_PORTAL_ORIGIN = 'https://jewelery.ogaworld.in';
+export const SAAS_PORTAL_ORIGIN = 'https://erp.ogaworld.in';
 export const PLATFORM_TENANTS_KEY = 'swarna_platform_tenants';
 export const ACTIVE_TENANT_KEY = 'swarna_active_tenant_id';
 
@@ -264,7 +264,7 @@ export const SECOND_SAMPLE_BRANCHES: BranchInfo[] = [
   },
 ];
 
-export const DEFAULT_SEEDED_TENANTS: TenantConfig[] = [DEFAULT_TENANT, SECOND_SAMPLE_TENANT];
+export const DEFAULT_SEEDED_TENANTS: TenantConfig[] = [DEFAULT_TENANT];
 
 export function slugifyTenantCode(raw: string): string {
   return (raw || '')
@@ -307,6 +307,42 @@ export function saveRegisteredTenant(tenant: TenantConfig): TenantConfig[] {
     }
   } catch {
     // Ignore storage quota issues in SSR/test contexts
+  }
+  return next;
+}
+
+/** One-time purge of legacy pre-seeded demo buyer tenants from browser storage */
+export function purgeLegacySampleTenantsOnce(): TenantConfig[] {
+  const current = getRegisteredTenants();
+  try {
+    if (typeof localStorage !== 'undefined' && !localStorage.getItem('swarna_purged_legacy_tenants_v2')) {
+      const cleaned = current.filter((t) => t.id !== 'ten_shreehari');
+      localStorage.setItem(PLATFORM_TENANTS_KEY, JSON.stringify(cleaned));
+      localStorage.setItem('swarna_purged_legacy_tenants_v2', '1');
+      if (localStorage.getItem(ACTIVE_TENANT_KEY) === 'ten_shreehari') {
+        localStorage.setItem(ACTIVE_TENANT_KEY, DEFAULT_TENANT.id);
+      }
+      return cleaned;
+    }
+  } catch {
+    // Ignore storage unavailability
+  }
+  return current;
+}
+
+/** Reconciles local tenant directory strictly with live Supabase erp_tenants rows */
+export function reconcileRegisteredTenantsWithCloud(cloudTenants: TenantConfig[]): TenantConfig[] {
+  const byId = new Map<string, TenantConfig>([[DEFAULT_TENANT.id, DEFAULT_TENANT]]);
+  cloudTenants.forEach((t) => {
+    if (t?.id) byId.set(t.id, t);
+  });
+  const next = Array.from(byId.values());
+  try {
+    if (typeof localStorage !== 'undefined') {
+      localStorage.setItem(PLATFORM_TENANTS_KEY, JSON.stringify(next));
+    }
+  } catch {
+    // Ignore storage quota errors
   }
   return next;
 }

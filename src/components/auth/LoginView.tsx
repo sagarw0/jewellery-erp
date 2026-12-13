@@ -641,7 +641,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
                   SWARNA ERP LOGIN
                 </h2>
                 <span className="text-[11px] text-amber-300 font-semibold tracking-wide truncate block">
-                  {activeTenant.company_name} • {activeTenant.custom_domain || activeTenant.slug}
+                  {activeTenant.company_name} • {activeTenant.custom_domain || `erp.ogaworld.in/${activeTenant.slug}`}
                 </span>
               </div>
             </div>
@@ -681,7 +681,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
                       </option>
                     ))}
                   </select>
-                  {onTenantProvisioned && (
+                  {activeTenant.id === DEFAULT_TENANT_ID && onTenantProvisioned && (
                     <button
                       type="button"
                       onClick={() => setShowOnboardingModal(true)}
