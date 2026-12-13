@@ -19,7 +19,7 @@ import {
   RefreshCw,
 } from 'lucide-react';
 import { useTheme } from '../../context/ThemeContext';
-import { BranchInfo, TenantConfig } from '../../types/erp';
+import { BranchInfo, DocumentSequenceConfig, TenantConfig } from '../../types/erp';
 import {
   buildBuyerLaunchUrls,
   provisionNewTenantBuyer,
@@ -27,11 +27,17 @@ import {
   slugifyTenantCode,
   verifySellerCredentials,
 } from '../../utils/tenantEngine';
+import {
+  checkVercelDomainRemote,
+  provisionVercelDomainRemote,
+  VercelDomainProvisionResponse,
+} from '../../lib/supabase';
 
 export interface TenantOnboardingResult {
   tenant: TenantConfig;
   branches: BranchInfo[];
   ownerUser: ProvisionedStaffSeed;
+  initialSequences?: DocumentSequenceConfig[];
 }
 
 export interface TenantOnboardingModalProps {
@@ -99,6 +105,10 @@ export const TenantOnboardingModal: React.FC<TenantOnboardingModalProps> = ({
   const [cloudSyncState, setCloudSyncState] = useState<{
     status: 'idle' | 'syncing' | 'synced' | 'error';
     message?: string;
+  }>({ status: 'idle' });
+  const [vercelState, setVercelState] = useState<{
+    status: 'idle' | 'provisioning' | 'ready' | 'dns_pending' | 'needs_token' | 'error';
+    res?: VercelDomainProvisionResponse;
   }>({ status: 'idle' });
 
   const [branches, setBranches] = useState<BranchDraft[]>([
@@ -195,6 +205,8 @@ export const TenantOnboardingModal: React.FC<TenantOnboardingModalProps> = ({
     });
 
     onTenantProvisioned(result, { switchImmediately: false });
+    const submittedAdminId = sellerAdminId;
+    const submittedAdminPass = sellerAdminPassword;
     setProvisionedResult(result);
     setSellerAdminPassword('');
     if (onSyncToCloud) {
@@ -203,13 +215,53 @@ export const TenantOnboardingModal: React.FC<TenantOnboardingModalProps> = ({
         .then((res) => {
           setCloudSyncState(
             res.ok
-              ? { status: 'synced', message: 'Synced to Supabase Cloud — ready on Buyer desktop/mobile!' }
+              ? { status: 'synced', message: 'Synced to Supabase Cloud (Tenant, Branches, Staff, COA & #0001 Sequences)!' }
               : { status: 'error', message: res.error || 'Supabase sync failed. Run database/sql/supabase_schema.sql first.' }
           );
         })
         .catch((err) => {
           setCloudSyncState({ status: 'error', message: err?.message || 'Supabase sync failed.' });
         });
+    }
+    if (result.tenant.custom_domain) {
+      setVercelState({ status: 'provisioning' });
+      provisionVercelDomainRemote({
+        domain: result.tenant.custom_domain,
+        sellerAdminId: submittedAdminId,
+        sellerAdminPassword: submittedAdminPass,
+      })
+        .then((vRes) => {
+          if (vRes.ok && vRes.dnsLive) {
+            setVercelState({ status: 'ready', res: vRes });
+          } else if (vRes.ok && vRes.attached) {
+            setVercelState({ status: 'dns_pending', res: vRes });
+          } else if (!vRes.vercelConfigured) {
+            setVercelState({ status: 'needs_token', res: vRes });
+          } else {
+            setVercelState({ status: 'error', res: vRes });
+          }
+        })
+        .catch(() => {
+          setVercelState({ status: 'error' });
+        });
+    } else {
+      setVercelState({ status: 'idle' });
+    }
+  };
+
+  const handleCheckDomainStatus = async () => {
+    const dom = provisionedResult?.tenant.custom_domain;
+    if (!dom) return;
+    setVercelState((prev) => ({ status: 'provisioning', res: prev.res }));
+    const vRes = await checkVercelDomainRemote(dom);
+    if (vRes.dnsLive) {
+      setVercelState({ status: 'ready', res: vRes });
+    } else if (vRes.attached) {
+      setVercelState({ status: 'dns_pending', res: vRes });
+    } else if (!vRes.vercelConfigured) {
+      setVercelState({ status: 'needs_token', res: vRes });
+    } else {
+      setVercelState({ status: 'error', res: vRes });
     }
   };
 
@@ -237,6 +289,8 @@ export const TenantOnboardingModal: React.FC<TenantOnboardingModalProps> = ({
 
   const handleResetForAnother = () => {
     setProvisionedResult(null);
+    setVercelState({ status: 'idle' });
+    setCloudSyncState({ status: 'idle' });
     setCompanyName('');
     setShopCode('');
     setCustomDomain('');
@@ -354,6 +408,84 @@ export const TenantOnboardingModal: React.FC<TenantOnboardingModalProps> = ({
                   </div>
                 )}
 
+                {/* Vercel Custom Domain & GoDaddy DNS Status */}
+                {provisionedResult.tenant.custom_domain && vercelState.status !== 'idle' && (
+                  <div
+                    className={`p-3 rounded-xl border space-y-2 text-[11px] ${
+                      vercelState.status === 'ready'
+                        ? isDark
+                          ? 'bg-emerald-500/15 border-emerald-500/35 text-emerald-200'
+                          : 'bg-emerald-50 border-emerald-200 text-emerald-900'
+                        : vercelState.status === 'dns_pending'
+                          ? isDark
+                            ? 'bg-sky-500/15 border-sky-500/35 text-sky-200'
+                            : 'bg-sky-50 border-sky-200 text-sky-900'
+                          : isDark
+                            ? 'bg-amber-500/15 border-amber-500/35 text-amber-200'
+                            : 'bg-amber-50 border-amber-300 text-amber-900'
+                    }`}
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2 font-bold">
+                      <span>
+                        {vercelState.status === 'provisioning'
+                          ? `Attaching "${provisionedResult.tenant.custom_domain}" to Vercel Project automatically...`
+                          : vercelState.status === 'ready'
+                            ? `Vercel Domain Attached & GoDaddy DNS Verified Live (${provisionedResult.tenant.custom_domain})!`
+                            : vercelState.status === 'dns_pending'
+                              ? `Attached to Vercel automatically — only GoDaddy DNS step remains:`
+                              : vercelState.res?.error ||
+                                `Domain auto-check unavailable locally — add 1 CNAME in GoDaddy if deploying live:`}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={handleCheckDomainStatus}
+                        className="px-2.5 py-1 rounded-lg bg-[#97144d] text-white font-bold flex items-center gap-1 cursor-pointer shrink-0"
+                      >
+                        <RefreshCw className={`w-3 h-3 ${vercelState.status === 'provisioning' ? 'animate-spin' : ''}`} />
+                        <span>Check GoDaddy DNS</span>
+                      </button>
+                    </div>
+
+                    {vercelState.status !== 'ready' && (
+                      <div className={`rounded-lg border p-2.5 space-y-1.5 font-mono text-[10.5px] ${isDark ? 'bg-black/30 border-white/10' : 'bg-white border-slate-200'}`}>
+                        {(vercelState.res?.dnsRecords && vercelState.res.dnsRecords.length > 0
+                          ? vercelState.res.dnsRecords
+                          : [
+                              {
+                                type: 'CNAME' as const,
+                                name: provisionedResult.tenant.custom_domain.split('.')[0] || provisionedResult.tenant.slug,
+                                value: 'cname.vercel-dns.com.',
+                                ttl: '600',
+                                purpose: 'Add in GoDaddy DNS → Records',
+                              },
+                            ]
+                        ).map((rec, i) => (
+                          <div key={i} className="flex flex-wrap items-center justify-between gap-2">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-600 font-bold">{rec.type}</span>
+                              <span>Host: <strong>{rec.name}</strong></span>
+                              <span>→ Points To: <strong>{rec.value}</strong></span>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => handleCopyText(`dns_${i}`, rec.value)}
+                              className="px-2 py-0.5 rounded bg-slate-700 hover:bg-slate-800 text-white text-[10px] cursor-pointer"
+                            >
+                              {copiedKey === `dns_${i}` ? 'Copied!' : 'Copy Value'}
+                            </button>
+                          </div>
+                        ))}
+                        {vercelState.status === 'needs_token' && (
+                          <div className="font-sans text-[10px] opacity-80 pt-1">
+                            One-time Vercel auto-attach setup: create a Token at vercel.com/account/tokens and add{' '}
+                            <span className="font-mono font-bold">VERCEL_API_TOKEN</span> in Vercel Project Settings → Environment Variables.
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                )}
+
                 {/* Direct Live Application Link + Copy Link */}
                 <div className={`p-4 rounded-xl border space-y-3 ${isDark ? 'bg-white/5 border-white/15' : 'bg-slate-50 border-slate-200'}`}>
                   <div>
@@ -391,7 +523,7 @@ export const TenantOnboardingModal: React.FC<TenantOnboardingModalProps> = ({
 
                   <div>
                     <label className="block text-[10.5px] font-bold uppercase tracking-wider mb-1 opacity-75">
-                      Optional Custom Subdomain URL (Works ONLY after GoDaddy DNS CNAME * → cname.vercel-dns.com + Vercel *.ogaworld.in)
+                      Custom Subdomain URL (Auto-attached to Vercel — Ready after GoDaddy CNAME)
                     </label>
                     <div className="flex items-center gap-2">
                       <input

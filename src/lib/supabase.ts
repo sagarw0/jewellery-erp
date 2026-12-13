@@ -4,6 +4,7 @@ import {
   BranchInfo,
   CustomerRecord,
   DayBookEntry,
+  DocumentSequenceConfig,
   Karagir,
   NewOrderBookingRecord,
   PartnerChatMessage,
@@ -166,6 +167,7 @@ export const cloudService = {
       tenant_id?: string;
     }>;
     accounts?: AccountMaster[];
+    sequences?: DocumentSequenceConfig[];
   }): Promise<{ ok: boolean; error?: string }> {
     const tRes = await this.saveTenantWithResult(bundle.tenant);
     if (!tRes.ok) {
@@ -189,12 +191,78 @@ export const cloudService = {
         };
       }
     }
-    if (bundle.accounts) {
+    if (bundle.accounts && bundle.accounts.length > 0) {
       for (const acc of bundle.accounts) {
-        await this.saveAccount(acc, bundle.tenant.id);
+        const aOk = await this.saveAccount(acc, bundle.tenant.id);
+        if (!aOk) {
+          return {
+            ok: false,
+            error: `Staff saved, but account "${acc.account_code}" failed writing erp_accounts.`,
+          };
+        }
+      }
+    }
+    if (bundle.sequences && bundle.sequences.length > 0) {
+      for (const seq of bundle.sequences) {
+        const seqRes = await this.saveSequenceWithResult(seq, bundle.tenant.id);
+        if (!seqRes.ok) {
+          return {
+            ok: false,
+            error: `Store synced, but sequence "${seq.doc_type}" failed writing erp_sequences: ${seqRes.error || 'Unknown DB error'}`,
+          };
+        }
       }
     }
     return { ok: true };
+  },
+
+  async getSequences(tenantId: string = resolveActiveTenantId()): Promise<DocumentSequenceConfig[] | null> {
+    try {
+      const { data, error } = await supabase
+        .from('erp_sequences')
+        .select('*')
+        .eq('tenant_id', tenantId);
+      if (error || !data || data.length === 0) return null;
+      return data.map((d: any) => ({
+        id: `${d.tenant_id}::${d.scope_branch_id}::${d.doc_type}::${d.fy}`,
+        tenant_id: d.tenant_id,
+        scope_branch_id: d.scope_branch_id,
+        doc_type: d.doc_type as SequenceDocumentType,
+        fy: d.fy,
+        prefix: d.prefix,
+        last_number: Number(d.last_number || 0),
+        padding_digits: Number(d.padding_digits || 4),
+        updated_at: d.updated_at || new Date().toISOString(),
+      }));
+    } catch {
+      return null;
+    }
+  },
+
+  async saveSequenceWithResult(
+    seq: DocumentSequenceConfig,
+    tenantId: string = resolveActiveTenantId()
+  ): Promise<{ ok: boolean; error?: string }> {
+    try {
+      const tId = seq.tenant_id || tenantId;
+      const { error } = await supabase.from('erp_sequences').upsert(
+        {
+          tenant_id: tId,
+          scope_branch_id: seq.scope_branch_id || 'ALL',
+          doc_type: seq.doc_type,
+          fy: seq.fy || '*',
+          prefix: seq.prefix,
+          last_number: Number(seq.last_number || 0),
+          padding_digits: Number(seq.padding_digits || 4),
+          updated_at: seq.updated_at || new Date().toISOString(),
+        },
+        { onConflict: 'tenant_id,scope_branch_id,doc_type,fy' }
+      );
+      if (error) return { ok: false, error: error.message };
+      return { ok: true };
+    } catch (err: any) {
+      return { ok: false, error: err?.message || 'Sequence save failed' };
+    }
   },
 
   async getBranches(tenantId: string = resolveActiveTenantId()): Promise<BranchInfo[] | null> {
@@ -968,3 +1036,111 @@ export const cloudService = {
     }
   },
 };
+
+export interface VercelDnsRecordHint {
+  type: 'CNAME' | 'TXT' | 'A';
+  name: string;
+  value: string;
+  ttl: string;
+  purpose: string;
+}
+
+export interface VercelDomainProvisionResponse {
+  ok: boolean;
+  vercelConfigured: boolean;
+  domain: string;
+  attached: boolean;
+  verified: boolean;
+  misconfigured: boolean;
+  dnsLive: boolean;
+  dnsCnames?: string[];
+  dnsRecords?: VercelDnsRecordHint[];
+  message?: string;
+  error?: string;
+}
+
+export async function provisionVercelDomainRemote(params: {
+  domain: string;
+  sellerAdminId: string;
+  sellerAdminPassword: string;
+}): Promise<VercelDomainProvisionResponse> {
+  const clean = params.domain.trim().toLowerCase().replace(/^https?:\/\//, '').replace(/\/.*$/, '');
+  const subLabel = clean.split('.').slice(0, -2).join('.') || clean;
+  try {
+    const res = await fetch('/api/provision-domain', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        domain: clean,
+        sellerAdminId: params.sellerAdminId,
+        sellerAdminPassword: params.sellerAdminPassword,
+      }),
+    });
+    const ct = res.headers.get('content-type') || '';
+    if (!ct.includes('application/json')) {
+      return {
+        ok: false,
+        vercelConfigured: false,
+        domain: clean,
+        attached: false,
+        verified: false,
+        misconfigured: true,
+        dnsLive: false,
+        dnsRecords: [
+          {
+            type: 'CNAME',
+            name: subLabel,
+            value: 'cname.vercel-dns.com.',
+            ttl: '600',
+            purpose: 'GoDaddy CNAME Record',
+          },
+        ],
+        error: 'Vercel API route available once deployed to production (local Vite dev does not mount /api).',
+      };
+    }
+    return (await res.json()) as VercelDomainProvisionResponse;
+  } catch (err: any) {
+    return {
+      ok: false,
+      vercelConfigured: false,
+      domain: clean,
+      attached: false,
+      verified: false,
+      misconfigured: true,
+      dnsLive: false,
+      error: err?.message || 'Unable to reach /api/provision-domain',
+    };
+  }
+}
+
+export async function checkVercelDomainRemote(domain: string): Promise<VercelDomainProvisionResponse> {
+  const clean = domain.trim().toLowerCase().replace(/^https?:\/\//, '').replace(/\/.*$/, '');
+  try {
+    const res = await fetch(`/api/provision-domain?domain=${encodeURIComponent(clean)}`);
+    const ct = res.headers.get('content-type') || '';
+    if (!ct.includes('application/json')) {
+      return {
+        ok: false,
+        vercelConfigured: false,
+        domain: clean,
+        attached: false,
+        verified: false,
+        misconfigured: true,
+        dnsLive: false,
+        error: 'Domain check endpoint available on live Vercel host.',
+      };
+    }
+    return (await res.json()) as VercelDomainProvisionResponse;
+  } catch (err: any) {
+    return {
+      ok: false,
+      vercelConfigured: false,
+      domain: clean,
+      attached: false,
+      verified: false,
+      misconfigured: true,
+      dnsLive: false,
+      error: err?.message || 'Unable to check domain status',
+    };
+  }
+}

@@ -534,6 +534,79 @@ export function ensureSecondSampleTenantSeeded(): void {
   ensureTenantSeeded(SECOND_SAMPLE_TENANT, SECOND_SAMPLE_BRANCHES, staff);
 }
 
+export function buildDefaultBranchSequences(
+  tenantId: string,
+  branches: BranchInfo[],
+  startingInvoiceNo = 0,
+  fy = '26-27'
+): DocumentSequenceConfig[] {
+  const nowIso = new Date().toISOString();
+  const startOffset = Math.max(0, Number(startingInvoiceNo) || 0);
+  const seqs: DocumentSequenceConfig[] = [];
+  branches.forEach((b) => {
+    const bId = String(b.id);
+    const bCode = String(b.code || 'HO').toUpperCase();
+    seqs.push(
+      {
+        id: `${tenantId}::${bId}::SALE_INV::${fy}`,
+        tenant_id: tenantId,
+        scope_branch_id: bId,
+        doc_type: 'SALE_INV',
+        fy,
+        prefix: `INV/${bCode}/${fy}/`,
+        last_number: startOffset,
+        padding_digits: 4,
+        updated_at: nowIso,
+      },
+      {
+        id: `${tenantId}::${bId}::ESTIMATE::${fy}`,
+        tenant_id: tenantId,
+        scope_branch_id: bId,
+        doc_type: 'ESTIMATE',
+        fy,
+        prefix: `EST/${bCode}/${fy}/`,
+        last_number: 0,
+        padding_digits: 4,
+        updated_at: nowIso,
+      },
+      {
+        id: `${tenantId}::${bId}::ORDER::${fy}`,
+        tenant_id: tenantId,
+        scope_branch_id: bId,
+        doc_type: 'ORDER',
+        fy,
+        prefix: `ORD/${bCode}/${fy}/`,
+        last_number: 0,
+        padding_digits: 4,
+        updated_at: nowIso,
+      },
+      {
+        id: `${tenantId}::${bId}::PURCHASE::${fy}`,
+        tenant_id: tenantId,
+        scope_branch_id: bId,
+        doc_type: 'PURCHASE',
+        fy,
+        prefix: `PUR/${bCode}/${fy}/`,
+        last_number: 0,
+        padding_digits: 4,
+        updated_at: nowIso,
+      },
+      {
+        id: `${tenantId}::${bId}::VENDOR_PO::${fy}`,
+        tenant_id: tenantId,
+        scope_branch_id: bId,
+        doc_type: 'VENDOR_PO',
+        fy,
+        prefix: `PO/${bCode}/${fy}/`,
+        last_number: 0,
+        padding_digits: 4,
+        updated_at: nowIso,
+      }
+    );
+  });
+  return seqs;
+}
+
 /**
  * Provisions a brand-new paying jewellery tenant with multiple branches, clean accounting defaults,
  * Owner login credentials, and zero demo data contamination.
@@ -542,6 +615,7 @@ export function provisionNewTenantBuyer(input: NewTenantOnboardingInput): {
   tenant: TenantConfig;
   branches: BranchInfo[];
   ownerUser: ProvisionedStaffSeed;
+  initialSequences: DocumentSequenceConfig[];
 } {
   const cleanSlug = slugifyTenantCode(input.slug || input.shop_code || input.company_name) || `shop${Date.now()}`;
   const cleanShopCode = (input.shop_code || cleanSlug).trim().toUpperCase().replace(/[^A-Z0-9_-]/g, '');
@@ -615,23 +689,10 @@ export function provisionNewTenantBuyer(input: NewTenantOnboardingInput): {
   };
 
   const startOffset = Math.max(0, Number(input.starting_invoice_no) || 0);
-  const initialSeqs: DocumentSequenceConfig[] =
-    startOffset > 0
-      ? branches.map((b) => ({
-          id: `${tenantId}::${b.id}::SALE_INV::26-27`,
-          tenant_id: tenantId,
-          scope_branch_id: String(b.id),
-          doc_type: 'SALE_INV',
-          fy: '26-27',
-          prefix: `INV/${b.code}/26-27/`,
-          last_number: startOffset,
-          padding_digits: 4,
-          updated_at: new Date().toISOString(),
-        }))
-      : [];
+  const initialSeqs = buildDefaultBranchSequences(tenantId, branches, startOffset);
 
   saveRegisteredTenant(tenant);
   ensureTenantSeeded(tenant, branches, [ownerUser], initialSeqs);
 
-  return { tenant, branches, ownerUser };
+  return { tenant, branches, ownerUser, initialSequences: initialSeqs };
 }

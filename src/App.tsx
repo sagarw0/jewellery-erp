@@ -27,20 +27,24 @@ import {
   TenantConfig,
   PartnerChatMessage,
   PartnerChatRole,
+  DocumentSequenceConfig,
 } from './types/erp';
 import {
   buildCleanChartOfAccounts,
+  buildDefaultBranchSequences,
   buildTenantCatalogues,
   DEFAULT_TENANT_ID,
   detectRequestedUnmatchedTenantIdentifier,
   ensureSecondSampleTenantSeeded,
   ensureTenantSeeded,
+  findTenantByIdentifier,
   getRegisteredTenants,
   ProvisionedStaffSeed,
   resolveActiveTenantFromBrowser,
   saveRegisteredTenant,
   setActiveTenantPreference,
 } from './utils/tenantEngine';
+import { loadTenantSequences, updateSequenceConfig } from './utils/sequenceEngine';
 import {
   buildInitialDemoPartnerChats,
   buildPartnerChatChannels,
@@ -647,12 +651,18 @@ export function App() {
     tenant: TenantConfig;
     branches: BranchInfo[];
     ownerUser: ProvisionedStaffSeed;
+    initialSequences?: DocumentSequenceConfig[];
   }): Promise<{ ok: boolean; error?: string }> => {
+    const seqs =
+      result.initialSequences && result.initialSequences.length > 0
+        ? result.initialSequences
+        : buildDefaultBranchSequences(result.tenant.id, result.branches);
     return cloudService.syncTenantBundleToCloud({
       tenant: result.tenant,
       branches: result.branches,
       staffUsers: [result.ownerUser],
       accounts: buildCleanChartOfAccounts(),
+      sequences: seqs,
     });
   };
 
@@ -673,11 +683,17 @@ export function App() {
         : targetTenant.id === activeTenant.id
           ? staffUsers
           : [];
+      const existingSeqs = loadTenantSequences(targetTenant.id);
+      const tSeqs =
+        existingSeqs.length > 0
+          ? existingSeqs
+          : buildDefaultBranchSequences(targetTenant.id, tBranches);
       return cloudService.syncTenantBundleToCloud({
         tenant: targetTenant,
         branches: tBranches,
         staffUsers: tStaff,
-        accounts: targetTenant.is_demo ? undefined : buildCleanChartOfAccounts(),
+        accounts: targetTenant.is_demo ? accounts : buildCleanChartOfAccounts(),
+        sequences: tSeqs,
       });
     } catch (err: any) {
       return { ok: false, error: err?.message || 'Failed reading store data to sync' };
@@ -719,34 +735,44 @@ export function App() {
             )
           : undefined;
 
+        const hydrateAndActivateRemoteTenant = async (remote: TenantConfig): Promise<'switched'> => {
+          const [cBranches, cStaff, cSequences, cAccounts] = await Promise.all([
+            cloudService.getBranches(remote.id),
+            cloudService.getStaffUsers(remote.id),
+            cloudService.getSequences(remote.id),
+            cloudService.getAccounts(remote.id),
+          ]);
+          saveRegisteredTenant(remote);
+          ensureTenantSeeded(
+            remote,
+            cBranches || [],
+            (cStaff || []).map((s) => ({
+              code: s.code,
+              name: s.name,
+              role: s.role === 'Vendor' ? 'Manager' : s.role,
+              branch: s.branch,
+              branchId: s.branchId || 'all',
+              password: s.password || (s.isOwner ? 'admin123' : 'demo123'),
+              email: s.email,
+              phone: s.phone,
+              status: s.status,
+              isOwner: s.isOwner,
+              tenant_id: remote.id,
+            })),
+            cSequences || undefined
+          );
+          if (cAccounts && cAccounts.length > 0) {
+            db.accounts.saveAll(cAccounts, remote.id);
+          }
+          reloadTenantWorkspace(remote, { lockedByDomain: true });
+          return 'switched';
+        };
+
         if (paramTenant && !matchedLocally) {
           const lookup = await cloudService.getTenantLookupWithDiag(paramTenant);
           const remote = lookup.tenant;
           if (!cancelled && remote) {
-            const [cBranches, cStaff] = await Promise.all([
-              cloudService.getBranches(remote.id),
-              cloudService.getStaffUsers(remote.id),
-            ]);
-            saveRegisteredTenant(remote);
-            ensureTenantSeeded(
-              remote,
-              cBranches || [],
-              (cStaff || []).map((s) => ({
-                code: s.code,
-                name: s.name,
-                role: s.role === 'Vendor' ? 'Manager' : s.role,
-                branch: s.branch,
-                branchId: s.branchId || 'all',
-                password: s.password || (s.isOwner ? 'admin123' : 'demo123'),
-                email: s.email,
-                phone: s.phone,
-                status: s.status,
-                isOwner: s.isOwner,
-                tenant_id: remote.id,
-              }))
-            );
-            reloadTenantWorkspace(remote, { lockedByDomain: true });
-            return 'switched';
+            return await hydrateAndActivateRemoteTenant(remote);
           }
           if (!cancelled) {
             const diag = lookup.error
@@ -775,30 +801,7 @@ export function App() {
             const lookup = await cloudService.getTenantLookupWithDiag(host);
             const remoteByDomain = lookup.tenant;
             if (!cancelled && remoteByDomain) {
-              const [cBranches, cStaff] = await Promise.all([
-                cloudService.getBranches(remoteByDomain.id),
-                cloudService.getStaffUsers(remoteByDomain.id),
-              ]);
-              saveRegisteredTenant(remoteByDomain);
-              ensureTenantSeeded(
-                remoteByDomain,
-                cBranches || [],
-                (cStaff || []).map((s) => ({
-                  code: s.code,
-                  name: s.name,
-                  role: s.role === 'Vendor' ? 'Manager' : s.role,
-                  branch: s.branch,
-                  branchId: s.branchId || 'all',
-                  password: s.password || (s.isOwner ? 'admin123' : 'demo123'),
-                  email: s.email,
-                  phone: s.phone,
-                  status: s.status,
-                  isOwner: s.isOwner,
-                  tenant_id: remoteByDomain.id,
-                }))
-              );
-              reloadTenantWorkspace(remoteByDomain, { lockedByDomain: true });
-              return 'switched';
+              return await hydrateAndActivateRemoteTenant(remoteByDomain);
             }
             if (!cancelled) {
               const diag = lookup.error
@@ -821,7 +824,7 @@ export function App() {
         const resolveOutcome = await hydrateCloudTenantFromUrlIfNeeded();
         if (cancelled || resolveOutcome !== 'ok') return;
         const tId = activeTenant.id;
-        const [cBranches, cAccounts, cCustomers, cVendors, cKaragirs, cOrders, cPurchases, cStock, cDaybook, cStaff, cChats] = await Promise.all([
+        const [cBranches, cAccounts, cCustomers, cVendors, cKaragirs, cOrders, cPurchases, cStock, cDaybook, cStaff, cChats, cSeqs] = await Promise.all([
           cloudService.getBranches(tId),
           cloudService.getAccounts(tId),
           cloudService.getCustomers(tId),
@@ -833,9 +836,48 @@ export function App() {
           cloudService.getDayBook(tId),
           cloudService.getStaffUsers(tId),
           cloudService.getPartnerChats(tId),
+          cloudService.getSequences(tId),
         ]);
         if (cancelled) return;
-        if (cBranches && cBranches.length > 0) setBranches(cBranches);
+        if (cBranches && cBranches.length > 0) {
+          setBranches(cBranches);
+          const builtCatalogues = buildTenantCatalogues(activeTenant, cBranches);
+          if (builtCatalogues.length > 0) {
+            setShopCatalogues((prev) => {
+              const byId = new Map(prev.map((s) => [s.shopId, s]));
+              let changed = false;
+              builtCatalogues.forEach((cat) => {
+                if (!byId.has(cat.shopId)) {
+                  byId.set(cat.shopId, cat);
+                  changed = true;
+                }
+              });
+              return changed ? Array.from(byId.values()) : prev;
+            });
+          }
+        }
+        if (cSeqs && cSeqs.length > 0 && loadTenantSequences(tId).length === 0) {
+          cSeqs.forEach((s) => updateSequenceConfig(s, tId));
+        }
+        // Self-heal platform demo store branches & staff into Supabase once if tables exist empty
+        if (
+          activeTenant.id === DEFAULT_TENANT_ID &&
+          (!cBranches || cBranches.length === 0 || !cStaff || cStaff.length === 0) &&
+          branches.length > 0
+        ) {
+          cloudService
+            .syncTenantBundleToCloud({
+              tenant: activeTenant,
+              branches,
+              staffUsers,
+              accounts,
+              sequences:
+                loadTenantSequences(activeTenant.id).length > 0
+                  ? loadTenantSequences(activeTenant.id)
+                  : buildDefaultBranchSequences(activeTenant.id, branches),
+            })
+            .catch(() => {});
+        }
         if (cStaff && cStaff.length > 0) {
           setStaffUsers((prev) => {
             const byCode = new Map(prev.map((u) => [u.code, u]));
@@ -1898,16 +1940,28 @@ export function App() {
   };
 
   const handleSaveBranch = (branch: BranchInfo, isNew: boolean) => {
-    const taggedBranch: BranchInfo = { ...branch, tenant_id: branch.tenant_id || activeTenant.id };
+    const rawId = String(branch.id || '').trim() || `br-${Date.now().toString().slice(-4)}`;
+    const prefix = `${activeTenant.slug}_`;
+    const scopedId = isNew && !rawId.startsWith(prefix) ? `${prefix}${rawId}` : rawId;
+    const taggedBranch: BranchInfo = {
+      ...branch,
+      id: scopedId,
+      tenant_id: branch.tenant_id || activeTenant.id,
+    };
     setBranches((prev) => {
-      const idx = prev.findIndex((b) => b.id === taggedBranch.id);
+      const idx = prev.findIndex((b) => String(b.id) === String(taggedBranch.id));
       if (idx >= 0 && !isNew) {
         return prev.map((b, i) => (i === idx ? taggedBranch : b));
       }
       return [...prev, taggedBranch];
     });
-    cloudService.saveBranch(taggedBranch, activeTenant.id);
+    cloudService.saveBranchWithResult(taggedBranch, activeTenant.id);
     if (isNew) {
+      const newBranchSeqs = buildDefaultBranchSequences(activeTenant.id, [taggedBranch]);
+      newBranchSeqs.forEach((seq) => {
+        updateSequenceConfig(seq, activeTenant.id);
+        cloudService.saveSequenceWithResult(seq, activeTenant.id);
+      });
       const newCatalogue = buildTenantCatalogues(activeTenant, [taggedBranch])[0];
       if (newCatalogue) {
         setShopCatalogues((prev) =>
@@ -2212,7 +2266,12 @@ export function App() {
           </div>
           <TenantOnboardingModal
             isOpen={showTenantOnboarding}
-            onClose={() => setShowTenantOnboarding(false)}
+            onClose={() => {
+              setShowTenantOnboarding(false);
+              if (remoteTenantStatus.requestedId && findTenantByIdentifier(remoteTenantStatus.requestedId)) {
+                window.location.reload();
+              }
+            }}
             sellerStaff={staffUsers}
             defaultCustomDomain={
               remoteTenantStatus.requestedId?.includes('.')

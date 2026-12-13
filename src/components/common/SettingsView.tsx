@@ -11,6 +11,7 @@ import {
   updateSequenceConfig,
 } from '../../utils/sequenceEngine';
 import { buildBuyerLaunchUrls, DEFAULT_TENANT, DEFAULT_TENANT_ID } from '../../utils/tenantEngine';
+import { checkVercelDomainRemote, cloudService } from '../../lib/supabase';
 
 interface SettingsViewProps {
   gold24kRate: number;
@@ -125,7 +126,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     };
     const next = updateSequenceConfig(record, activeTenant.id);
     setSequences(next);
-    setSeqStatus(`Updated ${docType} sequence for ${activeTenant.company_name} (${scopeBranchId}).`);
+    cloudService.saveSequenceWithResult(record, activeTenant.id);
+    setSeqStatus(`Updated & synced ${docType} sequence for ${activeTenant.company_name} (${scopeBranchId}).`);
     setTimeout(() => setSeqStatus(null), 2500);
   };
 
@@ -667,24 +669,71 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                         disabled={syncingTenantId === t.id}
                         onClick={async () => {
                           setSyncingTenantId(t.id);
-                          const res = await onSyncTenantToCloud(t);
+                          const [res, domRes] = await Promise.all([
+                            onSyncTenantToCloud(t),
+                            t.custom_domain ? checkVercelDomainRemote(t.custom_domain) : Promise.resolve(null),
+                          ]);
                           setSyncingTenantId(null);
+                          const domNote = domRes
+                            ? domRes.dnsLive
+                              ? ' • Domain & SSL Live'
+                              : domRes.attached
+                                ? ` • Vercel Attached (GoDaddy CNAME -> ${domRes.dnsRecords?.[0]?.value || 'cname.vercel-dns.com.'})`
+                                : domRes.dnsCnames && domRes.dnsCnames.length > 0
+                                  ? ` • DNS CNAME: ${domRes.dnsCnames[0]}`
+                                  : ''
+                            : '';
                           setSyncResults((prev) => ({
                             ...prev,
                             [t.id]: {
                               ok: res.ok,
-                              msg: res.ok ? 'Synced to Supabase Cloud' : res.error || 'Sync failed — check SQL schema',
+                              msg: res.ok
+                                ? `Synced to Supabase Cloud${domNote}`
+                                : res.error || 'Sync failed — check SQL schema',
                             },
                           }));
                         }}
                         className="px-2 py-1 rounded-lg bg-sky-600 hover:bg-sky-700 disabled:opacity-50 text-white text-[10px] font-bold flex items-center gap-1 cursor-pointer shrink-0"
-                        title="Push store, branches & credentials to Supabase Cloud"
+                        title="Push store, branches, sequences & credentials to Supabase Cloud and check Domain DNS"
                       >
                         <RefreshCw className={`w-3 h-3 ${syncingTenantId === t.id ? 'animate-spin' : ''}`} />
                         <span>Sync</span>
                       </button>
                     )}
                   </div>
+                  {t.custom_domain && (
+                    <div className="flex items-center gap-1.5">
+                      <input
+                        type="text"
+                        readOnly
+                        value={urls.customDomainUrl}
+                        className={`flex-1 px-2.5 py-1 rounded-lg border font-mono text-[10px] ${
+                          isDark ? 'bg-[#081020] border-white/15 text-amber-200' : 'bg-white border-slate-300 text-slate-700'
+                        }`}
+                      />
+                      <button
+                        type="button"
+                        onClick={() => {
+                          navigator.clipboard?.writeText(urls.customDomainUrl)?.catch(() => {});
+                          setCopiedUrlId(`${t.id}_dom`);
+                          setTimeout(() => setCopiedUrlId(null), 1800);
+                        }}
+                        className="px-2 py-1 rounded-lg bg-slate-700 hover:bg-slate-800 text-white text-[10px] font-bold flex items-center gap-1 cursor-pointer shrink-0"
+                      >
+                        {copiedUrlId === `${t.id}_dom` ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
+                        <span>{copiedUrlId === `${t.id}_dom` ? 'Copied' : 'Domain'}</span>
+                      </button>
+                      <a
+                        href={urls.customDomainUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="p-1.5 rounded-lg border border-slate-500/30 hover:bg-slate-500/10"
+                        title="Open Custom Domain URL"
+                      >
+                        <ExternalLink className="w-3.5 h-3.5" />
+                      </a>
+                    </div>
+                  )}
                   {syncResults[t.id] && (
                     <div
                       className={`text-[10px] font-semibold px-2 py-1 rounded ${

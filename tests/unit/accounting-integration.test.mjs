@@ -1133,7 +1133,23 @@ try {
     custom_domain: 'akashjewelers.ogaworld.in',
   }]);
   assert.equal(subAliasMatch?.id, 'ten_akash', 'Query slug must resolve even when matching subdomain prefix of custom_domain');
-  console.log('  ✓ Qty proportional scaling, Teams chat scoping, seller admin auth & buyer URLs verified\n');
+
+  // (d) Automatic branch sequence seeding + Vercel /api/provision-domain route isolation checks
+  assert.ok(
+    Array.isArray(provisionedBuyer.initialSequences) &&
+      provisionedBuyer.initialSequences.length === provisionedBuyer.branches.length * 5,
+    'Provisioned buyer must automatically initialize 5 doc sequences per branch for Supabase cloud sync'
+  );
+  const customSeq = tenantEng.buildDefaultBranchSequences(
+    newTenantId,
+    [{ id: 'saffron_pune_3', code: 'PUN-03', name: 'Pune Branch', shortName: 'Pune', city: 'Pune', state: 'Maharashtra (27)', address: '', gstin: '', license: '', phone: '', managerName: '', tag: 'Pune', isHeadOffice: false, status: 'Active' }],
+    25
+  );
+  assert.equal(customSeq.find((s) => s.doc_type === 'SALE_INV')?.last_number, 25);
+  const vercelCfg = JSON.parse(fs.readFileSync(path.join(rootDir, 'vercel.json'), 'utf8'));
+  assert.ok(vercelCfg.rewrites?.[0]?.source?.includes('(?!api/)'), 'vercel.json catch-all must exclude /api/ serverless functions');
+  assert.ok(fs.existsSync(path.join(rootDir, 'api/provision-domain.ts')), 'api/provision-domain.ts must exist for automated domain provisioning');
+  console.log('  ✓ Qty proportional scaling, Teams chat scoping, seller admin auth, buyer URLs & auto-provisioning verified\n');
 
   console.log('ALL E2E ACCOUNTING & MODULE ASSERTIONS PASSED!');
 } finally {
