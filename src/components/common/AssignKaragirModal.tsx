@@ -78,6 +78,7 @@ interface AssignKaragirModalProps {
   karagirs?: Karagir[];
   vendors?: Vendor[];
   onSaveKaragir?: (karagir: Karagir) => void;
+  companyName?: string;
 }
 
 export const AssignKaragirModal: React.FC<AssignKaragirModalProps> = ({
@@ -89,6 +90,7 @@ export const AssignKaragirModal: React.FC<AssignKaragirModalProps> = ({
   karagirs = INITIAL_KARAGIRS,
   vendors = [],
   onSaveKaragir,
+  companyName,
 }) => {
   const { isDark } = useTheme();
   const totalRequiredNetWt = order.items.reduce((s, it) => s + (it.net_wt || 0), 0) || 10;
@@ -281,7 +283,8 @@ export const AssignKaragirModal: React.FC<AssignKaragirModalProps> = ({
       karagirPhone,
       order,
       assignmentData,
-      portalLink
+      portalLink,
+      companyName
     );
     window.open(waUrl, '_blank');
     onClose();

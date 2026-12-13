@@ -834,7 +834,7 @@ export const CatalogueManagerView: React.FC<CatalogueManagerViewProps> = ({
                   type="text"
                   value={newShopName}
                   onChange={(e) => setNewShopName(e.target.value)}
-                  placeholder="e.g. Akshay Jewellers — Bandra Linking Rd"
+                  placeholder="e.g. Royal Jewellers — Flagship Showroom"
                   className={`w-full rounded-xl border px-3 py-2 ${inputCls}`}
                 />
               </div>

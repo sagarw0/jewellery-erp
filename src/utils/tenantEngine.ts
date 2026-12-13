@@ -468,6 +468,10 @@ export function resolveActiveTenantId(): string {
   return resolveActiveTenantFromBrowser().tenant.id;
 }
 
+export function resolveActiveTenantProfile(): TenantConfig {
+  return resolveActiveTenantFromBrowser().tenant;
+}
+
 export function setActiveTenantPreference(tenantId: string): void {
   try {
     if (typeof localStorage !== 'undefined') {

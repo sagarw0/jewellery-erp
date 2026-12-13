@@ -18,6 +18,8 @@ interface ItemCreationViewProps {
   goldRate?: number;
   branchLabel?: string;
   initialTab?: 'item_definition' | 'opening_stock' | 'print_preview';
+  companyName?: string;
+  huidLicense?: string;
 }
 
 interface PresetCatalogItem {
@@ -71,6 +73,8 @@ export const ItemCreationView: React.FC<ItemCreationViewProps> = ({
   goldRate = 11120,
   branchLabel = 'All Branches',
   initialTab = 'item_definition',
+  companyName,
+  huidLicense,
 }) => {
   const { isDark } = useTheme();
   const imageInputRef = useRef<HTMLInputElement | null>(null);
@@ -1242,9 +1246,9 @@ export const ItemCreationView: React.FC<ItemCreationViewProps> = ({
                       className={`flex-1 min-w-0 h-6 px-1.5 text-xs border rounded focus:outline-none ${inputCls}`}
                     >
                       <option value="">-- Select --</option>
-                      <option value="Sagar Wadkar (Counter 1)">Sagar Wadkar (Counter 1)</option>
-                      <option value="Prashant Shinde (Counter 2)">Prashant Shinde (Counter 2)</option>
-                      <option value="Akshay Patil (Manager)">Akshay Patil (Manager)</option>
+                      <option value="Counter 1 (Senior Sales)">Counter 1 (Senior Sales)</option>
+                      <option value="Counter 2 (Jewellery Executive)">Counter 2 (Jewellery Executive)</option>
+                      <option value="Showroom Floor Manager">Showroom Floor Manager</option>
                     </select>
                   </div>
 
@@ -1336,6 +1340,8 @@ export const ItemCreationView: React.FC<ItemCreationViewProps> = ({
               title="Thermal Tag Preview & Barcode Studio"
               listTitle="Existing Tags"
               compact={true}
+              companyName={companyName}
+              huidLicense={huidLicense}
             />
           )}
         </div>

@@ -69,6 +69,7 @@ export interface NewOrderBookingViewProps {
   branches?: BranchInfo[];
   activeBranchId?: string;
   tenantId?: string;
+  companyName?: string;
 }
 
 const INDIAN_STATES = [
@@ -105,6 +106,7 @@ export const NewOrderBookingView: React.FC<NewOrderBookingViewProps> = ({
   branches = [],
   activeBranchId,
   tenantId,
+  companyName,
 }) => {
   const { isDark } = useTheme();
   const effectiveTenantId = tenantId || resolveActiveTenantId();
@@ -757,7 +759,7 @@ export const NewOrderBookingView: React.FC<NewOrderBookingViewProps> = ({
                                 navigator.clipboard?.writeText(link);
                                 if (ord.karagir_assignment) {
                                   window.open(
-                                    buildKaragirOrderWhatsAppUrl(phone, ord, ord.karagir_assignment, link),
+                                    buildKaragirOrderWhatsAppUrl(phone, ord, ord.karagir_assignment, link, companyName),
                                     '_blank'
                                   );
                                 }
@@ -1287,6 +1289,7 @@ export const NewOrderBookingView: React.FC<NewOrderBookingViewProps> = ({
           order={assignModalOrder}
           karagirs={karagirs}
           vendors={vendors}
+          companyName={companyName}
           onSaveKaragir={onSaveKaragir}
           onAssign={handleAssignSubmit}
           onClose={() => setAssignModalOrder(null)}

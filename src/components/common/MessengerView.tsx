@@ -11,6 +11,7 @@ import {
   VendorOrderRecord,
 } from '../../types/erp';
 import { PartnerTeamsChatPanel } from './PartnerTeamsChatPanel';
+import { DEFAULT_TENANT_ID, resolveActiveTenantProfile } from '../../utils/tenantEngine';
 
 export interface MessengerViewProps {
   tenantId?: string;
@@ -29,8 +30,8 @@ export interface MessengerViewProps {
 }
 
 export const MessengerView: React.FC<MessengerViewProps> = ({
-  tenantId = 'ten_akshay',
-  shopName = 'Akshay Jewellers',
+  tenantId = DEFAULT_TENANT_ID,
+  shopName = resolveActiveTenantProfile().company_name,
   currentUserCode = 'OWNER-01',
   currentUserName = 'Showroom Owner',
   vendors = [],

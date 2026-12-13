@@ -50,6 +50,7 @@ import {
   getVendorRegisteredBranches,
 } from '../../utils/vendorStockMonitor';
 import { INITIAL_BRANCHES } from '../../utils/branchEngine';
+import { DEFAULT_TENANT_ID, resolveActiveTenantProfile } from '../../utils/tenantEngine';
 import { allocateNextDocNumber } from '../../utils/sequenceEngine';
 import {
   buildPartnerChatChannels,
@@ -121,7 +122,8 @@ export const PartnerPortalView: React.FC<PartnerPortalViewProps> = ({
   const { isDark, setTheme } = useTheme();
   const [feedback, setFeedback] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
-  const shopDisplayName = tenant?.company_name || currentUser.companyName || 'Akshay Jewellers';
+  const shopDisplayName =
+    tenant?.company_name || currentUser.companyName || resolveActiveTenantProfile().company_name || 'Showroom';
   const tenantSlug = tenant?.slug;
 
   // --------------------------
@@ -389,7 +391,7 @@ export const PartnerPortalView: React.FC<PartnerPortalViewProps> = ({
       notes: karagirNotes.trim() || undefined,
     });
     setFeedback(
-      `Finished ornament submitted to Akshay Jewellers for Order ${submittingOrder.order_no} (${formatWeight(
+      `Finished ornament submitted to ${shopDisplayName} for Order ${submittingOrder.order_no} (${formatWeight(
         finNetWt
       )} net). Shop can now bill customer in POS!`
     );
@@ -1169,7 +1171,7 @@ export const PartnerPortalView: React.FC<PartnerPortalViewProps> = ({
             {/* Vendor Tab 3: Microsoft Teams-Style Collaboration Chat */}
             {vendorTab === 'chat' && (
               <PartnerTeamsChatPanel
-                tenantId={tenant?.id || currentUser.tenantId || 'tenant-akshay'}
+                tenantId={tenant?.id || currentUser.tenantId || DEFAULT_TENANT_ID}
                 shopName={shopDisplayName}
                 viewerRole="Vendor"
                 viewerId={vendor.id}
@@ -1510,7 +1512,7 @@ export const PartnerPortalView: React.FC<PartnerPortalViewProps> = ({
 
             {karagirTab === 'chat' && karagir && (
               <PartnerTeamsChatPanel
-                tenantId={tenant?.id || currentUser.tenantId || 'tenant-akshay'}
+                tenantId={tenant?.id || currentUser.tenantId || DEFAULT_TENANT_ID}
                 shopName={shopDisplayName}
                 viewerRole="Karagir"
                 viewerId={karagir.id}

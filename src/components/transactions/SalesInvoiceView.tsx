@@ -75,6 +75,10 @@ interface SalesInvoiceViewProps {
   branches?: BranchInfo[];
   activeBranchId?: string;
   tenantId?: string;
+  companyName?: string;
+  huidLicense?: string;
+  headquarters?: string;
+  gstin?: string;
   existingInvoiceNos?: string[];
 }
 
@@ -93,6 +97,10 @@ export const SalesInvoiceView: React.FC<SalesInvoiceViewProps> = ({
   branches = [],
   activeBranchId,
   tenantId,
+  companyName,
+  huidLicense,
+  headquarters,
+  gstin,
   existingInvoiceNos = [],
 }) => {
   const { isDark } = useTheme();
@@ -1275,6 +1283,10 @@ export const SalesInvoiceView: React.FC<SalesInvoiceViewProps> = ({
         date={invoiceDate}
         partyName={customerName}
         amount={totalBill}
+        companyName={companyName}
+        address={branches.find((b) => String(b.id) === String(effectiveBranchId))?.address || headquarters}
+        gstin={branches.find((b) => String(b.id) === String(effectiveBranchId))?.gstin || gstin}
+        huidLicense={branches.find((b) => String(b.id) === String(effectiveBranchId))?.license || huidLicense}
         data={{
           header: { invoice_no: invoiceNo, invoice_date: invoiceDate, customer_n: customerName, ph_no: phone, salesman: salesmanName },
           items,

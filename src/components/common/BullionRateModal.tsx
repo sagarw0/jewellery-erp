@@ -22,17 +22,22 @@ import { BullionRateData, bullionRatesService, calculateAllKaratRates } from '..
 import { formatCurrency } from '../../utils/calculations';
 import { useTheme } from '../../context/ThemeContext';
 import { WhatsAppShareModal } from './WhatsAppShareModal';
+import { resolveActiveTenantProfile } from '../../utils/tenantEngine';
 
 interface BullionRateModalProps {
   isOpen: boolean;
   onClose: () => void;
   onApplyRates: (gold24k: number, gold22k: number, silver: number) => void;
+  companyName?: string;
+  addressLine?: string;
 }
 
 export const BullionRateModal: React.FC<BullionRateModalProps> = ({
   isOpen,
   onClose,
   onApplyRates,
+  companyName,
+  addressLine,
 }) => {
   const { currentTheme, isDark } = useTheme();
   const [rates, setRates] = useState<BullionRateData>(bullionRatesService.getRates());
@@ -105,7 +110,10 @@ export const BullionRateModal: React.FC<BullionRateModalProps> = ({
     year: 'numeric',
   });
 
-  const rateCardMessage = `✨ *SWARNA JEWELLERS & BULLION* ✨\n📅 *Daily Bullion Rate Card • ${todayDate}*\n━━━━━━━━━━━━━━━━━━━━\n🥇 *GOLD RATES:*\n• 24K Pure (999): ₹${rates.gold24k.toLocaleString('en-IN')}/gm (₹${rates.gold24kTola.toLocaleString('en-IN')}/10g)\n• 22K Hallmark (916): ₹${rates.gold22k.toLocaleString('en-IN')}/gm (₹${rates.gold22kTola.toLocaleString('en-IN')}/10g)\n• 18K Diamond (750): ₹${rates.gold18k.toLocaleString('en-IN')}/gm\n• 14K Studded (585): ₹${rates.gold14k.toLocaleString('en-IN')}/gm\n\n🥈 *SILVER RATES:*\n• Fine Silver (999): ₹${rates.silver999.toLocaleString('en-IN')}/gm (₹${rates.silverKg.toLocaleString('en-IN')}/Kg)\n• Sterling Silver (925): ₹${rates.silver925.toLocaleString('en-IN')}/gm\n━━━━━━━━━━━━━━━━━━━━\n📌 _Rates subject to market fluctuation. Hallmark 100% Guaranteed._\n📍 Shop 14-18, Zaveri Bazaar, Mumbai • 📞 022-23456789`;
+  const tenantProfile = resolveActiveTenantProfile();
+  const displayCompany = (companyName || tenantProfile.company_name || 'Swarna ERP').toUpperCase();
+  const displayLocation = addressLine || tenantProfile.headquarters || 'Main Showroom';
+  const rateCardMessage = `✨ *${displayCompany} & BULLION* ✨\n📅 *Daily Bullion Rate Card • ${todayDate}*\n━━━━━━━━━━━━━━━━━━━━\n🥇 *GOLD RATES:*\n• 24K Pure (999): ₹${rates.gold24k.toLocaleString('en-IN')}/gm (₹${rates.gold24kTola.toLocaleString('en-IN')}/10g)\n• 22K Hallmark (916): ₹${rates.gold22k.toLocaleString('en-IN')}/gm (₹${rates.gold22kTola.toLocaleString('en-IN')}/10g)\n• 18K Diamond (750): ₹${rates.gold18k.toLocaleString('en-IN')}/gm\n• 14K Studded (585): ₹${rates.gold14k.toLocaleString('en-IN')}/gm\n\n🥈 *SILVER RATES:*\n• Fine Silver (999): ₹${rates.silver999.toLocaleString('en-IN')}/gm (₹${rates.silverKg.toLocaleString('en-IN')}/Kg)\n• Sterling Silver (925): ₹${rates.silver925.toLocaleString('en-IN')}/gm\n━━━━━━━━━━━━━━━━━━━━\n📌 _Rates subject to market fluctuation. Hallmark 100% Guaranteed._\n📍 ${displayLocation}`;
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/70 backdrop-blur-md animate-in fade-in duration-200">

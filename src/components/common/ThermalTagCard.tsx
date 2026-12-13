@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { Printer, Tag, CheckCircle2, Sparkles, CheckSquare, Square, X, Layers } from 'lucide-react';
 import { useTheme } from '../../context/ThemeContext';
 import { formatWeight } from '../../utils/calculations';
+import { resolveActiveTenantProfile } from '../../utils/tenantEngine';
 
 export interface ThermalTagRecord {
   id: string;
@@ -60,9 +61,19 @@ export const BarcodeSvg: React.FC<{ value: string; width?: number; height?: numb
 interface ThermalLabelMarkupProps {
   tag: ThermalTagRecord;
   labelStyle: 'dumbbell' | 'sticker';
+  companyName?: string;
+  huidLicense?: string;
 }
 
-export const ThermalLabelMarkup: React.FC<ThermalLabelMarkupProps> = ({ tag, labelStyle }) => {
+export const ThermalLabelMarkup: React.FC<ThermalLabelMarkupProps> = ({
+  tag,
+  labelStyle,
+  companyName,
+  huidLicense,
+}) => {
+  const activeProfile = resolveActiveTenantProfile();
+  const brandTitle = (companyName || activeProfile.company_name || 'Swarna ERP').toUpperCase();
+  const brandSubtitle = huidLicense || activeProfile.huid_license || 'HM-916 • BIS HALLMARKED';
   if (labelStyle === 'dumbbell') {
     return (
       <div className="flex items-center select-all">
@@ -71,11 +82,11 @@ export const ThermalLabelMarkup: React.FC<ThermalLabelMarkupProps> = ({ tag, lab
           className="w-[155px] rounded-l-lg border border-slate-300 px-2.5 py-2 shadow-sm flex flex-col items-center justify-between"
         >
           <div className="w-full text-center border-b border-slate-200 pb-0.5 mb-1">
-            <span style={{ color: '#97144d' }} className="font-bold text-[10px] tracking-wide block font-serif">
-              AKSHAY JEWELLERS
+            <span style={{ color: '#97144d' }} className="font-bold text-[10px] tracking-wide block font-serif truncate">
+              {brandTitle}
             </span>
-            <span style={{ color: '#64748b' }} className="text-[8px] font-mono">
-              HM-916 • BIS HALLMARKED
+            <span style={{ color: '#64748b' }} className="text-[8px] font-mono block truncate">
+              {brandSubtitle}
             </span>
           </div>
           <BarcodeSvg value={tag.tagNo} width={132} height={28} />
@@ -125,11 +136,11 @@ export const ThermalLabelMarkup: React.FC<ThermalLabelMarkupProps> = ({ tag, lab
       className="w-[260px] rounded-xl border border-slate-300 p-2.5 shadow-sm"
     >
       <div className="text-center pb-1 border-b border-slate-200">
-        <span style={{ color: '#97144d' }} className="font-bold text-xs block font-serif">
-          AKSHAY JEWELLERS
+        <span style={{ color: '#97144d' }} className="font-bold text-xs block font-serif truncate">
+          {brandTitle}
         </span>
-        <span style={{ color: '#64748b' }} className="text-[9px] font-mono">
-          HM-916 • BIS HALLMARKED
+        <span style={{ color: '#64748b' }} className="text-[9px] font-mono block truncate">
+          {brandSubtitle}
         </span>
       </div>
       <div className="py-1.5 flex flex-col items-center">
@@ -162,6 +173,8 @@ interface BulkBarcodePrintSheetModalProps {
   tags: ThermalTagRecord[];
   initialStyle?: 'dumbbell' | 'sticker';
   onAfterPrint?: (printedTagNos: string[]) => void;
+  companyName?: string;
+  huidLicense?: string;
 }
 
 export const BulkBarcodePrintSheetModal: React.FC<BulkBarcodePrintSheetModalProps> = ({
@@ -170,6 +183,8 @@ export const BulkBarcodePrintSheetModal: React.FC<BulkBarcodePrintSheetModalProp
   tags,
   initialStyle = 'dumbbell',
   onAfterPrint,
+  companyName,
+  huidLicense,
 }) => {
   const { isDark } = useTheme();
   const [labelStyle, setLabelStyle] = useState<'dumbbell' | 'sticker'>(initialStyle);
@@ -277,7 +292,12 @@ export const BulkBarcodePrintSheetModal: React.FC<BulkBarcodePrintSheetModalProp
                 <span>{item.tagNo}</span>
                 <span>{item.purity}% • {formatWeight(item.netWt)}</span>
               </div>
-              <ThermalLabelMarkup tag={item} labelStyle={labelStyle} />
+              <ThermalLabelMarkup
+                tag={item}
+                labelStyle={labelStyle}
+                companyName={companyName}
+                huidLicense={huidLicense}
+              />
             </div>
           ))}
         </div>
@@ -325,6 +345,8 @@ interface ThermalTagPreviewPanelProps {
   listTitle?: string;
   compact?: boolean;
   onBulkPrinted?: (tagNos: string[]) => void;
+  companyName?: string;
+  huidLicense?: string;
 }
 
 export const ThermalTagPreviewPanel: React.FC<ThermalTagPreviewPanelProps> = ({
@@ -335,6 +357,8 @@ export const ThermalTagPreviewPanel: React.FC<ThermalTagPreviewPanelProps> = ({
   listTitle = 'Existing Tags',
   compact = false,
   onBulkPrinted,
+  companyName,
+  huidLicense,
 }) => {
   const { isDark } = useTheme();
   const [internalSelectedId, setInternalSelectedId] = useState<string>(tags[0]?.id || '');
@@ -429,7 +453,12 @@ export const ThermalTagPreviewPanel: React.FC<ThermalTagPreviewPanelProps> = ({
 
         {/* Physical White Thermal Paper Mockup + Optional Ornament Image */}
         <div className="flex flex-wrap items-center justify-center gap-3 py-1">
-          <ThermalLabelMarkup tag={activeTag} labelStyle={labelStyle} />
+          <ThermalLabelMarkup
+            tag={activeTag}
+            labelStyle={labelStyle}
+            companyName={companyName}
+            huidLicense={huidLicense}
+          />
           {activeTag.imageUrl && (
             <div className="w-16 h-16 rounded-lg overflow-hidden border border-slate-300 shadow-xs bg-white shrink-0">
               <img src={activeTag.imageUrl} alt={activeTag.tagNo} className="w-full h-full object-cover" />
@@ -571,6 +600,8 @@ export const ThermalTagPreviewPanel: React.FC<ThermalTagPreviewPanelProps> = ({
         tags={selectedBulkTags}
         initialStyle={labelStyle}
         onAfterPrint={onBulkPrinted}
+        companyName={companyName}
+        huidLicense={huidLicense}
       />
     </div>
   );

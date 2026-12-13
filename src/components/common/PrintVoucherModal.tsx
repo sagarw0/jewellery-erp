@@ -1,6 +1,7 @@
 import React from 'react';
 import { Printer, X, Download, ShieldCheck, QrCode } from 'lucide-react';
 import { formatCurrency, formatWeight } from '../../utils/calculations';
+import { resolveActiveTenantProfile } from '../../utils/tenantEngine';
 
 interface PrintVoucherModalProps {
   isOpen: boolean;
@@ -12,6 +13,10 @@ interface PrintVoucherModalProps {
   date?: string;
   partyName?: string;
   amount?: number;
+  companyName?: string;
+  address?: string;
+  gstin?: string;
+  huidLicense?: string;
 }
 
 export const PrintVoucherModal: React.FC<PrintVoucherModalProps> = ({
@@ -24,8 +29,18 @@ export const PrintVoucherModal: React.FC<PrintVoucherModalProps> = ({
   date,
   partyName,
   amount,
+  companyName,
+  address,
+  gstin,
+  huidLicense,
 }) => {
   if (!isOpen) return null;
+
+  const tenantProfile = resolveActiveTenantProfile();
+  const displayCompany = (companyName || tenantProfile.company_name || 'Swarna Jewellers ERP').trim();
+  const displayAddress = address || tenantProfile.headquarters || 'Main Showroom';
+  const displayGstin = gstin || '27AAACS1234F1Z8';
+  const displayHuid = huidLicense || tenantProfile.huid_license || 'HM-916';
 
   const handlePrint = () => {
     window.print();
@@ -61,13 +76,13 @@ export const PrintVoucherModal: React.FC<PrintVoucherModalProps> = ({
           <div className="border-b-2 border-slate-900 pb-3 flex justify-between items-start">
             <div>
               <h2 className="text-xl font-bold tracking-wide uppercase text-blue-950">
-                SWARNA JEWELLERS & BULLION MART
+                {displayCompany.toUpperCase()}
               </h2>
               <p className="text-[11px] text-slate-600">
-                14-18, Zaveri Bazaar Bullion Tower, Kalbadevi Road, Mumbai - 400002
+                {displayAddress}
               </p>
               <p className="text-[11px] text-slate-600 font-mono">
-                GSTIN: <strong>27AAACS1234F1Z8</strong> | BIS Hallmark License: <strong>HM-916-MH-4421</strong>
+                GSTIN: <strong>{displayGstin}</strong> | BIS Hallmark License: <strong>{displayHuid}</strong>
               </p>
             </div>
             <div className="text-right">
@@ -159,7 +174,7 @@ export const PrintVoucherModal: React.FC<PrintVoucherModalProps> = ({
               Customer Signature
             </div>
             <div className="border-t border-slate-300 pt-1 text-center font-semibold text-slate-900">
-              For SWARNA JEWELLERS (Authorized Signatory)
+              For {displayCompany.toUpperCase()} (Authorized Signatory)
             </div>
           </div>
         </div>

@@ -6,6 +6,7 @@ import {
   VendorOrderRecord,
 } from '../types/erp';
 import { formatCurrency, formatWeight } from './calculations';
+import { resolveActiveTenantProfile } from './tenantEngine';
 
 /** Extract normalized 10-digit Indian mobile number from any formatted phone string */
 export function normalizeMobile10(phone?: string): string {
@@ -89,11 +90,12 @@ export function buildPartnerPortalLink({
 export function buildVendorPoWhatsAppMessage(
   po: VendorOrderRecord,
   portalLink: string,
-  companyName = 'Akshay Jewellers'
+  companyName?: string
 ): string {
+  const brand = (companyName || resolveActiveTenantProfile().company_name || 'Jewellery ERP').trim();
   const branchLine = po.branch_name ? `Showroom Branch: ${po.branch_name}${po.branch_gstin ? ` (GSTIN: ${po.branch_gstin})` : ''}\n` : '';
   return (
-    `*${companyName.toUpperCase()} — PURCHASE ORDER (${po.po_no})*\n` +
+    `*${brand.toUpperCase()} — PURCHASE ORDER (${po.po_no})*\n` +
     branchLine +
     `Vendor: ${po.vendor_name} (${po.vendor_code})\n` +
     `Item: ${po.item_name} (${po.category} • ${po.purity}%)\n` +
@@ -112,10 +114,11 @@ export function buildVendorPoWhatsAppUrl(
   whatsappNumber: string,
   po: VendorOrderRecord,
   portalLink: string,
-  companyName = 'Akshay Jewellers'
+  companyName?: string
 ): string {
+  const brand = (companyName || resolveActiveTenantProfile().company_name || 'Jewellery ERP').trim();
   const waDigits = formatWhatsAppDigits(whatsappNumber || po.vendor_phone);
-  const text = buildVendorPoWhatsAppMessage(po, portalLink, companyName);
+  const text = buildVendorPoWhatsAppMessage(po, portalLink, brand);
   return `https://wa.me/${waDigits}?text=${encodeURIComponent(text)}`;
 }
 
@@ -123,8 +126,10 @@ export function buildVendorPoWhatsAppUrl(
 export function buildKaragirOrderWhatsAppMessage(
   order: NewOrderBookingRecord,
   assignment: KaragirAssignment,
-  portalLink: string
+  portalLink: string,
+  companyName?: string
 ): string {
+  const brand = (companyName || resolveActiveTenantProfile().company_name || 'Jewellery ERP').trim();
   const itemsSummary = order.items
     .map(
       (it, idx) =>
@@ -132,7 +137,7 @@ export function buildKaragirOrderWhatsAppMessage(
     )
     .join('\n');
   return (
-    `*AKSHAY JEWELLERS — WORK ORDER (${assignment.voucher_no})*\n` +
+    `*${brand.toUpperCase()} — WORK ORDER (${assignment.voucher_no})*\n` +
     `Order: ${order.order_no} (${order.header.customer_n})\n` +
     `Karagir: ${assignment.karagir_name}\n` +
     `${itemsSummary}\n` +
@@ -151,10 +156,12 @@ export function buildKaragirOrderWhatsAppUrl(
   whatsappNumber: string,
   order: NewOrderBookingRecord,
   assignment: KaragirAssignment,
-  portalLink: string
+  portalLink: string,
+  companyName?: string
 ): string {
+  const brand = (companyName || resolveActiveTenantProfile().company_name || 'Jewellery ERP').trim();
   const waDigits = formatWhatsAppDigits(whatsappNumber || assignment.karagir_phone);
-  const text = buildKaragirOrderWhatsAppMessage(order, assignment, portalLink);
+  const text = buildKaragirOrderWhatsAppMessage(order, assignment, portalLink, brand);
   return `https://wa.me/${waDigits}?text=${encodeURIComponent(text)}`;
 }
 

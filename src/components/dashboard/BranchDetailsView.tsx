@@ -1308,7 +1308,7 @@ export const BranchDetailsView: React.FC<BranchDetailsViewProps> = ({
                       type="email"
                       value={editingBranch.email || ''}
                       onChange={(e) => setEditingBranch({ ...editingBranch, email: e.target.value })}
-                      placeholder="nashik@akshayjewellers.in"
+                      placeholder="branch@yourjewellery.in"
                       className={`w-full px-3 py-1.5 rounded-lg border outline-hidden ${
                         isDark ? 'bg-slate-900 border-white/20 text-white' : 'bg-white border-slate-300'
                       }`}

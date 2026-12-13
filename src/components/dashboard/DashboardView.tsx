@@ -12,6 +12,7 @@ import {
   NavSection,
 } from '../../types/erp';
 import { INITIAL_BRANCHES, getBranchDisplayName } from '../../utils/branchEngine';
+import { resolveActiveTenantProfile } from '../../utils/tenantEngine';
 
 interface DashboardViewProps {
   onQuickAction?: (actionId: string) => void;
@@ -34,19 +35,40 @@ interface DashboardViewProps {
   onOpenAiAssistant?: () => void;
   onLogout?: () => void;
   onSelectSection?: (section: NavSection, subView?: string) => void;
+  companyName?: string;
+  headquarters?: string;
+  huidLicense?: string;
+  isDemoTenant?: boolean;
 }
 
 export const DashboardView: React.FC<DashboardViewProps> = ({
   gold24kRate,
   gold22kRate,
   silverRate,
+  currentUser,
   branches = INITIAL_BRANCHES,
   selectedBranch = 'all',
   onSelectBranch,
   onOpenBullionRates,
   onSelectSection,
+  companyName,
+  headquarters,
+  huidLicense,
+  isDemoTenant,
 }) => {
   const { isDark } = useTheme();
+  const activeTenantProfile = resolveActiveTenantProfile();
+  const displayCompanyName = (companyName || currentUser?.companyName || activeTenantProfile.company_name || 'Swarna ERP').trim();
+  const effectiveIsDemo = typeof isDemoTenant === 'boolean' ? isDemoTenant : Boolean(activeTenantProfile.is_demo);
+  const activeBranchObj =
+    selectedBranch !== 'all'
+      ? branches.find((b) => String(b.id) === String(selectedBranch)) || branches[0]
+      : branches[0];
+  const displayLocation =
+    selectedBranch !== 'all' && activeBranchObj?.name
+      ? `${activeBranchObj.name}${activeBranchObj.city ? ` • ${activeBranchObj.city}` : ''}`
+      : headquarters || activeTenantProfile.headquarters || activeBranchObj?.city || 'Flagship Showroom';
+  const displayHuid = huidLicense || activeBranchObj?.license || activeTenantProfile.huid_license || 'BIS 916';
   return (
     <div
       className={`relative w-full flex-1 flex flex-col items-center justify-center py-8 px-4 text-center select-none overflow-hidden rounded-2xl animate-in fade-in zoom-in-95 duration-200 ${
@@ -68,12 +90,13 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         <div className="absolute -inset-2 rounded-full bg-gradient-to-r from-fuchsia-500 via-pink-500 to-rose-500 opacity-25 blur-lg pointer-events-none" />
       </div>
 
-      {/* AKSHAY JEWELLERS - Refined, Professional Size in Rich Magenta */}
+      {/* Active Tenant Brand Heading - Dynamic per Registered Store */}
       <h1
+        data-testid="dashboard-company-name"
         style={{ color: '#d946ef' }}
         className="relative z-10 text-3xl sm:text-4xl md:text-5xl font-black font-serif tracking-[0.14em] uppercase leading-tight bg-gradient-to-r from-[#97144d] via-[#d946ef] to-[#c2185b] bg-clip-text text-transparent drop-shadow-xs"
       >
-        AKSHAY JEWELLERS
+        {displayCompanyName}
       </h1>
 
       {/* Decorative Subtle Accent */}
@@ -97,7 +120,9 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             isDark ? 'text-slate-400' : 'text-slate-500'
           }`}
         >
-          Zaveri Bazaar Flagship Showroom • Estd 1994 • Enterprise ERP
+          {effectiveIsDemo && selectedBranch === 'all'
+            ? `${displayLocation} • Estd 1994 • Enterprise ERP`
+            : `${displayLocation} • ${displayHuid} • Enterprise ERP`}
         </p>
       </div>
 

@@ -187,6 +187,13 @@ export function App() {
   });
   const [showTenantOnboarding, setShowTenantOnboarding] = useState(false);
 
+  // Sync browser tab title dynamically to active buyer jewellery store
+  useEffect(() => {
+    if (typeof document !== 'undefined' && activeTenant?.company_name) {
+      document.title = `${activeTenant.company_name} — Jewellery ERP`;
+    }
+  }, [activeTenant?.company_name]);
+
   // Staff Users & RBAC Management State (Persisted in Tenant-Scoped LocalDB)
   const [staffUsers, setStaffUsers] = useState<ManagedUser[]>(() => db.staffUsers.getAll());
   const [showUserRoleModal, setShowUserRoleModal] = useState(false);
@@ -292,32 +299,32 @@ export function App() {
       'erp_vendor_orders',
       activeTenant.is_demo
         ? [
-            {
-              id: 'po-init-1',
-              tenant_id: DEFAULT_TENANT_ID,
-              branch_id: 'mumbai',
-              branch_name: 'Mumbai Flagship (Zaveri)',
-              po_no: 'PO-26-001',
-              po_date: '2026-11-25',
-              expected_date: '2026-12-05',
-              vendor_id: INITIAL_VENDORS[0]?.id || 'ven-1',
-              vendor_code: INITIAL_VENDORS[0]?.vendor_code || 'SUP-101',
-              vendor_name: INITIAL_VENDORS[0]?.vendor_name || 'MMTC-PAMP India Bullion Ltd',
-              vendor_phone: INITIAL_VENDORS[0]?.phone,
-              vendor_state: INITIAL_VENDORS[0]?.state || 'Maharashtra (27)',
-              vendor_gstin: INITIAL_VENDORS[0]?.gstin,
-              item_name: '22K Temple Antique Choker Set',
-              category: 'Gold',
-              qty: 1,
-              gross_wt: 42.5,
-              purity: 91.6,
-              expected_rate: 10736,
-              estimated_amount: 456280,
-              status: 'Assigned to Vendor',
-              raised_by: 'Shop',
-              created_at: new Date().toISOString(),
-            },
-          ]
+          {
+            id: 'po-init-1',
+            tenant_id: DEFAULT_TENANT_ID,
+            branch_id: 'mumbai',
+            branch_name: 'Mumbai Flagship (Zaveri)',
+            po_no: 'PO-26-001',
+            po_date: '2026-11-25',
+            expected_date: '2026-12-05',
+            vendor_id: INITIAL_VENDORS[0]?.id || 'ven-1',
+            vendor_code: INITIAL_VENDORS[0]?.vendor_code || 'SUP-101',
+            vendor_name: INITIAL_VENDORS[0]?.vendor_name || 'MMTC-PAMP India Bullion Ltd',
+            vendor_phone: INITIAL_VENDORS[0]?.phone,
+            vendor_state: INITIAL_VENDORS[0]?.state || 'Maharashtra (27)',
+            vendor_gstin: INITIAL_VENDORS[0]?.gstin,
+            item_name: '22K Temple Antique Choker Set',
+            category: 'Gold',
+            qty: 1,
+            gross_wt: 42.5,
+            purity: 91.6,
+            expected_rate: 10736,
+            estimated_amount: 456280,
+            status: 'Assigned to Vendor',
+            raised_by: 'Shop',
+            created_at: new Date().toISOString(),
+          },
+        ]
         : []
     )
   );
@@ -729,12 +736,12 @@ export function App() {
 
         const matchedLocally = requestedSlug
           ? localTenants.find(
-              (t) =>
-                t.slug.toLowerCase() === requestedSlug ||
-                t.shop_code.toLowerCase() === requestedSlug ||
-                t.id === requestedSlug ||
-                (t.custom_domain && t.custom_domain.split('.')[0].toLowerCase() === requestedSlug)
-            )
+            (t) =>
+              t.slug.toLowerCase() === requestedSlug ||
+              t.shop_code.toLowerCase() === requestedSlug ||
+              t.id === requestedSlug ||
+              (t.custom_domain && t.custom_domain.split('.')[0].toLowerCase() === requestedSlug)
+          )
           : undefined;
 
         const hydrateAndActivateRemoteTenant = async (remote: TenantConfig): Promise<'switched'> => {
@@ -871,7 +878,7 @@ export function App() {
                   ? loadTenantSequences(activeTenant.id)
                   : buildDefaultBranchSequences(activeTenant.id, branches),
             })
-            .catch(() => {});
+            .catch(() => { });
         }
         if (cStaff && cStaff.length > 0) {
           setStaffUsers((prev) => {
@@ -1208,9 +1215,9 @@ export function App() {
   const handleQuickAction = (actionId: string) => {
     const isBranchLocked = Boolean(
       currentUser &&
-        (currentUser.role === 'Cashier' || currentUser.role === 'Karagir' || currentUser.role === 'Vendor') &&
-        currentUser.branchId &&
-        currentUser.branchId !== 'all'
+      (currentUser.role === 'Cashier' || currentUser.role === 'Karagir' || currentUser.role === 'Vendor') &&
+      currentUser.branchId &&
+      currentUser.branchId !== 'all'
     );
     switch (actionId) {
       case 'item_creation':
@@ -2342,10 +2349,10 @@ export function App() {
       ) ||
       (activeTenant.is_demo
         ? INITIAL_VENDORS.find(
-            (v) =>
-              v.id === currentUser.partnerId ||
-              (currentUser.phone && normalizeMobile10(v.phone) === normalizeMobile10(currentUser.phone))
-          )
+          (v) =>
+            v.id === currentUser.partnerId ||
+            (currentUser.phone && normalizeMobile10(v.phone) === normalizeMobile10(currentUser.phone))
+        )
         : undefined);
 
     const matchedKaragir =
@@ -2357,10 +2364,10 @@ export function App() {
       ) ||
       (activeTenant.is_demo
         ? INITIAL_KARAGIRS.find(
-            (k) =>
-              k.id === currentUser.partnerId ||
-              (currentUser.phone && normalizeMobile10(k.phone) === normalizeMobile10(currentUser.phone))
-          )
+          (k) =>
+            k.id === currentUser.partnerId ||
+            (currentUser.phone && normalizeMobile10(k.phone) === normalizeMobile10(currentUser.phone))
+        )
         : undefined);
 
     return (
@@ -2462,9 +2469,9 @@ export function App() {
         onSelectBranch={(b) => {
           const isBranchLocked = Boolean(
             currentUser &&
-              (currentUser.role === 'Cashier' || currentUser.role === 'Karagir' || currentUser.role === 'Vendor') &&
-              currentUser.branchId &&
-              currentUser.branchId !== 'all'
+            (currentUser.role === 'Cashier' || currentUser.role === 'Karagir' || currentUser.role === 'Vendor') &&
+            currentUser.branchId &&
+            currentUser.branchId !== 'all'
           );
           if (isBranchLocked) return;
           setSelectedBranch(b);
@@ -2540,14 +2547,18 @@ export function App() {
               onSelectBranch={(b) => {
                 const isBranchLocked = Boolean(
                   currentUser &&
-                    (currentUser.role === 'Cashier' || currentUser.role === 'Karagir' || currentUser.role === 'Vendor') &&
-                    currentUser.branchId &&
-                    currentUser.branchId !== 'all'
+                  (currentUser.role === 'Cashier' || currentUser.role === 'Karagir' || currentUser.role === 'Vendor') &&
+                  currentUser.branchId &&
+                  currentUser.branchId !== 'all'
                 );
                 if (isBranchLocked) return;
                 setSelectedBranch(b);
               }}
               onOpenBullionRates={() => setShowBullionRates(true)}
+              companyName={activeTenant.company_name}
+              headquarters={activeTenant.headquarters}
+              huidLicense={activeTenant.huid_license}
+              isDemoTenant={activeTenant.is_demo}
               onSelectSection={(sec) => {
                 if (canAccessSection(sec)) setCurrentSection(sec);
               }}
@@ -2670,6 +2681,8 @@ export function App() {
                 onClose={() => setMasterSubView(null)}
                 goldRate={gold24kRate}
                 branchLabel={selectedBranchLabel}
+                companyName={activeTenant.company_name}
+                huidLicense={activeTenant.huid_license}
               />
             )}
             {masterSubView === 'barcode' && (
@@ -2691,6 +2704,8 @@ export function App() {
                   onSaveBarcodeBatch={handleSaveBarcodeBatch}
                   onUpdateStockItemImage={handleUpdateStockItemImage}
                   onNavigateToSingleBarcode={() => setMasterSubView('item_creation')}
+                  companyName={activeTenant.company_name}
+                  huidLicense={activeTenant.huid_license}
                 />
               </FocusedInputPopup>
             )}
@@ -2727,6 +2742,7 @@ export function App() {
                   branches={branches}
                   activeBranchId={selectedBranch}
                   tenantId={activeTenant.id}
+                  companyName={activeTenant.company_name}
                   onConvertOrderToSale={(ord) => {
                     setPreselectedOrderForSale(ord);
                     setPreselectedCustomerForSale(null);
@@ -2793,6 +2809,10 @@ export function App() {
                   onClose={() => setTransSubView(null)}
                   goldRate={gold24kRate}
                   stockItems={scopedStockItems}
+                  companyName={activeTenant.company_name}
+                  address={branches[0]?.address || activeTenant.headquarters}
+                  gstin={branches[0]?.gstin}
+                  huidLicense={activeTenant.huid_license}
                 />
               </FocusedInputPopup>
             )}
@@ -2821,6 +2841,10 @@ export function App() {
                   branches={branches}
                   activeBranchId={selectedBranch}
                   tenantId={activeTenant.id}
+                  companyName={activeTenant.company_name}
+                  huidLicense={activeTenant.huid_license}
+                  headquarters={branches[0]?.address || activeTenant.headquarters}
+                  gstin={branches[0]?.gstin}
                   existingInvoiceNos={salesInvoices.map((s) => s.invoice_no)}
                 />
               </FocusedInputPopup>
@@ -2859,6 +2883,7 @@ export function App() {
                 branchFilterLabel={bookDisplayFilter?.branchLabel}
                 onClearBranchFilter={() => setBookDisplayFilter(null)}
                 branchLabel={selectedBranchLabel}
+                companyName={activeTenant.company_name}
                 onClose={() => {
                   setBookDisplayFilter(null);
                   setAccSubView(null);
@@ -3068,25 +3093,23 @@ export function App() {
         <div className="flex items-center space-x-3">
           <span
             data-testid="cloud-status-badge"
-            className={`flex items-center space-x-1.5 font-medium ${
-              cloudStatus.connected
-                ? isDark ? 'text-[#34D399]' : 'text-emerald-700'
-                : isDark ? 'text-amber-400' : 'text-amber-700'
-            }`}
+            className={`flex items-center space-x-1.5 font-medium ${cloudStatus.connected
+              ? isDark ? 'text-[#34D399]' : 'text-emerald-700'
+              : isDark ? 'text-amber-400' : 'text-amber-700'
+              }`}
           >
             <span
-              className={`w-2 h-2 rounded-full inline-block ${
-                cloudStatus.connected
-                  ? isDark ? 'bg-[#34D399]' : 'bg-emerald-500'
-                  : 'bg-amber-500'
-              }`}
+              className={`w-2 h-2 rounded-full inline-block ${cloudStatus.connected
+                ? isDark ? 'bg-[#34D399]' : 'bg-emerald-500'
+                : 'bg-amber-500'
+                }`}
             ></span>
             <span>
               {cloudStatus.connected
                 ? 'Cloud Database: Connected (fbmbvnvnfypkkrpslnag.supabase.co)'
                 : cloudStatus.checked
-                ? 'Cloud Database: Offline (Local DB Active)'
-                : 'Cloud Database: Checking...'}
+                  ? 'Cloud Database: Offline (Local DB Active)'
+                  : 'Cloud Database: Checking...'}
             </span>
           </span>
           <span className={isDark ? 'text-[#23282D]' : 'text-slate-300'}>|</span>
@@ -3168,6 +3191,8 @@ export function App() {
           gold24kRate,
           gold22kRate,
           silverRate,
+          companyName: activeTenant.company_name,
+          tenantHeadquarters: activeTenant.headquarters,
           branchName: currentUser.branch,
           userBranchId: currentUser.branchId,
           userName: currentUser.name,

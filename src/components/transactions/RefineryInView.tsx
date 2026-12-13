@@ -30,6 +30,10 @@ interface RefineryInViewProps {
   onClose: () => void;
   goldRate: number;
   stockItems?: StockItem[];
+  companyName?: string;
+  address?: string;
+  gstin?: string;
+  huidLicense?: string;
 }
 
 export const RefineryInView: React.FC<RefineryInViewProps> = ({
@@ -37,6 +41,10 @@ export const RefineryInView: React.FC<RefineryInViewProps> = ({
   onClose,
   goldRate,
   stockItems = [],
+  companyName,
+  address,
+  gstin,
+  huidLicense,
 }) => {
   const { isDark } = useTheme();
   const [showPrint, setShowPrint] = useState(false);
@@ -533,6 +541,10 @@ export const RefineryInView: React.FC<RefineryInViewProps> = ({
         isOpen={showPrint}
         onClose={() => setShowPrint(false)}
         voucherType="Refinery"
+        companyName={companyName}
+        address={address}
+        gstin={gstin}
+        huidLicense={huidLicense}
         data={{ header, items, calculation }}
       />
     </div>

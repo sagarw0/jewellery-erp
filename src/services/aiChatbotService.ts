@@ -31,6 +31,7 @@ import {
 } from '../utils/goldSchemeEngine';
 import { localDb } from './localDatabaseService';
 import { buildPartnerPortalLink } from '../utils/partnerLinks';
+import { resolveActiveTenantProfile } from '../utils/tenantEngine';
 
 export type ChatLanguage = 'auto' | 'en' | 'mr' | 'hi';
 
@@ -289,6 +290,8 @@ export interface ErpContext {
   gold24kRate: number;
   gold22kRate: number;
   silverRate: number;
+  companyName?: string;
+  tenantHeadquarters?: string;
   branchName?: string;
   userBranchId?: BranchId;
   userName?: string;
@@ -1844,9 +1847,10 @@ export class AiChatbotEngine {
       (text.includes('sale') || text.includes('mandatory') || text.includes('detail') || text.includes('ornament') || text.includes('bill') || text.includes('विक्री') || text.includes('तपशील') || text.includes('दागिने') || text.includes('ऑर्डर') || text.includes('योजना'));
 
     if (isAskingForTemplate && !text.includes('gross wt') && !text.includes('net wt') && !text.includes('customer:')) {
+      const activeBrand = (this.context.companyName || resolveActiveTenantProfile().company_name || 'Swarna ERP').toUpperCase();
       const resp = lang === 'mr'
-        ? `### 📲 दागिने विक्रीसाठी व्हॉट्सअॅप मेसेज अनिवार्य तपशील (WhatsApp Sale Format)\n\nखालील फॉरमॅट कॉपी करून ग्राहक किंवा स्टाफ चॅटमध्ये पाठवू शकतात. सिस्टम त्वरित सर्व कर व मजुरीसह **ग्राहकाने भरायची एकूण रक्कम** काढेल व **[✅ विक्री निश्चित करा]** बटण देईल:\n\n\`\`\`text
-*✨ SWARNA JEWELLERS - QUICK SALE ORDER ✨*
+        ? `### 📊 दागिने विक्रीसाठी व्हॉट्सअॅप मेसेज अनिवार्य तपशील (WhatsApp Sale Format)\n\nखालील फॉरमॅट कॉपी करून ग्राहक किंवा स्टाफ चॅटमध्ये पाठवू शकतात. सिस्टम त्वरित सर्व कर व मजुरीसह **ग्राहकाने भरायची एकूण रक्कम** काढेल व **[✅ विक्री निश्चित करा]** बटण देईल:\n\n\`\`\`text
+*✨ ${activeBrand} - QUICK SALE ORDER ✨*
 Item: 22K Gold Peacock Necklace
 Gross Wt: 32.500g
 Net Wt: 31.300g
@@ -1861,7 +1865,7 @@ Discount: 1000
 \`\`\`\n\n📌 **इतर स्क्रीनसाठी देखील फॉरमॅट उपलब्ध आहेत:**\n- 📋 **कस्टम ऑर्डर बुकिंग** (Custom Order Booking)\n- 🔥 **जुने सोने (URD) खरेदी** (Old Gold URD Cash Payout)\n- 🪙 **सुवर्ण निधी भिशी हप्ता** (Gold Scheme Installment)\n- ⚖️ **कारागीर माल चालान** (Karagir Job Challan)\n- 👥 **ग्राहक उधारी पावती** (Customer Payment Receipt)`
         : lang === 'hi'
         ? `### 📲 आभूषण बिक्री के लिए व्हाट्सएप अनिवार्य विवरण प्रारूप (WhatsApp Sale Format)\n\nनीचे दिया गया प्रारूप कॉपी करके चैट में दर्ज करें। सिस्टम तुरंत ३% जीएसटी और मेकिंग चार्ज जोड़कर **ग्राहक द्वारा भुगतान योग्य राशि** प्रदर्शित करेगा:\n\n\`\`\`text
-*✨ SWARNA JEWELLERS - QUICK SALE ORDER ✨*
+*✨ ${activeBrand} - QUICK SALE ORDER ✨*
 Item: 22K Gold Peacock Necklace
 Gross Wt: 32.500g
 Net Wt: 31.300g
@@ -1875,7 +1879,7 @@ Old Gold: 15000
 Discount: 1000
 \`\`\`\n\n📌 **अन्य स्क्रीन हेतु उपलब्ध प्रारूप:**\n- 📋 कस्टम ऑर्डर बुकिंग\n- 🔥 पुराना सोना (URD) खरीद\n- 🪙 सुवर्ण निधि भिशी जमा\n- ⚖️ कारीगर जॉब वर्क चालान\n- 👥 ग्राहक भुगतान रसीद`
         : `### 📲 WhatsApp Message Format for Mandatory Sale Details\n\nCopy and paste this structured format into the chat. The AI Copilot will instantly compute the live gold value, making charges, 3% GST, deductions, and display the **Total Amount to Pay by Customer** with a 1-click **Confirm & Complete Sale** action:\n\n\`\`\`text
-*✨ SWARNA JEWELLERS - QUICK SALE ORDER ✨*
+*✨ ${activeBrand} - QUICK SALE ORDER ✨*
 Item: 22K Gold Peacock Necklace
 Gross Wt: 32.500g
 Net Wt: 31.300g
@@ -2041,7 +2045,8 @@ Discount: 1000
 
       // 5. Pre-compose WhatsApp Receipt Message
       const todayStr = new Date().toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' });
-      const waMsg = `*✨ SWARNA JEWELLERS - TAX INVOICE RECEIPT ✨*
+      const activeBrandName = (this.context.companyName || resolveActiveTenantProfile().company_name || 'Swarna ERP').trim();
+      const waMsg = `*✨ ${activeBrandName.toUpperCase()} - TAX INVOICE RECEIPT ✨*
 ------------------------------------------------
 📄 *Invoice No:* ${invTempNo}
 📅 *Date:* ${todayStr}
@@ -2061,8 +2066,8 @@ ${oldGoldAmount > 0 ? `🪙 *Old Gold (URD) Adjustment:* -₹${formatCurrency(ol
 💰 *TOTAL AMOUNT TO PAY: ₹${formatCurrency(totalAmountToPay)}*
 💳 *Payment Mode:* ${rawPayment}
 ------------------------------------------------
-🙏 *Thank you for choosing Swarna Jewellers!*
-🏬 Main Market Showroom | 📞 +91 9820556677`;
+🙏 *Thank you for choosing ${activeBrandName}!*
+🏬 ${this.context.branchName || this.context.tenantHeadquarters || 'Main Showroom'}`;
 
       const breakdown: ConfirmationCardBreakdownItem[] = [
         { label: 'Ornament & Purity', value: `${rawItem} (${rawPurity})` },
@@ -2184,7 +2189,8 @@ ${oldGoldAmount > 0 ? `🪙 *Old Gold (URD) Adjustment:* -₹${formatCurrency(ol
       const orderTempNo = `ORD-2026-${Math.floor(100 + Math.random() * 900)}`;
       const cardId = `card-ord-${Date.now()}`;
 
-      const waMsg = `*✨ SWARNA JEWELLERS - CUSTOM ORDER CONFIRMATION ✨*
+      const activeBrandName = (this.context.companyName || resolveActiveTenantProfile().company_name || 'Swarna ERP').trim();
+      const waMsg = `*✨ ${activeBrandName.toUpperCase()} - CUSTOM ORDER CONFIRMATION ✨*
 ------------------------------------------------
 📋 *Order No:* ${orderTempNo}
 👤 *Customer:* ${rawCustomer} | 📱 *Mobile:* ${rawMobile}
@@ -2198,7 +2204,7 @@ ${oldGoldAmount > 0 ? `🪙 *Old Gold (URD) Adjustment:* -₹${formatCurrency(ol
 ⏳ *Balance Due on Delivery:* ₹${formatCurrency(balanceDue)}
 ------------------------------------------------
 🙏 *Your handcrafted order is in production!*
-🏬 Swarna Jewellers Showroom`;
+🏬 ${activeBrandName} Showroom`;
 
       const breakdown: ConfirmationCardBreakdownItem[] = [
         { label: 'Custom Design', value: `${rawItem} (${rawPurity})` },
@@ -2290,7 +2296,8 @@ ${oldGoldAmount > 0 ? `🪙 *Old Gold (URD) Adjustment:* -₹${formatCurrency(ol
       const urdTempNo = `URD-2026-${Math.floor(100 + Math.random() * 900)}`;
       const cardId = `card-urd-${Date.now()}`;
 
-      const waMsg = `*🔥 SWARNA JEWELLERS - OLD GOLD (URD) PURCHASE VOUCHER 🔥*
+      const activeBrandName = (this.context.companyName || resolveActiveTenantProfile().company_name || 'Swarna ERP').trim();
+      const waMsg = `*🔥 ${activeBrandName.toUpperCase()} - OLD GOLD (URD) PURCHASE VOUCHER 🔥*
 ------------------------------------------------
 📄 *Voucher No:* ${urdTempNo}
 👤 *Seller / Customer:* ${rawCustomer} | 📱 *Mobile:* ${rawMobile}
@@ -2304,7 +2311,7 @@ ${oldGoldAmount > 0 ? `🪙 *Old Gold (URD) Adjustment:* -₹${formatCurrency(ol
 💰 *TOTAL CASH PAYOUT TO CUSTOMER: ₹${formatCurrency(cashPayout)}*
 💳 *Payout Settlement:* ${rawMode}
 ------------------------------------------------
-🏬 Swarna Jewellers Metal Purchase Desk`;
+🏬 ${activeBrandName} Metal Purchase Desk`;
 
       const breakdown: ConfirmationCardBreakdownItem[] = [
         { label: 'Old Scrap Description', value: `${rawItem}` },
@@ -2390,7 +2397,8 @@ ${oldGoldAmount > 0 ? `🪙 *Old Gold (URD) Adjustment:* -₹${formatCurrency(ol
       const goldCredited = roundTo(amount / this.context.gold22kRate, 3);
       const cardId = `card-sch-${Date.now()}`;
 
-      const waMsg = `*🪙 SWARNA JEWELLERS - SWARNA NIDHI GOLD SAVINGS RECEIPT 🪙*
+      const activeBrandName = (this.context.companyName || resolveActiveTenantProfile().company_name || 'Swarna ERP').trim();
+      const waMsg = `*🪙 ${activeBrandName.toUpperCase()} - GOLD SAVINGS SCHEME RECEIPT 🪙*
 ------------------------------------------------
 📄 *Receipt No:* SCH-REC-${Math.floor(100 + Math.random() * 900)}
 👤 *Member Name:* ${rawCustomer} (ID: ${rawMember})
@@ -3129,7 +3137,7 @@ ${oldGoldAmount > 0 ? `🪙 *Old Gold (URD) Adjustment:* -₹${formatCurrency(ol
       text.includes('शाखा टर्नओवर') ||
       (text.includes('branch') && text.includes('sale'))
     ) {
-      const branchName = this.context.branchName || 'Main Showroom - Mumbai Zaveri Bazaar';
+      const branchName = this.context.branchName || this.context.branches?.[0]?.name || 'Main Showroom';
       const todayBills = this.context.daybook.filter((e) => e.invoice_type.toLowerCase().includes('sale') || e.invoice_type.toLowerCase().includes('receipt') || e.invoice_type.toLowerCase().includes('invoice'));
       const totalCashIn = this.context.daybook.reduce((s, e) => s + (e.cash_received || 0), 0);
       const totalBankIn = this.context.daybook.reduce((s, e) => s + (e.bank_received || 0), 0);

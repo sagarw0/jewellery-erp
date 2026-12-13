@@ -55,6 +55,8 @@ export interface BarcodeViewProps {
   onSaveBarcodeBatch?: (items: StockItem[], replacedLooseIds?: string[]) => void;
   onUpdateStockItemImage?: (stockIdOrTagNo: string, imageUrl: string | undefined) => void;
   onNavigateToSingleBarcode?: () => void;
+  companyName?: string;
+  huidLicense?: string;
 }
 
 export interface GridColumnConfig {
@@ -231,6 +233,8 @@ export const BarcodeView: React.FC<BarcodeViewProps> = ({
   onSaveBarcodeBatch,
   onUpdateStockItemImage,
   onNavigateToSingleBarcode,
+  companyName,
+  huidLicense,
 }) => {
   const { isDark } = useTheme();
 
@@ -1217,17 +1221,19 @@ export const BarcodeView: React.FC<BarcodeViewProps> = ({
               </p>
             </div>
           ) : (
-            <ThermalTagPreviewPanel
-              tags={thermalTags}
-              selectedTagId={gridRows[activeRowIndex]?.id || thermalTags[0]?.id}
-              onSelectTag={(tag) => {
-                const idx = gridRows.findIndex((r) => r.id === tag.id);
-                if (idx !== -1) setActiveRowIndex(idx);
-              }}
-              title="Thermal Dumbbell Label & Barcode View"
-              listTitle="Batch & Stock Tags"
-              compact={true}
-            />
+              <ThermalTagPreviewPanel
+                tags={thermalTags}
+                selectedTagId={gridRows[activeRowIndex]?.id || thermalTags[0]?.id}
+                onSelectTag={(tag) => {
+                  const idx = gridRows.findIndex((r) => r.id === tag.id);
+                  if (idx !== -1) setActiveRowIndex(idx);
+                }}
+                title="Thermal Dumbbell Label & Barcode View"
+                listTitle="Batch & Stock Tags"
+                compact={true}
+                companyName={companyName}
+                huidLicense={huidLicense}
+              />
           )}
         </div>
       ) : (
@@ -1914,6 +1920,8 @@ export const BarcodeView: React.FC<BarcodeViewProps> = ({
         isOpen={showBulkPrintModal}
         onClose={() => setShowBulkPrintModal(false)}
         tags={thermalTags.filter((t) => selectedPrintRowIds.includes(t.id))}
+        companyName={companyName}
+        huidLicense={huidLicense}
       />
     </div>
   );

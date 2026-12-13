@@ -34,6 +34,7 @@ import { formatCurrency, formatWeight, roundTo } from '../../utils/calculations'
 import { ColumnSettingsModal } from '../common/ColumnSettingsModal';
 import { FieldHelpModal } from '../common/FieldHelpModal';
 import { useTheme } from '../../context/ThemeContext';
+import { resolveActiveTenantProfile } from '../../utils/tenantEngine';
 
 interface BookDisplayViewProps {
   debtors: SundryDebtorRow[];
@@ -53,6 +54,7 @@ interface BookDisplayViewProps {
   branchFilterLabel?: string;
   onClearBranchFilter?: () => void;
   branchLabel?: string;
+  companyName?: string;
   onClose: () => void;
 }
 
@@ -81,8 +83,10 @@ export const BookDisplayView: React.FC<BookDisplayViewProps> = ({
   branchFilterLabel,
   onClearBranchFilter,
   branchLabel = 'All Branches (Consolidated)',
+  companyName,
   onClose,
 }) => {
+  const displayCompany = (companyName || resolveActiveTenantProfile().company_name || 'Swarna ERP').trim();
   const { isDark } = useTheme();
   const [bookType, setBookType] = useState<BookType>(initialBookType || 'Sundry Debtor');
 
@@ -433,7 +437,7 @@ export const BookDisplayView: React.FC<BookDisplayViewProps> = ({
   const handleSendWhatsAppReminder = (debtor: SundryDebtorRow) => {
     const cleanPhone = debtor.phone.replace(/\D/g, '');
     const fullPhone = cleanPhone.length === 10 ? `91${cleanPhone}` : cleanPhone;
-    const msg = `*SWARNA JEWELLERS - ACCOUNT BALANCE STATEMENT*\n\nDear *${debtor.customer_name}*,\n\nFriendly reminder regarding your ledger account (${debtor.code}):\nOutstanding Balance: ${formatCurrency(debtor.balance)}\nPending Fine Gold: ${formatWeight(debtor.pending_wt)}\n\nKindly clear the dues at your earliest convenience via NEFT/UPI or showroom visit.\n\n_Thank you for your valued patronage._`;
+    const msg = `*${displayCompany.toUpperCase()} - ACCOUNT BALANCE STATEMENT*\n\nDear *${debtor.customer_name}*,\n\nFriendly reminder regarding your ledger account (${debtor.code}):\nOutstanding Balance: ${formatCurrency(debtor.balance)}\nPending Fine Gold: ${formatWeight(debtor.pending_wt)}\n\nKindly clear the dues at your earliest convenience via NEFT/UPI or showroom visit.\n\n_Thank you for your valued patronage._`;
     const url = `https://wa.me/${fullPhone}?text=${encodeURIComponent(msg)}`;
     window.open(url, '_blank');
   };

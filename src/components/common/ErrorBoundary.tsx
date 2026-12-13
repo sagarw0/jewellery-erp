@@ -1,5 +1,6 @@
 import React, { Component, ErrorInfo, ReactNode } from 'react';
 import { AlertTriangle, RefreshCw, Home, ChevronDown, ChevronUp } from 'lucide-react';
+import { resolveActiveTenantProfile } from '../../utils/tenantEngine';
 
 interface Props {
   children: ReactNode;
@@ -47,7 +48,13 @@ export class ErrorBoundary extends Component<Props, State> {
             </div>
 
             <h1 className="text-xl font-black tracking-tight text-slate-900 font-serif">
-              Akshay Jewellers ERP
+              {(() => {
+                try {
+                  return `${resolveActiveTenantProfile().company_name} ERP`;
+                } catch {
+                  return 'Swarna ERP';
+                }
+              })()}
             </h1>
             <p className="text-sm font-semibold text-rose-600 mt-1">
               Application Notice

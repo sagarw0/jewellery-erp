@@ -1159,7 +1159,39 @@ try {
   const vercelCfg = JSON.parse(fs.readFileSync(path.join(rootDir, 'vercel.json'), 'utf8'));
   assert.ok(vercelCfg.rewrites?.[0]?.source?.includes('(?!api/)'), 'vercel.json catch-all must exclude /api/ serverless functions');
   assert.ok(fs.existsSync(path.join(rootDir, 'api/provision-domain.ts')), 'api/provision-domain.ts must exist for automated domain provisioning');
-  console.log('  ✓ Qty proportional scaling, Teams chat scoping, seller admin auth, buyer URLs & auto-provisioning verified\n');
+
+  // (e) Dynamic active-tenant shop branding across WhatsApp builders & resolver
+  const kartikPoWa = links.buildVendorPoWhatsAppMessage(
+    mixedVendorPos[0],
+    'https://erp.ogaworld.in/kartikjewellers',
+    'Kartik Jewellers'
+  );
+  assert.ok(kartikPoWa.includes('KARTIK JEWELLERS — PURCHASE ORDER'));
+  assert.ok(!kartikPoWa.includes('AKSHAY JEWELLERS'));
+  const kartikKaragirWa = links.buildKaragirOrderWhatsAppMessage(
+    {
+      order_no: 'ORD-001',
+      header: { customer_n: 'Asha Deshmukh' },
+      items: [{ item_name: 'Kadas', net_wt: 22, purity: 91.6 }],
+    },
+    {
+      voucher_no: 'ISS-001',
+      karagir_name: 'Ramesh Soni',
+      karagir_phone: '9820011223',
+      issued_gross_wt: 24,
+      issued_purity: 99.9,
+      issued_fine_wt: 23.976,
+      karagir_rate_per_gm: 400,
+      wastage_pct: 1.2,
+      promised_date: '2026-12-20',
+    },
+    'https://erp.ogaworld.in/kartikjewellers?role=karagir',
+    'Kartik Jewellers'
+  );
+  assert.ok(kartikKaragirWa.includes('KARTIK JEWELLERS — WORK ORDER'));
+  assert.ok(!kartikKaragirWa.includes('AKSHAY JEWELLERS'));
+  assert.ok(tenantEng.resolveActiveTenantProfile().company_name);
+  console.log('  ✓ Qty proportional scaling, Teams chat scoping, seller admin auth, buyer URLs, dynamic branding & auto-provisioning verified\n');
 
   console.log('ALL E2E ACCOUNTING & MODULE ASSERTIONS PASSED!');
 } finally {

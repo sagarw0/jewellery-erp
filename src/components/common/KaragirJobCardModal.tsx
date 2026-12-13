@@ -14,12 +14,16 @@ import {
 } from 'lucide-react';
 import { formatCurrency, formatWeight } from '../../utils/calculations';
 import { NewOrderBookingRecord, KaragirAssignment } from '../../types/erp';
+import { resolveActiveTenantProfile } from '../../utils/tenantEngine';
 
 interface KaragirJobCardModalProps {
   isOpen: boolean;
   onClose: () => void;
   order: NewOrderBookingRecord;
   assignment?: KaragirAssignment;
+  companyName?: string;
+  address?: string;
+  gstin?: string;
 }
 
 export const KaragirJobCardModal: React.FC<KaragirJobCardModalProps> = ({
@@ -27,8 +31,16 @@ export const KaragirJobCardModal: React.FC<KaragirJobCardModalProps> = ({
   onClose,
   order,
   assignment,
+  companyName,
+  address,
+  gstin,
 }) => {
   if (!isOpen) return null;
+
+  const tenantProfile = resolveActiveTenantProfile();
+  const displayCompany = (companyName || tenantProfile.company_name || 'Jewellery Workshop').trim();
+  const displayAddress = address || tenantProfile.headquarters || 'Main Showroom';
+  const displayGstin = gstin || '27AAACS1234F1Z8';
 
   const currentAssignment = assignment || order.karagir_assignment || {
     karagir_id: 'KARA-01',
@@ -68,7 +80,7 @@ export const KaragirJobCardModal: React.FC<KaragirJobCardModalProps> = ({
     const cleanPhone = (currentAssignment.karagir_phone || '9892044556').replace(/\D/g, '');
     const phoneWithCountry = cleanPhone.length === 10 ? `91${cleanPhone}` : cleanPhone;
 
-    const message = `*SWARNA JEWELLERS - WORKSHOP JOB CARD & DISPATCH SLIP* 🔨\n` +
+    const message = `*${displayCompany.toUpperCase()} - WORKSHOP JOB CARD & DISPATCH SLIP* 🔨\n` +
       `----------------------------------------\n` +
       `*Job Voucher:* ${currentAssignment.voucher_no}\n` +
       `*Order Ref:* ${order.order_no}\n` +
@@ -144,17 +156,17 @@ export const KaragirJobCardModal: React.FC<KaragirJobCardModalProps> = ({
             <div>
               <div className="flex items-center space-x-2">
                 <h2 className="text-lg font-bold tracking-wide uppercase text-amber-950">
-                  SWARNA JEWELLERS & WORKSHOP
+                  {displayCompany.toUpperCase()} — WORKSHOP
                 </h2>
                 <span className="px-2 py-0.5 bg-amber-100 border border-amber-300 text-amber-900 text-[10px] font-bold rounded uppercase">
                   KARAGIR JOB CARD
                 </span>
               </div>
               <p className="text-[11px] text-slate-600">
-                14-18, Zaveri Bazaar Bullion Tower, Kalbadevi Road, Mumbai - 400002
+                {displayAddress}
               </p>
               <p className="text-[10px] text-slate-500 font-mono">
-                Artisan Metal Control Voucher • GSTIN: 27AAACS1234F1Z8
+                Artisan Metal Control Voucher • GSTIN: {displayGstin}
               </p>
             </div>
             <div className="text-right space-y-1">
