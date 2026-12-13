@@ -48,21 +48,53 @@ export const checkSupabaseConnection = async (): Promise<{ connected: boolean; m
 
 export const cloudService = {
   // Tenants & Dynamic Branches
-  async getTenantByDomainOrSlug(domainOrSlug: string): Promise<TenantConfig | null> {
+  async getTenantLookupWithDiag(
+    domainOrSlug: string
+  ): Promise<{ tenant: TenantConfig | null; error?: string; count?: number; knownCodes?: string[] }> {
     try {
-      const clean = domainOrSlug.trim().toLowerCase().replace(/^https?:\/\//, '').replace(/\/+$/, '');
-      if (!clean) return null;
+      const clean = domainOrSlug
+        .trim()
+        .toLowerCase()
+        .replace(/^https?:\/\//, '')
+        .replace(/\/+$/, '');
+      if (!clean) return { tenant: null, error: 'Empty store identifier' };
+
       const { data, error } = await supabase
         .from('erp_tenants')
         .select('*')
-        .or(`custom_domain.eq.${clean},custom_domain.eq.${clean}.ogaworld.in,slug.eq.${clean},shop_code.eq.${clean.toUpperCase()}`)
-        .limit(1)
-        .maybeSingle();
-      if (error || !data) return null;
-      return data as TenantConfig;
-    } catch {
-      return null;
+        .order('created_at', { ascending: true });
+
+      if (error) {
+        return { tenant: null, error: `Supabase error (${error.code || 'DB'}): ${error.message}` };
+      }
+      const rows = (data || []) as TenantConfig[];
+      const cleanSub = clean.includes('.') ? clean.split('.')[0] : clean;
+      const matched =
+        rows.find((t) => {
+          const dom = (t.custom_domain || '').trim().toLowerCase().replace(/^https?:\/\//, '').replace(/\/+$/, '');
+          const domSub = dom.includes('.') ? dom.split('.')[0] : dom;
+          return (
+            t.id.toLowerCase() === clean ||
+            t.slug.toLowerCase() === clean ||
+            t.shop_code.toLowerCase() === clean ||
+            (dom && dom === clean) ||
+            (cleanSub && (t.slug.toLowerCase() === cleanSub || t.shop_code.toLowerCase() === cleanSub || domSub === cleanSub))
+          );
+        }) || null;
+
+      return {
+        tenant: matched,
+        count: rows.length,
+        knownCodes: rows.map((r) => r.custom_domain || r.slug || r.shop_code),
+      };
+    } catch (err: any) {
+      return { tenant: null, error: err?.message || 'Network or Supabase unreachable' };
     }
+  },
+
+  async getTenantByDomainOrSlug(domainOrSlug: string): Promise<TenantConfig | null> {
+    const res = await this.getTenantLookupWithDiag(domainOrSlug);
+    return res.tenant;
   },
 
   async listAllTenants(): Promise<TenantConfig[] | null> {
@@ -84,13 +116,16 @@ export const cloudService = {
   },
 
   async saveTenantWithResult(tenant: TenantConfig): Promise<{ ok: boolean; error?: string }> {
+    const cleanDomain = tenant.custom_domain
+      ? tenant.custom_domain.trim().toLowerCase().replace(/^https?:\/\//, '').replace(/\/+$/, '')
+      : null;
     try {
       const { error } = await supabase.from('erp_tenants').upsert(
         {
           id: tenant.id,
           slug: tenant.slug,
           shop_code: tenant.shop_code,
-          custom_domain: tenant.custom_domain || null,
+          custom_domain: cleanDomain,
           company_name: tenant.company_name,
           headquarters: tenant.headquarters || '',
           huid_license: tenant.huid_license || '',
@@ -137,15 +172,21 @@ export const cloudService = {
       return { ok: false, error: tRes.error || 'Failed writing erp_tenants (check database/sql/supabase_schema.sql)' };
     }
     for (const b of bundle.branches) {
-      const bOk = await this.saveBranch(b, bundle.tenant.id);
-      if (!bOk) {
-        return { ok: false, error: `Tenant created, but branch "${b.code}" failed writing erp_branches.` };
+      const bRes = await this.saveBranchWithResult(b, bundle.tenant.id);
+      if (!bRes.ok) {
+        return {
+          ok: false,
+          error: `Tenant saved, but branch "${b.code}" failed writing erp_branches: ${bRes.error || 'Unknown DB error'}`,
+        };
       }
     }
     for (const su of bundle.staffUsers) {
-      const sOk = await this.saveStaffUser(su, bundle.tenant.id);
-      if (!sOk) {
-        return { ok: false, error: `Branches saved, but staff "${su.code}" failed writing erp_staff_users.` };
+      const sRes = await this.saveStaffUserWithResult(su, bundle.tenant.id);
+      if (!sRes.ok) {
+        return {
+          ok: false,
+          error: `Branches saved, but staff "${su.code}" failed writing erp_staff_users: ${sRes.error || 'Unknown DB error'}`,
+        };
       }
     }
     if (bundle.accounts) {
@@ -186,7 +227,10 @@ export const cloudService = {
     }
   },
 
-  async saveBranch(branch: BranchInfo, tenantId: string = resolveActiveTenantId()): Promise<boolean> {
+  async saveBranchWithResult(
+    branch: BranchInfo,
+    tenantId: string = resolveActiveTenantId()
+  ): Promise<{ ok: boolean; error?: string }> {
     try {
       const { error } = await supabase.from('erp_branches').upsert({
         id: String(branch.id),
@@ -206,10 +250,16 @@ export const cloudService = {
         is_head_office: Boolean(branch.isHeadOffice),
         status: branch.status || 'Active',
       }, { onConflict: 'id' });
-      return !error;
-    } catch {
-      return false;
+      if (error) return { ok: false, error: error.message };
+      return { ok: true };
+    } catch (err: any) {
+      return { ok: false, error: err?.message || 'Branch save failed' };
     }
+  },
+
+  async saveBranch(branch: BranchInfo, tenantId: string = resolveActiveTenantId()): Promise<boolean> {
+    const res = await this.saveBranchWithResult(branch, tenantId);
+    return res.ok;
   },
 
   // Atomic PostgreSQL Sequence RPC Allocator
@@ -826,7 +876,7 @@ export const cloudService = {
     }
   },
 
-  async saveStaffUser(
+  async saveStaffUserWithResult(
     user: {
       code: string;
       name: string;
@@ -840,7 +890,7 @@ export const cloudService = {
       tenant_id?: string;
     },
     tenantId: string = resolveActiveTenantId()
-  ): Promise<boolean> {
+  ): Promise<{ ok: boolean; error?: string }> {
     try {
       const tId = user.tenant_id || tenantId;
       const { error } = await supabase.from('erp_staff_users').upsert(
@@ -859,10 +909,30 @@ export const cloudService = {
         },
         { onConflict: 'tenant_id,employee_code' }
       );
-      return !error;
-    } catch {
-      return false;
+      if (error) return { ok: false, error: error.message };
+      return { ok: true };
+    } catch (err: any) {
+      return { ok: false, error: err?.message || 'Staff save failed' };
     }
+  },
+
+  async saveStaffUser(
+    user: {
+      code: string;
+      name: string;
+      role: UserRole;
+      branchId: string;
+      password?: string;
+      email?: string;
+      phone?: string;
+      status?: string;
+      isOwner?: boolean;
+      tenant_id?: string;
+    },
+    tenantId: string = resolveActiveTenantId()
+  ): Promise<boolean> {
+    const res = await this.saveStaffUserWithResult(user, tenantId);
+    return res.ok;
   },
 
   // Microsoft Teams-Style Collaboration Chat (Shop <-> Vendor <-> Karagir)

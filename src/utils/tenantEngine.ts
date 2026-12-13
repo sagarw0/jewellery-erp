@@ -549,11 +549,16 @@ export function provisionNewTenantBuyer(input: NewTenantOnboardingInput): {
   const nowIso = new Date().toISOString().slice(0, 10);
 
   const ownerCode = (input.owner_code || 'OWNER-01').trim().toUpperCase();
+  const normalizedCustomDomain = (input.custom_domain || `${cleanSlug}.ogaworld.in`)
+    .trim()
+    .toLowerCase()
+    .replace(/^https?:\/\//, '')
+    .replace(/\/+$/, '');
   const tenant: TenantConfig = {
     id: tenantId,
     slug: cleanSlug,
     shop_code: cleanShopCode,
-    custom_domain: (input.custom_domain || `${cleanSlug}.ogaworld.in`).trim().toLowerCase(),
+    custom_domain: normalizedCustomDomain,
     company_name: input.company_name.trim(),
     headquarters: input.headquarters.trim() || input.branches[0]?.city || 'India',
     huid_license: input.huid_license.trim().toUpperCase() || 'HM-916-REG-01',
@@ -573,7 +578,7 @@ export function provisionNewTenantBuyer(input: NewTenantOnboardingInput): {
 
   const branches: BranchInfo[] = input.branches.map((b, idx) => {
     const cleanBrSlug = slugifyTenantCode(b.city || b.code || `br${idx + 1}`) || `br${idx + 1}`;
-    const brId = `${cleanBrSlug}_${idx + 1}`;
+    const brId = `${cleanSlug}_${cleanBrSlug}_${idx + 1}`;
     const brCode = (b.code || `${cleanBrSlug.slice(0, 3).toUpperCase()}-${String(idx + 1).padStart(2, '0')}`).toUpperCase();
     return {
       id: brId,

@@ -176,6 +176,7 @@ export function App() {
   const [remoteTenantStatus, setRemoteTenantStatus] = useState<{
     status: 'ready' | 'resolving' | 'not_found';
     requestedId?: string;
+    diagMessage?: string;
   }>(() => {
     const missing = detectRequestedUnmatchedTenantIdentifier();
     return missing ? { status: 'resolving', requestedId: missing } : { status: 'ready' };
@@ -719,7 +720,8 @@ export function App() {
           : undefined;
 
         if (paramTenant && !matchedLocally) {
-          const remote = await cloudService.getTenantByDomainOrSlug(paramTenant);
+          const lookup = await cloudService.getTenantLookupWithDiag(paramTenant);
+          const remote = lookup.tenant;
           if (!cancelled && remote) {
             const [cBranches, cStaff] = await Promise.all([
               cloudService.getBranches(remote.id),
@@ -747,7 +749,10 @@ export function App() {
             return 'switched';
           }
           if (!cancelled) {
-            setRemoteTenantStatus({ status: 'not_found', requestedId: paramTenant });
+            const diag = lookup.error
+              ? lookup.error
+              : `Supabase reachable (${lookup.count ?? 0} store(s): ${(lookup.knownCodes || []).join(', ') || 'none'}). "${paramTenant}" not uploaded yet.`;
+            setRemoteTenantStatus({ status: 'not_found', requestedId: paramTenant, diagMessage: diag });
             return 'not_found';
           }
         }
@@ -767,7 +772,8 @@ export function App() {
               t.slug.toLowerCase() === sub
           );
           if (!domainMatchLocal) {
-            const remoteByDomain = await cloudService.getTenantByDomainOrSlug(host);
+            const lookup = await cloudService.getTenantLookupWithDiag(host);
+            const remoteByDomain = lookup.tenant;
             if (!cancelled && remoteByDomain) {
               const [cBranches, cStaff] = await Promise.all([
                 cloudService.getBranches(remoteByDomain.id),
@@ -795,7 +801,10 @@ export function App() {
               return 'switched';
             }
             if (!cancelled) {
-              setRemoteTenantStatus({ status: 'not_found', requestedId: host });
+              const diag = lookup.error
+                ? lookup.error
+                : `Supabase reachable (${lookup.count ?? 0} store(s): ${(lookup.knownCodes || []).join(', ') || 'none'}). "${host}" not uploaded yet.`;
+              setRemoteTenantStatus({ status: 'not_found', requestedId: host, diagMessage: diag });
               return 'not_found';
             }
           }
@@ -2174,6 +2183,11 @@ export function App() {
             Log in on <strong>https://akshayjewellers.ogaworld.in/</strong> as Owner → go to{' '}
             <strong>Settings → Sold Jewellery Shops</strong> → click <strong>Sync</strong> next to this buyer shop, then refresh this page.
           </p>
+          {remoteTenantStatus.diagMessage && (
+            <div className="p-3 rounded-xl bg-black/40 border border-amber-400/25 font-mono text-[11px] text-amber-200 break-words">
+              {remoteTenantStatus.diagMessage}
+            </div>
+          )}
           <div className="flex flex-wrap gap-2 pt-2">
             <button
               type="button"
@@ -2182,6 +2196,13 @@ export function App() {
             >
               Refresh Store
             </button>
+            <button
+              type="button"
+              onClick={() => setShowTenantOnboarding(true)}
+              className="px-4 py-2 rounded-xl bg-[#97144d] hover:bg-[#b01b5c] text-white font-bold text-xs cursor-pointer"
+            >
+              + Register &amp; Sync Store Here (Admin)
+            </button>
             <a
               href="https://akshayjewellers.ogaworld.in/"
               className="px-4 py-2 rounded-xl border border-white/25 hover:bg-white/10 text-white font-semibold text-xs"
@@ -2189,6 +2210,22 @@ export function App() {
               Open Platform Admin →
             </a>
           </div>
+          <TenantOnboardingModal
+            isOpen={showTenantOnboarding}
+            onClose={() => setShowTenantOnboarding(false)}
+            sellerStaff={staffUsers}
+            defaultCustomDomain={
+              remoteTenantStatus.requestedId?.includes('.')
+                ? remoteTenantStatus.requestedId
+                : remoteTenantStatus.requestedId
+                  ? `${remoteTenantStatus.requestedId}.ogaworld.in`
+                  : ''
+            }
+            onTenantProvisioned={(res, opts) => {
+              handleTenantProvisioned(res, { switchImmediately: opts?.switchImmediately ?? true });
+            }}
+            onSyncToCloud={handleSyncTenantBundleToCloud}
+          />
         </div>
       </div>
     );

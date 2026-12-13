@@ -38,6 +38,7 @@ export interface TenantOnboardingModalProps {
   isOpen: boolean;
   onClose: () => void;
   sellerStaff?: Array<{ code: string; role?: string; name?: string; password?: string }>;
+  defaultCustomDomain?: string;
   onTenantProvisioned: (
     result: TenantOnboardingResult,
     options?: { switchImmediately?: boolean }
@@ -72,13 +73,14 @@ export const TenantOnboardingModal: React.FC<TenantOnboardingModalProps> = ({
   isOpen,
   onClose,
   sellerStaff,
+  defaultCustomDomain = '',
   onTenantProvisioned,
   onSyncToCloud,
 }) => {
   const { isDark } = useTheme();
   const [companyName, setCompanyName] = useState('');
   const [shopCode, setShopCode] = useState('');
-  const [customDomain, setCustomDomain] = useState('');
+  const [customDomain, setCustomDomain] = useState(defaultCustomDomain);
   const [headquarters, setHeadquarters] = useState('');
   const [huidLicense, setHuidLicense] = useState('HM-916-IND-01');
   const [supportPhone, setSupportPhone] = useState('');
