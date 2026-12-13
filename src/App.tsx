@@ -32,6 +32,7 @@ import {
   buildCleanChartOfAccounts,
   buildTenantCatalogues,
   DEFAULT_TENANT_ID,
+  detectRequestedUnmatchedTenantIdentifier,
   ensureSecondSampleTenantSeeded,
   ensureTenantSeeded,
   getRegisteredTenants,
@@ -171,6 +172,14 @@ export function App() {
   );
   const activeTenant = tenantContext.tenant;
   const lockedByDomain = tenantContext.lockedByDomain;
+  const [stateTenantId, setStateTenantId] = useState<string>(activeTenant.id);
+  const [remoteTenantStatus, setRemoteTenantStatus] = useState<{
+    status: 'ready' | 'resolving' | 'not_found';
+    requestedId?: string;
+  }>(() => {
+    const missing = detectRequestedUnmatchedTenantIdentifier();
+    return missing ? { status: 'resolving', requestedId: missing } : { status: 'ready' };
+  });
   const [showTenantOnboarding, setShowTenantOnboarding] = useState(false);
 
   // Staff Users & RBAC Management State (Persisted in Tenant-Scoped LocalDB)
@@ -495,55 +504,68 @@ export function App() {
   };
 
   // Reload all React state slices strictly from the newly selected Tenant's isolated store
-  const reloadTenantWorkspace = (nextTenant: TenantConfig) => {
+  const reloadTenantWorkspace = (
+    nextTenant: TenantConfig,
+    options?: { lockedByDomain?: boolean }
+  ) => {
     setActiveTenantPreference(nextTenant.id);
     setAllTenants(getRegisteredTenants());
-    setTenantContext({ tenant: nextTenant, lockedByDomain: false });
+    setTenantContext({
+      tenant: nextTenant,
+      lockedByDomain: Boolean(options?.lockedByDomain),
+    });
+    setStateTenantId(nextTenant.id);
+    setRemoteTenantStatus({ status: 'ready' });
     setCurrentUser(null);
     setPreviewPartner(null);
     setRbacAlert(null);
 
+    const tId = nextTenant.id;
     const nextBranches = localDb.getTable<BranchInfo[]>(
       'erp_branches',
-      nextTenant.is_demo ? INITIAL_BRANCHES : []
+      nextTenant.is_demo ? INITIAL_BRANCHES : [],
+      tId
     );
     setBranches(nextBranches);
     setSelectedBranch('all');
     setSelectedCatalogueShopId(String(nextBranches[0]?.id || 'all'));
-    setStaffUsers(db.staffUsers.getAll());
-    setAccounts(db.accounts.getAll().length > 0 ? db.accounts.getAll() : buildCleanChartOfAccounts());
-    setVendors(db.vendors.getAll());
-    setKaragirs(db.karagirs.getAll());
-    setOrders(db.orders.getAll());
-    setRefineries(db.refineries.getAll());
-    setPurchases(db.purchases.getAll());
-    setDaybook(db.daybook.getAll());
+    setStaffUsers(db.staffUsers.getAll(tId));
+    setAccounts(db.accounts.getAll(tId).length > 0 ? db.accounts.getAll(tId) : buildCleanChartOfAccounts());
+    setVendors(db.vendors.getAll(tId));
+    setKaragirs(db.karagirs.getAll(tId));
+    setOrders(db.orders.getAll(tId));
+    setRefineries(db.refineries.getAll(tId));
+    setPurchases(db.purchases.getAll(tId));
+    setDaybook(db.daybook.getAll(tId));
     setDaybookSummary(
       localDb.getTable<DayBookSummary>(
         'erp_daybook_summary',
         nextTenant.is_demo
           ? INITIAL_DAYBOOK_SUMMARY
-          : { total_cash_opening: 0, total_cash_closing: 0, bank_opening: 0, bank_closing: 0 }
+          : { total_cash_opening: 0, total_cash_closing: 0, bank_opening: 0, bank_closing: 0 },
+        tId
       )
     );
     setDebtors(
-      localDb.getTable<SundryDebtorRow[]>('erp_debtors', nextTenant.is_demo ? INITIAL_DEBTORS : [])
+      localDb.getTable<SundryDebtorRow[]>('erp_debtors', nextTenant.is_demo ? INITIAL_DEBTORS : [], tId)
     );
-    const nextStock = db.stock.getAll();
+    const nextStock = db.stock.getAll(tId);
     setStockItems(nextStock.length > 0 ? nextStock : nextTenant.is_demo ? INITIAL_STOCK : []);
     setDebitEntries(
       localDb.getTable<DebitLedgerEntry[]>(
         'erp_debit_ledger',
-        nextTenant.is_demo ? INITIAL_LEDGER_DEBIT : []
+        nextTenant.is_demo ? INITIAL_LEDGER_DEBIT : [],
+        tId
       )
     );
     setCreditEntries(
       localDb.getTable<CreditLedgerEntry[]>(
         'erp_credit_ledger',
-        nextTenant.is_demo ? INITIAL_LEDGER_CREDIT : []
+        nextTenant.is_demo ? INITIAL_LEDGER_CREDIT : [],
+        tId
       )
     );
-    const nextCusts = db.customers.getAll();
+    const nextCusts = db.customers.getAll(tId);
     setCustomers(
       nextCusts.length > 0
         ? nextCusts
@@ -552,31 +574,35 @@ export function App() {
           : []
     );
     setVendorOrders(
-      localDb.getTable<VendorOrderRecord[]>('erp_vendor_orders', [])
+      localDb.getTable<VendorOrderRecord[]>('erp_vendor_orders', [], tId)
     );
     setSalesInvoices(
       localDb.getTable<SalesInvoiceRecord[]>(
         'erp_sales_invoices',
-        nextTenant.is_demo ? INITIAL_SALES_INVOICES : []
+        nextTenant.is_demo ? INITIAL_SALES_INVOICES : [],
+        tId
       )
     );
     setGstLedger(
       localDb.getTable<GstTransactionEntry[]>(
         'erp_gst_ledger',
-        nextTenant.is_demo ? seedInitialGstLedger() : []
+        nextTenant.is_demo ? seedInitialGstLedger() : [],
+        tId
       )
     );
-    setReturns(localDb.getTable<ReturnRecord[]>('erp_returns', []));
+    setReturns(localDb.getTable<ReturnRecord[]>('erp_returns', [], tId));
     setShopCatalogues(
       localDb.getTable<ShopCatalogueConfig[]>(
         'erp_catalogue_shops',
-        nextTenant.is_demo ? INITIAL_SHOP_CATALOGUES : buildTenantCatalogues(nextTenant, nextBranches)
+        nextTenant.is_demo ? INITIAL_SHOP_CATALOGUES : buildTenantCatalogues(nextTenant, nextBranches),
+        tId
       )
     );
-    setCatalogueEnquiries(localDb.getTable<CatalogueEnquiry[]>('erp_catalogue_enquiries', []));
+    setCatalogueEnquiries(localDb.getTable<CatalogueEnquiry[]>('erp_catalogue_enquiries', [], tId));
     const nextRefills = localDb.getTable<StockRefillItem[]>(
       'swarna_stock_refill_items',
-      nextTenant.is_demo ? INITIAL_STOCK_REFILL_ITEMS : []
+      nextTenant.is_demo ? INITIAL_STOCK_REFILL_ITEMS : [],
+      tId
     );
     setRefillItems(
       nextTenant.is_demo
@@ -584,12 +610,13 @@ export function App() {
         : nextRefills
     );
     setVendorLowStockNotifications(
-      localDb.getTable<VendorLowStockNotification[]>('erp_vendor_low_stock_notifications', [])
+      localDb.getTable<VendorLowStockNotification[]>('erp_vendor_low_stock_notifications', [], tId)
     );
     setPartnerMessages(
       localDb.getTable<PartnerChatMessage[]>(
         'erp_partner_chats',
-        nextTenant.is_demo ? buildInitialDemoPartnerChats(nextTenant.id) : []
+        nextTenant.is_demo ? buildInitialDemoPartnerChats(tId) : [],
+        tId
       )
     );
   };
@@ -666,21 +693,29 @@ export function App() {
   // Load cloud data from Supabase on startup / tenant switch (+ hydrate remote ?tenant= buyer links)
   useEffect(() => {
     let cancelled = false;
-    async function hydrateCloudTenantFromUrlIfNeeded() {
+    async function hydrateCloudTenantFromUrlIfNeeded(): Promise<'ok' | 'switched' | 'not_found'> {
       try {
         const searchParams = new URLSearchParams(window.location.search);
-        const paramTenant = (searchParams.get('tenant') || '').trim().toLowerCase();
+        const paramTenant = (searchParams.get('tenant') || searchParams.get('shop') || '').trim().toLowerCase();
         const host = window.location.hostname.toLowerCase();
         const localTenants = getRegisteredTenants();
 
-        cloudService.listAllTenants().then((remoteList) => {
-          if (cancelled || !remoteList || remoteList.length === 0) return;
-          remoteList.forEach((rt) => saveRegisteredTenant(rt));
-          setAllTenants(getRegisteredTenants());
-        });
+        if (activeTenant.id === DEFAULT_TENANT_ID && !paramTenant) {
+          cloudService.listAllTenants().then((remoteList) => {
+            if (cancelled || !remoteList || remoteList.length === 0) return;
+            remoteList.forEach((rt) => saveRegisteredTenant(rt));
+            setAllTenants(getRegisteredTenants());
+          });
+        }
 
         const matchedLocally = paramTenant
-          ? localTenants.find((t) => t.slug.toLowerCase() === paramTenant || t.shop_code.toLowerCase() === paramTenant || t.id === paramTenant)
+          ? localTenants.find(
+              (t) =>
+                t.slug.toLowerCase() === paramTenant ||
+                t.shop_code.toLowerCase() === paramTenant ||
+                t.id === paramTenant ||
+                (t.custom_domain && t.custom_domain.split('.')[0].toLowerCase() === paramTenant)
+            )
           : undefined;
 
         if (paramTenant && !matchedLocally) {
@@ -708,13 +743,29 @@ export function App() {
                 tenant_id: remote.id,
               }))
             );
-            reloadTenantWorkspace(remote);
-            return;
+            reloadTenantWorkspace(remote, { lockedByDomain: true });
+            return 'switched';
+          }
+          if (!cancelled) {
+            setRemoteTenantStatus({ status: 'not_found', requestedId: paramTenant });
+            return 'not_found';
           }
         }
 
-        if (!paramTenant && host && !host.includes('localhost') && !host.startsWith('127.0.0.1')) {
-          const domainMatchLocal = localTenants.find((t) => t.custom_domain?.toLowerCase() === host);
+        if (
+          !paramTenant &&
+          host &&
+          host !== 'localhost' &&
+          host !== '127.0.0.1' &&
+          !host.endsWith('.vercel.app') &&
+          host !== 'ogaworld.in'
+        ) {
+          const sub = host.split('.')[0];
+          const domainMatchLocal = localTenants.find(
+            (t) =>
+              (t.custom_domain && t.custom_domain.toLowerCase() === host) ||
+              t.slug.toLowerCase() === sub
+          );
           if (!domainMatchLocal) {
             const remoteByDomain = await cloudService.getTenantByDomainOrSlug(host);
             if (!cancelled && remoteByDomain) {
@@ -740,18 +791,26 @@ export function App() {
                   tenant_id: remoteByDomain.id,
                 }))
               );
-              reloadTenantWorkspace(remoteByDomain);
+              reloadTenantWorkspace(remoteByDomain, { lockedByDomain: true });
+              return 'switched';
+            }
+            if (!cancelled) {
+              setRemoteTenantStatus({ status: 'not_found', requestedId: host });
+              return 'not_found';
             }
           }
         }
+        if (!cancelled) setRemoteTenantStatus({ status: 'ready' });
+        return 'ok';
       } catch {
-        // ignore URL hydration failure
+        return 'ok';
       }
     }
 
     async function loadCloudData() {
       try {
-        await hydrateCloudTenantFromUrlIfNeeded();
+        const resolveOutcome = await hydrateCloudTenantFromUrlIfNeeded();
+        if (cancelled || resolveOutcome !== 'ok') return;
         const tId = activeTenant.id;
         const [cBranches, cAccounts, cCustomers, cVendors, cKaragirs, cOrders, cPurchases, cStock, cDaybook, cStaff, cChats] = await Promise.all([
           cloudService.getBranches(tId),
@@ -861,73 +920,95 @@ export function App() {
     };
   }, [activeTenant.id]);
 
-  // Persist all core ERP & accounting tables to LocalDB across reloads
+  // Persist all core ERP & accounting tables to LocalDB strictly under verified stateTenantId === activeTenant.id
   useEffect(() => {
-    db.accounts.saveAll(accounts);
-  }, [accounts]);
+    if (stateTenantId !== activeTenant.id) return;
+    db.accounts.saveAll(accounts, activeTenant.id);
+  }, [accounts, activeTenant.id, stateTenantId]);
   useEffect(() => {
-    db.staffUsers.saveAll(staffUsers);
-  }, [staffUsers]);
+    if (stateTenantId !== activeTenant.id) return;
+    db.staffUsers.saveAll(staffUsers, activeTenant.id);
+  }, [staffUsers, activeTenant.id, stateTenantId]);
   useEffect(() => {
-    db.customers.saveAll(customers);
-  }, [customers]);
+    if (stateTenantId !== activeTenant.id) return;
+    db.customers.saveAll(customers, activeTenant.id);
+  }, [customers, activeTenant.id, stateTenantId]);
   useEffect(() => {
-    db.vendors.saveAll(vendors);
-  }, [vendors]);
+    if (stateTenantId !== activeTenant.id) return;
+    db.vendors.saveAll(vendors, activeTenant.id);
+  }, [vendors, activeTenant.id, stateTenantId]);
   useEffect(() => {
-    db.karagirs.saveAll(karagirs);
-  }, [karagirs]);
+    if (stateTenantId !== activeTenant.id) return;
+    db.karagirs.saveAll(karagirs, activeTenant.id);
+  }, [karagirs, activeTenant.id, stateTenantId]);
   useEffect(() => {
-    db.orders.saveAll(orders);
-  }, [orders]);
+    if (stateTenantId !== activeTenant.id) return;
+    db.orders.saveAll(orders, activeTenant.id);
+  }, [orders, activeTenant.id, stateTenantId]);
   useEffect(() => {
-    db.purchases.saveAll(purchases);
-  }, [purchases]);
+    if (stateTenantId !== activeTenant.id) return;
+    db.purchases.saveAll(purchases, activeTenant.id);
+  }, [purchases, activeTenant.id, stateTenantId]);
   useEffect(() => {
-    db.refineries.saveAll(refineries);
-  }, [refineries]);
+    if (stateTenantId !== activeTenant.id) return;
+    db.refineries.saveAll(refineries, activeTenant.id);
+  }, [refineries, activeTenant.id, stateTenantId]);
   useEffect(() => {
-    db.daybook.saveAll(daybook);
-  }, [daybook]);
+    if (stateTenantId !== activeTenant.id) return;
+    db.daybook.saveAll(daybook, activeTenant.id);
+  }, [daybook, activeTenant.id, stateTenantId]);
   useEffect(() => {
-    localDb.saveTable('erp_daybook_summary', daybookSummary);
-  }, [daybookSummary]);
+    if (stateTenantId !== activeTenant.id) return;
+    localDb.saveTable('erp_daybook_summary', daybookSummary, activeTenant.id);
+  }, [daybookSummary, activeTenant.id, stateTenantId]);
   useEffect(() => {
-    localDb.saveTable('erp_debtors', debtors);
-  }, [debtors]);
+    if (stateTenantId !== activeTenant.id) return;
+    localDb.saveTable('erp_debtors', debtors, activeTenant.id);
+  }, [debtors, activeTenant.id, stateTenantId]);
   useEffect(() => {
-    localDb.saveTable('erp_debit_ledger', debitEntries);
-  }, [debitEntries]);
+    if (stateTenantId !== activeTenant.id) return;
+    localDb.saveTable('erp_debit_ledger', debitEntries, activeTenant.id);
+  }, [debitEntries, activeTenant.id, stateTenantId]);
   useEffect(() => {
-    localDb.saveTable('erp_credit_ledger', creditEntries);
-  }, [creditEntries]);
+    if (stateTenantId !== activeTenant.id) return;
+    localDb.saveTable('erp_credit_ledger', creditEntries, activeTenant.id);
+  }, [creditEntries, activeTenant.id, stateTenantId]);
   useEffect(() => {
-    localDb.saveTable('erp_sales_invoices', salesInvoices);
-  }, [salesInvoices]);
+    if (stateTenantId !== activeTenant.id) return;
+    localDb.saveTable('erp_sales_invoices', salesInvoices, activeTenant.id);
+  }, [salesInvoices, activeTenant.id, stateTenantId]);
   useEffect(() => {
-    localDb.saveTable('erp_gst_ledger', gstLedger);
-  }, [gstLedger]);
+    if (stateTenantId !== activeTenant.id) return;
+    localDb.saveTable('erp_gst_ledger', gstLedger, activeTenant.id);
+  }, [gstLedger, activeTenant.id, stateTenantId]);
   useEffect(() => {
-    localDb.saveTable('erp_returns', returns);
-  }, [returns]);
+    if (stateTenantId !== activeTenant.id) return;
+    localDb.saveTable('erp_returns', returns, activeTenant.id);
+  }, [returns, activeTenant.id, stateTenantId]);
   useEffect(() => {
-    localDb.saveTable('erp_vendor_orders', vendorOrders);
-  }, [vendorOrders]);
+    if (stateTenantId !== activeTenant.id) return;
+    localDb.saveTable('erp_vendor_orders', vendorOrders, activeTenant.id);
+  }, [vendorOrders, activeTenant.id, stateTenantId]);
   useEffect(() => {
-    db.stock.saveAll(stockItems);
-  }, [stockItems]);
+    if (stateTenantId !== activeTenant.id) return;
+    db.stock.saveAll(stockItems, activeTenant.id);
+  }, [stockItems, activeTenant.id, stateTenantId]);
   useEffect(() => {
-    localDb.saveTable('erp_branches', branches);
-  }, [branches]);
+    if (stateTenantId !== activeTenant.id) return;
+    localDb.saveTable('erp_branches', branches, activeTenant.id);
+  }, [branches, activeTenant.id, stateTenantId]);
   useEffect(() => {
-    localDb.saveTable('erp_catalogue_shops', shopCatalogues);
-  }, [shopCatalogues]);
+    if (stateTenantId !== activeTenant.id) return;
+    localDb.saveTable('erp_catalogue_shops', shopCatalogues, activeTenant.id);
+  }, [shopCatalogues, activeTenant.id, stateTenantId]);
   useEffect(() => {
-    localDb.saveTable('erp_catalogue_enquiries', catalogueEnquiries);
-  }, [catalogueEnquiries]);
+    if (stateTenantId !== activeTenant.id) return;
+    localDb.saveTable('erp_catalogue_enquiries', catalogueEnquiries, activeTenant.id);
+  }, [catalogueEnquiries, activeTenant.id, stateTenantId]);
   useEffect(() => {
-    localDb.saveTable('erp_partner_chats', partnerMessages);
-  }, [partnerMessages]);
+    if (stateTenantId !== activeTenant.id) return;
+    localDb.saveTable('erp_partner_chats', partnerMessages, activeTenant.id);
+  }, [partnerMessages, activeTenant.id, stateTenantId]);
 
   useEffect(() => {
     const onStorage = (e: StorageEvent) => {
@@ -2060,6 +2141,56 @@ export function App() {
             : undefined
         }
       />
+    );
+  }
+
+  // Prevent falling back to Akshay Jewellers demo store on un-synced buyer subdomains/?tenant= URLs
+  if (remoteTenantStatus.status === 'resolving') {
+    return (
+      <div className="min-h-screen bg-[#260312] text-white flex flex-col items-center justify-center p-6 text-center space-y-3">
+        <div className="w-10 h-10 border-4 border-amber-400 border-t-transparent rounded-full animate-spin" />
+        <div className="text-sm font-bold tracking-wide">
+          Loading Isolated Store Configuration ({remoteTenantStatus.requestedId})...
+        </div>
+        <div className="text-xs text-rose-200/75">
+          Fetching branch, tax sequence &amp; access rules from Supabase Cloud
+        </div>
+      </div>
+    );
+  }
+
+  if (remoteTenantStatus.status === 'not_found') {
+    return (
+      <div className="min-h-screen bg-[#1a0510] text-white flex items-center justify-center p-6">
+        <div className="max-w-lg w-full rounded-2xl border border-amber-400/30 bg-[#2d0819] p-6 space-y-4 shadow-2xl">
+          <div className="text-xs font-mono uppercase tracking-widest text-amber-300">
+            Store Cloud Sync Required
+          </div>
+          <h1 className="text-xl font-black">
+            Store not yet synced to Supabase for &quot;{remoteTenantStatus.requestedId}&quot;
+          </h1>
+          <p className="text-xs text-rose-100/85 leading-relaxed">
+            To protect multi-tenant data isolation, this store URL does not fall back to another jewellery shop&apos;s data.
+            Log in on <strong>https://akshayjewellers.ogaworld.in/</strong> as Owner → go to{' '}
+            <strong>Settings → Sold Jewellery Shops</strong> → click <strong>Sync</strong> next to this buyer shop, then refresh this page.
+          </p>
+          <div className="flex flex-wrap gap-2 pt-2">
+            <button
+              type="button"
+              onClick={() => window.location.reload()}
+              className="px-4 py-2 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-bold text-xs cursor-pointer"
+            >
+              Refresh Store
+            </button>
+            <a
+              href="https://akshayjewellers.ogaworld.in/"
+              className="px-4 py-2 rounded-xl border border-white/25 hover:bg-white/10 text-white font-semibold text-xs"
+            >
+              Open Platform Admin →
+            </a>
+          </div>
+        </div>
+      </div>
     );
   }
 

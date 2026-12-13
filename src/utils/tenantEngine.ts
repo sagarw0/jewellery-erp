@@ -305,6 +305,43 @@ export function resolveActiveTenantFromBrowser(
   return { tenant: tenants[0] || DEFAULT_TENANT, lockedByDomain: false };
 }
 
+export function detectRequestedUnmatchedTenantIdentifier(
+  tenants: TenantConfig[] = getRegisteredTenants()
+): string | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const urlParams = new URLSearchParams(window.location.search || '');
+    const queryTenant = (urlParams.get('tenant') || urlParams.get('shop') || '').trim();
+    if (queryTenant) {
+      const matched = findTenantByIdentifier(queryTenant, tenants);
+      return matched ? null : queryTenant;
+    }
+
+    const host = (window.location.hostname || '').trim().toLowerCase();
+    if (
+      host &&
+      host !== 'localhost' &&
+      host !== '127.0.0.1' &&
+      !host.endsWith('.vercel.app') &&
+      host !== 'ogaworld.in'
+    ) {
+      const exactDomain = tenants.find(
+        (t) => t.custom_domain && t.custom_domain.toLowerCase() === host
+      );
+      if (exactDomain) return null;
+      const sub = host.split('.')[0];
+      if (sub && sub !== 'www' && sub !== 'app') {
+        const bySub = findTenantByIdentifier(sub, tenants);
+        if (bySub) return null;
+      }
+      return host;
+    }
+  } catch {
+    // ignore URL check error
+  }
+  return null;
+}
+
 export function resolveActiveTenantId(): string {
   return resolveActiveTenantFromBrowser().tenant.id;
 }

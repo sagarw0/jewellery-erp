@@ -33,6 +33,7 @@ import { debtorsToCustomers } from '../utils/accountingEngine';
 import {
   buildCleanChartOfAccounts,
   DEFAULT_TENANT_ID,
+  getRegisteredTenants,
   getScopedStorageKey,
   resolveActiveTenantFromBrowser,
 } from '../utils/tenantEngine';
@@ -50,20 +51,23 @@ export class TableRepository<T, K extends keyof T> {
     this.defaultData = defaultData;
   }
 
-  private getStorageKey(): string {
-    return getScopedStorageKey(this.tableName);
+  private getStorageKey(explicitTenantId?: string): string {
+    return getScopedStorageKey(this.tableName, explicitTenantId);
   }
 
-  getAll(): T[] {
-    const { tenant } = resolveActiveTenantFromBrowser();
+  getAll(explicitTenantId?: string): T[] {
+    const resolvedTenant = explicitTenantId
+      ? getRegisteredTenants().find((t) => t.id === explicitTenantId) || resolveActiveTenantFromBrowser().tenant
+      : resolveActiveTenantFromBrowser().tenant;
+    const tId = explicitTenantId || resolvedTenant.id;
     try {
       if (typeof localStorage !== 'undefined') {
-        const data = localStorage.getItem(this.getStorageKey());
+        const data = localStorage.getItem(this.getStorageKey(tId));
         if (data !== null) {
           return JSON.parse(data) as T[];
         }
         // Preserve backward compatibility for pre-existing demo storage on Akshay Jewellers only
-        if (tenant.id === DEFAULT_TENANT_ID) {
+        if (tId === DEFAULT_TENANT_ID) {
           const legacy = localStorage.getItem(this.tableName);
           if (legacy !== null) {
             return JSON.parse(legacy) as T[];
@@ -73,7 +77,7 @@ export class TableRepository<T, K extends keyof T> {
     } catch (e) {
       console.warn(`[LocalDB] Error reading ${this.tableName}:`, e);
     }
-    if (tenant.is_demo) return this.defaultData;
+    if (resolvedTenant.is_demo) return this.defaultData;
     if (this.tableName === TABLE_NAMES.ACCOUNTS) {
       return buildCleanChartOfAccounts() as unknown as T[];
     }
@@ -108,15 +112,15 @@ export class TableRepository<T, K extends keyof T> {
     return updated;
   }
 
-  saveAll(records: T[]): T[] {
-    this.persist(records);
+  saveAll(records: T[], explicitTenantId?: string): T[] {
+    this.persist(records, explicitTenantId);
     return records;
   }
 
-  clear(): void {
+  clear(explicitTenantId?: string): void {
     try {
       if (typeof localStorage !== 'undefined') {
-        localStorage.removeItem(this.getStorageKey());
+        localStorage.removeItem(this.getStorageKey(explicitTenantId));
       }
     } catch (e) {
       console.warn(`[LocalDB] Error clearing ${this.tableName}:`, e);
@@ -130,7 +134,7 @@ export class TableRepository<T, K extends keyof T> {
       : this.tableName === TABLE_NAMES.ACCOUNTS
         ? (buildCleanChartOfAccounts() as unknown as T[])
         : [];
-    this.persist(fallback);
+    this.persist(fallback, tenant.id);
     return fallback;
   }
 
@@ -138,10 +142,10 @@ export class TableRepository<T, K extends keyof T> {
     return this.getAll().length;
   }
 
-  private persist(data: T[]): void {
+  private persist(data: T[], explicitTenantId?: string): void {
     try {
       if (typeof localStorage !== 'undefined') {
-        localStorage.setItem(this.getStorageKey(), JSON.stringify(data));
+        localStorage.setItem(this.getStorageKey(explicitTenantId), JSON.stringify(data));
       }
     } catch (e) {
       console.error(`[LocalDB] Error persisting ${this.tableName}:`, e);
@@ -150,13 +154,13 @@ export class TableRepository<T, K extends keyof T> {
 }
 
 export const localDb = {
-  getTable<T>(key: string, defaultVal: T): T {
-    const { tenant } = resolveActiveTenantFromBrowser();
+  getTable<T>(key: string, defaultVal: T, explicitTenantId?: string): T {
+    const tId = explicitTenantId || resolveActiveTenantFromBrowser().tenant.id;
     try {
       if (typeof localStorage !== 'undefined') {
-        const stored = localStorage.getItem(getScopedStorageKey(key, tenant.id));
+        const stored = localStorage.getItem(getScopedStorageKey(key, tId));
         if (stored !== null) return JSON.parse(stored) as T;
-        if (tenant.id === DEFAULT_TENANT_ID) {
+        if (tId === DEFAULT_TENANT_ID) {
           const legacy = localStorage.getItem(key);
           if (legacy !== null) return JSON.parse(legacy) as T;
         }
@@ -166,10 +170,10 @@ export const localDb = {
     }
     return defaultVal;
   },
-  saveTable<T>(key: string, data: T): void {
+  saveTable<T>(key: string, data: T, explicitTenantId?: string): void {
     try {
       if (typeof localStorage !== 'undefined') {
-        localStorage.setItem(getScopedStorageKey(key), JSON.stringify(data));
+        localStorage.setItem(getScopedStorageKey(key, explicitTenantId), JSON.stringify(data));
       }
     } catch (e) {
       console.error(`[localDb] Failed to save ${key}:`, e);
