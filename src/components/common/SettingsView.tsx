@@ -578,7 +578,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 </h3>
               </div>
               <p className="text-[10.5px] opacity-70">
-                Clean store URLs (<span className="font-mono font-semibold">/{'{shop_slug}'}</span>) work instantly in 0s with zero GoDaddy DNS setup required.
+                Every store goes live in 0s at <span className="font-mono font-semibold">https://jewelery.ogaworld.in/{'{shop_slug}'}</span> — zero per-buyer GoDaddy DNS setup required.
               </p>
             </div>
             {isPlatformSellerStore && onOpenTenantOnboarding && (

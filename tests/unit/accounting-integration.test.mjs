@@ -1122,6 +1122,8 @@ try {
   assert.equal(roleAuth.ok, false, 'Seller provisioning must block non-Owner staff');
   const okAuth = tenantEng.verifySellerCredentials('OWNER-01', 'admin123');
   assert.equal(okAuth.ok, true);
+  const defaultPortalUrls = tenantEng.buildBuyerLaunchUrls(provisionedBuyer.tenant);
+  assert.equal(defaultPortalUrls.cleanPathUrl, 'https://jewelery.ogaworld.in/saffron');
   const buyerUrls = tenantEng.buildBuyerLaunchUrls(provisionedBuyer.tenant, 'https://akshayjewellers.ogaworld.in');
   assert.equal(buyerUrls.cleanPathUrl, 'https://akshayjewellers.ogaworld.in/saffron');
   assert.equal(buyerUrls.directAppUrl, 'https://akshayjewellers.ogaworld.in/?tenant=saffron');
@@ -1130,6 +1132,7 @@ try {
   assert.equal(tenantEng.extractTenantSlugFromPath('/store/akashjewelers'), 'akashjewelers');
   assert.equal(tenantEng.extractTenantSlugFromPath('/api/provision-domain'), null);
   assert.equal(tenantEng.extractTenantSlugFromPath('/assets/index-123.js'), null);
+  assert.equal(tenantEng.isSharedPortalHost('jewelery.ogaworld.in'), true);
   assert.equal(tenantEng.isSharedPortalHost('erp.ogaworld.in'), true);
   assert.equal(tenantEng.isSharedPortalHost('akashjewelers.ogaworld.in'), false);
   const subAliasMatch = tenantEng.findTenantByIdentifier('akashjewelers', [{

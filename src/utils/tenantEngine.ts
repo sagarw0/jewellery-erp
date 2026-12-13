@@ -8,10 +8,11 @@ import {
 } from '../types/erp';
 
 export const DEFAULT_TENANT_ID = 'ten_akshay';
+export const SAAS_PORTAL_ORIGIN = 'https://jewelery.ogaworld.in';
 export const PLATFORM_TENANTS_KEY = 'swarna_platform_tenants';
 export const ACTIVE_TENANT_KEY = 'swarna_active_tenant_id';
 
-const SHARED_PORTAL_SUBDOMAINS = new Set(['www', 'app', 'erp', 'portal', 'swarna']);
+const SHARED_PORTAL_SUBDOMAINS = new Set(['www', 'app', 'erp', 'portal', 'swarna', 'jewelery', 'jewellery']);
 const RESERVED_PATH_SEGMENTS = new Set([
   'api',
   'assets',
@@ -166,15 +167,22 @@ export function verifySellerCredentials(
   return { ok: false, error: `Unrecognized Seller Admin ID "${cleanId}". Verify your Owner ID & Password.` };
 }
 
+export function resolveDefaultPortalOrigin(): string {
+  if (typeof window !== 'undefined' && window.location?.origin) {
+    const h = (window.location.hostname || '').trim().toLowerCase();
+    if (h === 'localhost' || h === '127.0.0.1') {
+      return window.location.origin.replace(/\/+$/, '');
+    }
+    return SAAS_PORTAL_ORIGIN;
+  }
+  return SAAS_PORTAL_ORIGIN;
+}
+
 export function buildBuyerLaunchUrls(
   tenant: Pick<TenantConfig, 'slug' | 'custom_domain' | 'shop_code'>,
   originOverride?: string
 ): { cleanPathUrl: string; directAppUrl: string; customDomainUrl: string } {
-  const origin =
-    originOverride ||
-    (typeof window !== 'undefined' && window.location?.origin
-      ? window.location.origin
-      : 'https://akshayjewellers.ogaworld.in');
+  const origin = originOverride || resolveDefaultPortalOrigin();
   const cleanOrigin = origin.replace(/\/+$/, '');
   const cleanPathUrl = `${cleanOrigin}/${encodeURIComponent(tenant.slug)}`;
   const directAppUrl = `${cleanOrigin}/?tenant=${encodeURIComponent(tenant.slug)}`;

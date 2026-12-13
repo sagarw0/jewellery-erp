@@ -80,7 +80,9 @@ export function buildPartnerPortalLink({
   if (refNo) params.set('ref', refNo);
   const norm = normalizeMobile10(phone);
   if (norm) params.set('mobile', norm);
-  return `${origin}/?${params.toString()}`;
+  return tenantSlug
+    ? `${origin}/${encodeURIComponent(tenantSlug)}/?${params.toString()}`
+    : `${origin}/?${params.toString()}`;
 }
 
 /** Generate WhatsApp click-to-chat URL with pre-filled Vendor PO summary & Portal Link */
