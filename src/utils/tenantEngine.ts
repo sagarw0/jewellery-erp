@@ -11,6 +11,72 @@ export const DEFAULT_TENANT_ID = 'ten_akshay';
 export const PLATFORM_TENANTS_KEY = 'swarna_platform_tenants';
 export const ACTIVE_TENANT_KEY = 'swarna_active_tenant_id';
 
+const SHARED_PORTAL_SUBDOMAINS = new Set(['www', 'app', 'erp', 'portal', 'swarna']);
+const RESERVED_PATH_SEGMENTS = new Set([
+  'api',
+  'assets',
+  'images',
+  'static',
+  'public',
+  'src',
+  'node_modules',
+  'favicon.ico',
+  'robots.txt',
+  'sitemap.xml',
+  'manifest.json',
+  'index.html',
+]);
+
+export function isSharedPortalHost(hostname: string): boolean {
+  const host = (hostname || '').trim().toLowerCase();
+  if (!host || host === 'localhost' || host === '127.0.0.1' || host.endsWith('.vercel.app') || host === 'ogaworld.in') {
+    return true;
+  }
+  const sub = host.split('.')[0];
+  return Boolean(sub && SHARED_PORTAL_SUBDOMAINS.has(sub));
+}
+
+/**
+ * Extracts a buyer store slug from clean path URLs like:
+ *   /akashjewelers
+ *   /store/akashjewelers
+ *   /shop/akashjewelers
+ * Returns null for '/', static assets (/assets/..., *.js), or /api/* endpoints.
+ */
+export function extractTenantSlugFromPath(pathnameInput?: string): string | null {
+  const rawPath =
+    pathnameInput !== undefined
+      ? pathnameInput
+      : typeof window !== 'undefined' && window.location?.pathname
+        ? window.location.pathname
+        : '';
+  const parts = rawPath
+    .split('/')
+    .map((p) => {
+      try {
+        return decodeURIComponent(p.trim());
+      } catch {
+        return p.trim();
+      }
+    })
+    .filter(Boolean);
+  if (parts.length === 0) return null;
+
+  const first = parts[0].toLowerCase();
+  if (RESERVED_PATH_SEGMENTS.has(first) || first.includes('.')) return null;
+
+  if ((first === 'store' || first === 'shop') && parts.length >= 2) {
+    const candidate = parts[1].toLowerCase();
+    if (!candidate || RESERVED_PATH_SEGMENTS.has(candidate) || candidate.includes('.')) return null;
+    return /^[a-z0-9][a-z0-9_-]*$/.test(candidate) ? candidate : null;
+  }
+
+  if (parts.length === 1 && /^[a-z0-9][a-z0-9_-]*$/.test(first)) {
+    return first;
+  }
+  return null;
+}
+
 export interface ProvisionedStaffSeed {
   code: string;
   name: string;
@@ -103,17 +169,18 @@ export function verifySellerCredentials(
 export function buildBuyerLaunchUrls(
   tenant: Pick<TenantConfig, 'slug' | 'custom_domain' | 'shop_code'>,
   originOverride?: string
-): { directAppUrl: string; customDomainUrl: string } {
+): { cleanPathUrl: string; directAppUrl: string; customDomainUrl: string } {
   const origin =
     originOverride ||
     (typeof window !== 'undefined' && window.location?.origin
       ? window.location.origin
       : 'https://akshayjewellers.ogaworld.in');
   const cleanOrigin = origin.replace(/\/+$/, '');
+  const cleanPathUrl = `${cleanOrigin}/${encodeURIComponent(tenant.slug)}`;
   const directAppUrl = `${cleanOrigin}/?tenant=${encodeURIComponent(tenant.slug)}`;
   const host = (tenant.custom_domain || `${tenant.slug}.ogaworld.in`).trim().toLowerCase();
   const customDomainUrl = host.startsWith('http') ? host : `https://${host}`;
-  return { directAppUrl, customDomainUrl };
+  return { cleanPathUrl, directAppUrl, customDomainUrl };
 }
 
 export const DEFAULT_TENANT: TenantConfig = {
@@ -242,11 +309,15 @@ export function findTenantByIdentifier(
 ): TenantConfig | undefined {
   const clean = (identifier || '').trim().toLowerCase();
   if (!clean) return undefined;
+  const cleanSub = clean.includes('.') ? clean.split('.')[0] : '';
   return tenants.find(
     (t) =>
       t.id.toLowerCase() === clean ||
       t.slug.toLowerCase() === clean ||
       t.shop_code.toLowerCase() === clean ||
+      (cleanSub &&
+        !SHARED_PORTAL_SUBDOMAINS.has(cleanSub) &&
+        (t.slug.toLowerCase() === cleanSub || t.shop_code.toLowerCase() === cleanSub)) ||
       (t.custom_domain &&
         (t.custom_domain.toLowerCase() === clean ||
           t.custom_domain.split('.')[0].toLowerCase() === clean))
@@ -255,10 +326,11 @@ export function findTenantByIdentifier(
 
 /**
  * Resolves the active tenant strictly from:
- * 1) URL query (?tenant=...)
- * 2) Hostname / subdomain (e.g. shreehari.ogaworld.in -> ten_shreehari)
- * 3) Selected active tenant persisted for shared localhost/app URL
- * 4) Default demo tenant (ten_akshay)
+ * 1) URL query (?tenant=... / ?shop=...)
+ * 2) Clean path URL (/akashjewelers or /store/akashjewelers)
+ * 3) Dedicated custom hostname / subdomain (e.g. shreehari.ogaworld.in -> ten_shreehari)
+ * 4) Selected active tenant persisted for shared portal/localhost URL
+ * 5) Default demo tenant (ten_akshay)
  */
 export function resolveActiveTenantFromBrowser(
   tenants: TenantConfig[] = getRegisteredTenants()
@@ -272,15 +344,21 @@ export function resolveActiveTenantFromBrowser(
         if (matched) return { tenant: matched, lockedByDomain: true };
       }
 
+      const pathTenant = extractTenantSlugFromPath(window.location.pathname);
+      if (pathTenant) {
+        const matchedByPath = findTenantByIdentifier(pathTenant, tenants);
+        if (matchedByPath) return { tenant: matchedByPath, lockedByDomain: true };
+      }
+
       const host = (window.location.hostname || '').trim().toLowerCase();
-      if (host && host !== 'localhost' && host !== '127.0.0.1') {
+      if (!isSharedPortalHost(host)) {
         const exactDomain = tenants.find(
           (t) => t.custom_domain && t.custom_domain.toLowerCase() === host
         );
         if (exactDomain) return { tenant: exactDomain, lockedByDomain: true };
 
         const sub = host.split('.')[0];
-        if (sub && sub !== 'www' && sub !== 'app') {
+        if (sub) {
           const bySub = findTenantByIdentifier(sub, tenants);
           if (bySub) return { tenant: bySub, lockedByDomain: true };
         }
@@ -317,20 +395,20 @@ export function detectRequestedUnmatchedTenantIdentifier(
       return matched ? null : queryTenant;
     }
 
+    const pathTenant = extractTenantSlugFromPath(window.location.pathname);
+    if (pathTenant) {
+      const matchedByPath = findTenantByIdentifier(pathTenant, tenants);
+      return matchedByPath ? null : pathTenant;
+    }
+
     const host = (window.location.hostname || '').trim().toLowerCase();
-    if (
-      host &&
-      host !== 'localhost' &&
-      host !== '127.0.0.1' &&
-      !host.endsWith('.vercel.app') &&
-      host !== 'ogaworld.in'
-    ) {
+    if (!isSharedPortalHost(host)) {
       const exactDomain = tenants.find(
         (t) => t.custom_domain && t.custom_domain.toLowerCase() === host
       );
       if (exactDomain) return null;
       const sub = host.split('.')[0];
-      if (sub && sub !== 'www' && sub !== 'app') {
+      if (sub) {
         const bySub = findTenantByIdentifier(sub, tenants);
         if (bySub) return null;
       }
@@ -623,11 +701,13 @@ export function provisionNewTenantBuyer(input: NewTenantOnboardingInput): {
   const nowIso = new Date().toISOString().slice(0, 10);
 
   const ownerCode = (input.owner_code || 'OWNER-01').trim().toUpperCase();
-  const normalizedCustomDomain = (input.custom_domain || `${cleanSlug}.ogaworld.in`)
-    .trim()
-    .toLowerCase()
-    .replace(/^https?:\/\//, '')
-    .replace(/\/+$/, '');
+  const normalizedCustomDomain = input.custom_domain
+    ? input.custom_domain
+        .trim()
+        .toLowerCase()
+        .replace(/^https?:\/\//, '')
+        .replace(/\/+$/, '')
+    : undefined;
   const tenant: TenantConfig = {
     id: tenantId,
     slug: cleanSlug,

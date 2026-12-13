@@ -1,6 +1,7 @@
 import { CatalogueEnquiry, ShopCatalogueConfig, StockItem } from '../types/erp';
 import { roundTo } from './calculations';
 import { formatWhatsAppDigits } from './partnerLinks';
+import { extractTenantSlugFromPath } from './tenantEngine';
 
 export const INITIAL_SHOP_CATALOGUES: ShopCatalogueConfig[] = [
   {
@@ -88,16 +89,23 @@ export function parseCatalogueQueryParams(searchStr?: string): {
   };
 }
 
+function getPathPrefixForOrigin(origin?: string): string {
+  if (origin) return '';
+  const slug = extractTenantSlugFromPath();
+  return slug ? `/${encodeURIComponent(slug)}` : '';
+}
+
 export function buildShopCatalogueUrl(
   shopSlug: string,
   origin?: string,
   itemId?: string
 ): string {
   const base = getAppOrigin(origin);
+  const pathPrefix = getPathPrefixForOrigin(origin);
   const params = new URLSearchParams();
   params.set('catalogue', shopSlug);
   if (itemId) params.set('item', itemId);
-  return `${base}/?${params.toString()}`;
+  return `${base}${pathPrefix}/?${params.toString()}`;
 }
 
 export function buildNamabhDirectItemUrl(
@@ -106,10 +114,11 @@ export function buildNamabhDirectItemUrl(
   origin?: string
 ): string {
   const base = getAppOrigin(origin);
+  const pathPrefix = getPathPrefixForOrigin(origin);
   const params = new URLSearchParams();
   params.set('namabh_item', itemId);
   if (shopId) params.set('shop', shopId);
-  return `${base}/?${params.toString()}`;
+  return `${base}${pathPrefix}/?${params.toString()}`;
 }
 
 export function resolveStockItemImage(item: Pick<StockItem, 'item_name' | 'category' | 'image_url'>): string {

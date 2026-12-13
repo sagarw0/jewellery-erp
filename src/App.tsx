@@ -37,8 +37,10 @@ import {
   detectRequestedUnmatchedTenantIdentifier,
   ensureSecondSampleTenantSeeded,
   ensureTenantSeeded,
+  extractTenantSlugFromPath,
   findTenantByIdentifier,
   getRegisteredTenants,
+  isSharedPortalHost,
   ProvisionedStaffSeed,
   resolveActiveTenantFromBrowser,
   saveRegisteredTenant,
@@ -714,10 +716,12 @@ export function App() {
       try {
         const searchParams = new URLSearchParams(window.location.search);
         const paramTenant = (searchParams.get('tenant') || searchParams.get('shop') || '').trim().toLowerCase();
+        const pathTenant = (extractTenantSlugFromPath(window.location.pathname) || '').trim().toLowerCase();
+        const requestedSlug = paramTenant || pathTenant;
         const host = window.location.hostname.toLowerCase();
         const localTenants = getRegisteredTenants();
 
-        if (activeTenant.id === DEFAULT_TENANT_ID && !paramTenant) {
+        if (activeTenant.id === DEFAULT_TENANT_ID && !requestedSlug) {
           cloudService.listAllTenants().then((remoteList) => {
             if (cancelled || !remoteList || remoteList.length === 0) return;
             remoteList.forEach((rt) => saveRegisteredTenant(rt));
@@ -725,13 +729,13 @@ export function App() {
           });
         }
 
-        const matchedLocally = paramTenant
+        const matchedLocally = requestedSlug
           ? localTenants.find(
               (t) =>
-                t.slug.toLowerCase() === paramTenant ||
-                t.shop_code.toLowerCase() === paramTenant ||
-                t.id === paramTenant ||
-                (t.custom_domain && t.custom_domain.split('.')[0].toLowerCase() === paramTenant)
+                t.slug.toLowerCase() === requestedSlug ||
+                t.shop_code.toLowerCase() === requestedSlug ||
+                t.id === requestedSlug ||
+                (t.custom_domain && t.custom_domain.split('.')[0].toLowerCase() === requestedSlug)
             )
           : undefined;
 
@@ -768,8 +772,8 @@ export function App() {
           return 'switched';
         };
 
-        if (paramTenant && !matchedLocally) {
-          const lookup = await cloudService.getTenantLookupWithDiag(paramTenant);
+        if (requestedSlug && !matchedLocally) {
+          const lookup = await cloudService.getTenantLookupWithDiag(requestedSlug);
           const remote = lookup.tenant;
           if (!cancelled && remote) {
             return await hydrateAndActivateRemoteTenant(remote);
@@ -777,20 +781,13 @@ export function App() {
           if (!cancelled) {
             const diag = lookup.error
               ? lookup.error
-              : `Supabase reachable (${lookup.count ?? 0} store(s): ${(lookup.knownCodes || []).join(', ') || 'none'}). "${paramTenant}" not uploaded yet.`;
-            setRemoteTenantStatus({ status: 'not_found', requestedId: paramTenant, diagMessage: diag });
+              : `Supabase reachable (${lookup.count ?? 0} store(s): ${(lookup.knownCodes || []).join(', ') || 'none'}). "${requestedSlug}" not uploaded yet.`;
+            setRemoteTenantStatus({ status: 'not_found', requestedId: requestedSlug, diagMessage: diag });
             return 'not_found';
           }
         }
 
-        if (
-          !paramTenant &&
-          host &&
-          host !== 'localhost' &&
-          host !== '127.0.0.1' &&
-          !host.endsWith('.vercel.app') &&
-          host !== 'ogaworld.in'
-        ) {
+        if (!requestedSlug && !isSharedPortalHost(host)) {
           const sub = host.split('.')[0];
           const domainMatchLocal = localTenants.find(
             (t) =>
@@ -2172,7 +2169,9 @@ export function App() {
           setPreviewCatalogueSlug(slug);
           setPreviewCatalogueItemId(undefined);
           try {
-            window.history.replaceState({}, '', `/?catalogue=${encodeURIComponent(slug)}`);
+            const pSlug = extractTenantSlugFromPath();
+            const basePath = pSlug ? `/${encodeURIComponent(pSlug)}` : '/';
+            window.history.replaceState({}, '', `${basePath}?catalogue=${encodeURIComponent(slug)}`);
           } catch { }
         }}
         onSubmitEnquiry={(enq) => {
@@ -2189,7 +2188,9 @@ export function App() {
           setCurrentSection('stock');
           setStockSubView('stock_report');
           try {
-            window.history.replaceState({}, '', `/?namabh_item=${encodeURIComponent(itemId)}`);
+            const pSlug = extractTenantSlugFromPath();
+            const basePath = pSlug ? `/${encodeURIComponent(pSlug)}` : '/';
+            window.history.replaceState({}, '', `${basePath}?namabh_item=${encodeURIComponent(itemId)}`);
           } catch { }
         }}
         onExitStorefront={
@@ -2198,7 +2199,8 @@ export function App() {
               setPreviewCatalogueSlug(null);
               setPreviewCatalogueItemId(undefined);
               try {
-                window.history.replaceState({}, '', '/');
+                const pSlug = extractTenantSlugFromPath();
+                window.history.replaceState({}, '', pSlug ? `/${encodeURIComponent(pSlug)}` : '/');
               } catch { }
             }
             : undefined
@@ -3302,7 +3304,8 @@ export function App() {
           setInspectedNamabhItemId(null);
           try {
             if (window.location.search.includes('namabh_item=')) {
-              window.history.replaceState({}, '', '/');
+              const pSlug = extractTenantSlugFromPath();
+              window.history.replaceState({}, '', pSlug ? `/${encodeURIComponent(pSlug)}` : '/');
             }
           } catch { }
         }}

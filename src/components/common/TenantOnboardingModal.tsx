@@ -133,9 +133,6 @@ export const TenantOnboardingModal: React.FC<TenantOnboardingModalProps> = ({
     if (!shopCode || slugifyTenantCode(shopCode) === slugifyTenantCode(companyName)) {
       setShopCode(clean.toUpperCase());
     }
-    if (!customDomain || customDomain.endsWith('.ogaworld.in')) {
-      setCustomDomain(clean ? `${clean}.ogaworld.in` : '');
-    }
   };
 
   const addBranchDraft = () => {
@@ -343,7 +340,8 @@ export const TenantOnboardingModal: React.FC<TenantOnboardingModalProps> = ({
             const urls = buildBuyerLaunchUrls(provisionedResult.tenant);
             const welcomeKit = [
               `Welcome to ${provisionedResult.tenant.company_name} ERP (Powered by Swarna ERP)`,
-              `Login Application URL: ${urls.directAppUrl}`,
+              `Login Application URL: ${urls.cleanPathUrl}`,
+              `Direct Backup URL: ${urls.directAppUrl}`,
               `Buyer Login Code: ${provisionedResult.tenant.shop_code}`,
               `Owner ID: ${provisionedResult.ownerUser.code}`,
               `Owner Password: ${provisionedResult.ownerUser.password}`,
@@ -489,31 +487,30 @@ export const TenantOnboardingModal: React.FC<TenantOnboardingModalProps> = ({
                 {/* Direct Live Application Link + Copy Link */}
                 <div className={`p-4 rounded-xl border space-y-3 ${isDark ? 'bg-white/5 border-white/15' : 'bg-slate-50 border-slate-200'}`}>
                   <div>
-                    <label className="block text-[10.5px] font-extrabold uppercase tracking-wider mb-1 text-[#97144d]">
-                      Buyer Direct Application URL (Works Immediately Live)
+                    <label className="block text-[10.5px] font-extrabold uppercase tracking-wider mb-1 text-emerald-600">
+                      Clean Store URL (Zero DNS Required — Live in 0 Seconds!)
                     </label>
                     <div className="flex items-center gap-2">
                       <input
                         type="text"
                         readOnly
-                        data-testid="sold-shop-direct-url"
-                        value={urls.directAppUrl}
+                        data-testid="sold-shop-path-url"
+                        value={urls.cleanPathUrl}
                         className={`flex-1 px-3 py-2 rounded-lg border font-mono text-xs font-bold ${inputCls}`}
                       />
                       <button
                         type="button"
-                        data-testid="copy-sold-shop-url"
-                        onClick={() => handleCopyText('directUrl', urls.directAppUrl)}
-                        className="px-3.5 py-2 rounded-lg bg-[#97144d] hover:bg-[#800f40] text-white font-bold flex items-center gap-1.5 shrink-0 cursor-pointer"
+                        onClick={() => handleCopyText('cleanPathUrl', urls.cleanPathUrl)}
+                        className="px-3.5 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold flex items-center gap-1.5 shrink-0 cursor-pointer"
                       >
-                        {copiedKey === 'directUrl' ? <Check className="w-4 h-4" /> : <Copy className="w-4 h-4" />}
-                        <span>{copiedKey === 'directUrl' ? 'Copied Link!' : 'Copy Link'}</span>
+                        {copiedKey === 'cleanPathUrl' ? <Check className="w-4 h-4" /> : <Copy className="w-4 h-4" />}
+                        <span>{copiedKey === 'cleanPathUrl' ? 'Copied URL!' : 'Copy Store URL'}</span>
                       </button>
                       <a
-                        href={urls.directAppUrl}
+                        href={urls.cleanPathUrl}
                         target="_blank"
                         rel="noopener noreferrer"
-                        className="px-3 py-2 rounded-lg border border-[#97144d]/40 text-[#97144d] hover:bg-rose-500/10 font-bold flex items-center gap-1 shrink-0"
+                        className="px-3 py-2 rounded-lg border border-emerald-500/40 text-emerald-600 hover:bg-emerald-500/10 font-bold flex items-center gap-1 shrink-0"
                       >
                         <ExternalLink className="w-3.5 h-3.5" />
                         <span>Open</span>
@@ -522,26 +519,61 @@ export const TenantOnboardingModal: React.FC<TenantOnboardingModalProps> = ({
                   </div>
 
                   <div>
-                    <label className="block text-[10.5px] font-bold uppercase tracking-wider mb-1 opacity-75">
-                      Custom Subdomain URL (Auto-attached to Vercel — Ready after GoDaddy CNAME)
+                    <label className="block text-[10.5px] font-extrabold uppercase tracking-wider mb-1 text-[#97144d]">
+                      Buyer Direct Query URL (?tenant= — Same Store)
                     </label>
                     <div className="flex items-center gap-2">
                       <input
                         type="text"
                         readOnly
-                        value={urls.customDomainUrl}
+                        data-testid="sold-shop-direct-url"
+                        value={urls.directAppUrl}
                         className={`flex-1 px-3 py-1.5 rounded-lg border font-mono text-xs ${inputCls}`}
                       />
                       <button
                         type="button"
-                        onClick={() => handleCopyText('customDomainUrl', urls.customDomainUrl)}
-                        className="px-3 py-1.5 rounded-lg bg-slate-600 hover:bg-slate-700 text-white font-bold flex items-center gap-1 shrink-0 cursor-pointer"
+                        data-testid="copy-sold-shop-url"
+                        onClick={() => handleCopyText('directUrl', urls.directAppUrl)}
+                        className="px-3 py-1.5 rounded-lg bg-[#97144d] hover:bg-[#800f40] text-white font-bold flex items-center gap-1.5 shrink-0 cursor-pointer"
                       >
-                        {copiedKey === 'customDomainUrl' ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
-                        <span>{copiedKey === 'customDomainUrl' ? 'Copied' : 'Copy Domain'}</span>
+                        {copiedKey === 'directUrl' ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                        <span>{copiedKey === 'directUrl' ? 'Copied Link!' : 'Copy Link'}</span>
                       </button>
+                      <a
+                        href={urls.directAppUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="px-2.5 py-1.5 rounded-lg border border-[#97144d]/40 text-[#97144d] hover:bg-rose-500/10 font-bold flex items-center gap-1 shrink-0"
+                      >
+                        <ExternalLink className="w-3.5 h-3.5" />
+                        <span>Open</span>
+                      </a>
                     </div>
                   </div>
+
+                  {provisionedResult.tenant.custom_domain && (
+                    <div>
+                      <label className="block text-[10.5px] font-bold uppercase tracking-wider mb-1 opacity-75">
+                        Optional Custom Subdomain URL (Auto-attached to Vercel — Ready after GoDaddy CNAME)
+                      </label>
+                      <div className="flex items-center gap-2">
+                        <input
+                          type="text"
+                          readOnly
+                          value={urls.customDomainUrl}
+                          className={`flex-1 px-3 py-1.5 rounded-lg border font-mono text-xs ${inputCls}`}
+                        />
+                        <button
+                          type="button"
+                          onClick={() => handleCopyText('customDomainUrl', urls.customDomainUrl)}
+                          className="px-3 py-1.5 rounded-lg bg-slate-600 hover:bg-slate-700 text-white font-bold flex items-center gap-1 shrink-0 cursor-pointer"
+                        >
+                          {copiedKey === 'customDomainUrl' ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                          <span>{copiedKey === 'customDomainUrl' ? 'Copied' : 'Copy Domain'}</span>
+                        </button>
+                      </div>
+                    </div>
+                  )}
                 </div>
 
                 {/* Owner Credentials + Welcome Kit */}
@@ -644,13 +676,13 @@ export const TenantOnboardingModal: React.FC<TenantOnboardingModalProps> = ({
             <div className="sm:col-span-2">
               <label className="block font-bold mb-1 text-[11px] flex items-center gap-1">
                 <Globe className="w-3.5 h-3.5 text-amber-500" />
-                <span>Tenant Subdomain / Domain Mapping</span>
+                <span>Optional Custom Domain (Leave blank for instant Zero-DNS Path URL)</span>
               </label>
               <input
                 type="text"
                 value={customDomain}
                 onChange={(e) => setCustomDomain(e.target.value.toLowerCase())}
-                placeholder="e.g. kalyan.ogaworld.in"
+                placeholder="Leave blank for /shopslug (or e.g. vip.ogaworld.in)"
                 className={`w-full px-3 py-1.5 rounded-lg border font-mono ${inputCls}`}
               />
             </div>

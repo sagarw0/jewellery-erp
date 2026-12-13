@@ -570,11 +570,16 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           }`}
         >
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-500/20 pb-2.5">
-            <div className="flex items-center gap-2">
-              <Globe className="w-4 h-4 text-[#97144d]" />
-              <h3 className="font-bold uppercase tracking-wider">
-                Sold Jewellery Shops &amp; Live Application URLs ({allTenants.length})
-              </h3>
+            <div className="space-y-0.5">
+              <div className="flex items-center gap-2">
+                <Globe className="w-4 h-4 text-[#97144d]" />
+                <h3 className="font-bold uppercase tracking-wider">
+                  Sold Jewellery Shops &amp; Live Application URLs ({allTenants.length})
+                </h3>
+              </div>
+              <p className="text-[10.5px] opacity-70">
+                Clean store URLs (<span className="font-mono font-semibold">/{'{shop_slug}'}</span>) work instantly in 0s with zero GoDaddy DNS setup required.
+              </p>
             </div>
             {isPlatformSellerStore && onOpenTenantOnboarding && (
               <button
@@ -637,29 +642,29 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     <input
                       type="text"
                       readOnly
-                      value={urls.directAppUrl}
-                      className={`flex-1 px-2.5 py-1 rounded-lg border font-mono text-[10.5px] ${
-                        isDark ? 'bg-[#081020] border-white/15 text-slate-200' : 'bg-white border-slate-300 text-slate-800'
+                      value={urls.cleanPathUrl}
+                      className={`flex-1 px-2.5 py-1 rounded-lg border font-mono text-[10.5px] font-bold ${
+                        isDark ? 'bg-[#081020] border-white/15 text-emerald-300' : 'bg-white border-slate-300 text-emerald-800'
                       }`}
                     />
                     <button
                       type="button"
                       onClick={() => {
-                        navigator.clipboard?.writeText(urls.directAppUrl)?.catch(() => {});
+                        navigator.clipboard?.writeText(urls.cleanPathUrl)?.catch(() => {});
                         setCopiedUrlId(t.id);
                         setTimeout(() => setCopiedUrlId(null), 1800);
                       }}
                       className="px-2.5 py-1 rounded-lg bg-[#97144d] text-white text-[10.5px] font-bold flex items-center gap-1 cursor-pointer shrink-0"
                     >
                       {copiedUrlId === t.id ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
-                      <span>{copiedUrlId === t.id ? 'Copied' : 'Copy'}</span>
+                      <span>{copiedUrlId === t.id ? 'Copied' : 'Copy Link'}</span>
                     </button>
                     <a
-                      href={urls.directAppUrl}
+                      href={urls.cleanPathUrl}
                       target="_blank"
                       rel="noopener noreferrer"
                       className="p-1.5 rounded-lg border border-slate-500/30 hover:bg-slate-500/10"
-                      title="Open Store URL"
+                      title="Open Clean Store URL (Zero DNS)"
                     >
                       <ExternalLink className="w-3.5 h-3.5" />
                     </a>
