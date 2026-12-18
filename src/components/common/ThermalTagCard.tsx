@@ -374,17 +374,31 @@ export const ThermalTagPreviewPanel: React.FC<ThermalTagPreviewPanelProps> = ({
 
   const activeTag = useMemo(() => {
     const id = selectedTagId || internalSelectedId;
-    return tags.find((t) => t.id === id) || tags[0] || {
-      id: 'fallback',
-      tagNo: 'JW-916-0001',
-      itemName: '22K Gold Ornament',
-      itemType: 'Gold',
-      purity: 91.6,
-      grossWt: 10.0,
-      netWt: 9.8,
-      huid: 'H91601',
-    };
+    return tags.find((t) => t.id === id) || tags[0] || null;
   }, [tags, selectedTagId, internalSelectedId]);
+
+  const selectedBulkTags = useMemo(
+    () => tags.filter((t) => checkedIds.includes(t.id)),
+    [tags, checkedIds]
+  );
+
+  const panelBox = isDark
+    ? 'bg-white/5 border-white/15 text-slate-100'
+    : 'bg-slate-50/90 border-slate-200 text-slate-800';
+
+  const mutedText = isDark ? 'text-slate-400' : 'text-slate-500';
+
+  if (!activeTag || tags.length === 0) {
+    return (
+      <div className={`border rounded-xl p-6 text-center space-y-2 ${panelBox}`}>
+        <Tag className={`w-7 h-7 mx-auto ${isDark ? 'text-rose-400' : 'text-[#97144d]'}`} />
+        <p className="font-bold text-xs">No Added Tagged Stock to Preview</p>
+        <p className={`text-[11px] max-w-md mx-auto ${mutedText}`}>
+          Only actually saved Opening Stock items (weight &gt; 0) and generated Vault Barcodes appear here. Non-added presets are excluded.
+        </p>
+      </div>
+    );
+  }
 
   const handleSelect = (tag: ThermalTagRecord) => {
     setInternalSelectedId(tag.id);
@@ -402,17 +416,6 @@ export const ThermalTagPreviewPanel: React.FC<ThermalTagPreviewPanelProps> = ({
     onBulkPrinted?.([activeTag.tagNo]);
     setTimeout(() => setPrintNotice(null), 2600);
   };
-
-  const selectedBulkTags = useMemo(
-    () => tags.filter((t) => checkedIds.includes(t.id)),
-    [tags, checkedIds]
-  );
-
-  const panelBox = isDark
-    ? 'bg-white/5 border-white/15 text-slate-100'
-    : 'bg-slate-50/90 border-slate-200 text-slate-800';
-
-  const mutedText = isDark ? 'text-slate-400' : 'text-slate-500';
 
   return (
     <div className="grid grid-cols-1 md:grid-cols-12 gap-3 text-xs">

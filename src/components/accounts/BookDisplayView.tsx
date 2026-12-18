@@ -763,6 +763,7 @@ export const BookDisplayView: React.FC<BookDisplayViewProps> = ({
                   <th className="p-3.5">City & GSTIN</th>
                   <th className="p-3.5 text-right">Cash Payable (₹)</th>
                   <th className="p-3.5 text-right">Fine Gold Due</th>
+                  <th className="p-3.5 text-right">Fine Silver Due</th>
                   <th className="p-3.5 pr-4">Phone</th>
                 </tr>
               </thead>
@@ -775,7 +776,8 @@ export const BookDisplayView: React.FC<BookDisplayViewProps> = ({
                     <td className="p-3.5 text-right font-bold text-rose-500">
                       {formatCurrency(v.opening_balance_cash)} {v.balance_type}
                     </td>
-                    <td className="p-3.5 text-right">{formatWeight(v.opening_balance_gold_fine_gm || 0)}</td>
+                    <td className="p-3.5 text-right font-semibold text-amber-500">{formatWeight(v.opening_balance_gold_fine_gm || 0)}</td>
+                    <td className="p-3.5 text-right font-semibold text-slate-500">{formatWeight(v.opening_balance_silver_fine_gm || 0)}</td>
                     <td className="p-3.5 pr-4">{v.phone}</td>
                   </tr>
                 ))}

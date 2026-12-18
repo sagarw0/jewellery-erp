@@ -832,9 +832,12 @@ export const Navbar: React.FC<NavbarProps> = ({
               title="Click to open Live Bullion Rates Center"
             >
               <TrendingUp className="w-3.5 h-3.5 text-amber-300" />
-              <span>24K: ₹{gold24kRate.toLocaleString('en-IN')}</span>
+              <span className="text-amber-200 font-semibold hidden xl:inline">India Spot:</span>
+              <span>24K: ₹{gold24kRate.toLocaleString('en-IN')}/g</span>
               <span className="opacity-40">•</span>
-              <span>22K: ₹{gold22kRate.toLocaleString('en-IN')}</span>
+              <span>22K: ₹{gold22kRate.toLocaleString('en-IN')}/g</span>
+              <span className="opacity-40">•</span>
+              <span>Ag: ₹{silverRate.toLocaleString('en-IN')}/g</span>
             </div>
 
             {/* Support */}

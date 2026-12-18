@@ -1,4 +1,5 @@
 import React from 'react';
+import { createPortal } from 'react-dom';
 import { Printer, X, Download, ShieldCheck, QrCode } from 'lucide-react';
 import { formatCurrency, formatWeight } from '../../utils/calculations';
 import { resolveActiveTenantProfile } from '../../utils/tenantEngine';
@@ -46,8 +47,8 @@ export const PrintVoucherModal: React.FC<PrintVoucherModalProps> = ({
     window.print();
   };
 
-  return (
-    <div className="fixed inset-0 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center z-50 p-4">
+  const modalContent = (
+    <div className="fixed inset-0 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center z-[100] p-4">
       <div className="bg-white border border-slate-300/90 rounded-2xl w-full max-w-3xl shadow-xl overflow-hidden animate-in fade-in zoom-in-95 duration-150 text-slate-800">
         <div className="px-5 py-3.5 bg-gradient-to-r from-blue-600 to-sky-600 text-white flex items-center justify-between no-print">
           <div className="flex items-center space-x-2">
@@ -181,4 +182,6 @@ export const PrintVoucherModal: React.FC<PrintVoucherModalProps> = ({
       </div>
     </div>
   );
+
+  return typeof document !== 'undefined' ? createPortal(modalContent, document.body) : null;
 };

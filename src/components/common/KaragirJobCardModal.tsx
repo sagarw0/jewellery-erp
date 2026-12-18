@@ -1,4 +1,5 @@
 import React from 'react';
+import { createPortal } from 'react-dom';
 import {
   Printer,
   X,
@@ -113,8 +114,8 @@ export const KaragirJobCardModal: React.FC<KaragirJobCardModalProps> = ({
   const totalRequiredNetWt = order.items.reduce((s, it) => s + (it.net_wt || 0), 0);
   const totalQty = order.items.reduce((s, it) => s + (it.qty || 0), 0);
 
-  return (
-    <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center z-50 p-4">
+  const modalContent = (
+    <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center z-[100] p-4">
       <div className="bg-white border border-amber-300 rounded-2xl w-full max-w-3xl shadow-xl border-amber-300/90 overflow-hidden animate-in fade-in zoom-in-95 duration-150 text-slate-800 flex flex-col max-h-[92vh]">
         {/* Modal Top Bar */}
         <div className="px-5 py-3.5 bg-gradient-to-r from-amber-600 via-yellow-600 to-amber-700 text-white flex items-center justify-between no-print shadow-xs">
@@ -380,4 +381,6 @@ export const KaragirJobCardModal: React.FC<KaragirJobCardModalProps> = ({
       </div>
     </div>
   );
+
+  return typeof document !== 'undefined' ? createPortal(modalContent, document.body) : null;
 };

@@ -95,6 +95,12 @@ export function collectInwardStockLots(
   const lots: InwardStockLot[] = [];
   const coveredLooseKeys = new Set<string>();
 
+  const cleanBaseName = (name: string) =>
+    (name || '')
+      .replace(/\s*\([A-Z0-9-]+\)\s*$/i, '')
+      .trim()
+      .toLowerCase();
+
   purchases.forEach((p) => {
     p.items.forEach((it, idx) => {
       const cat = it.item_name.toLowerCase().includes('silver')
@@ -106,22 +112,49 @@ export function collectInwardStockLots(
         (s) =>
           !s.is_urd &&
           s.is_loose &&
-          (s.source_invoice_no === p.header.invoice_no ||
-            (s.item_name.toLowerCase() === it.item_name.toLowerCase() &&
+          ((s.source_invoice_no === p.header.invoice_no &&
+            cleanBaseName(s.item_name) === cleanBaseName(it.item_name)) ||
+            (s.source_invoice_no === p.header.invoice_no &&
+              Math.abs(s.gross_wt - it.gross_wt) < 0.05) ||
+            (cleanBaseName(s.item_name) === cleanBaseName(it.item_name) &&
               Math.abs(s.gross_wt - it.gross_wt) < 0.05))
       );
       if (matchingLoose) coveredLooseKeys.add(matchingLoose.id);
 
       const taggedKey = `${p.header.invoice_no}::${it.item_name.toLowerCase()}`;
-      const linkedTags = stockItems
-        .filter(
-          (s) =>
-            s.tag_no &&
-            ((s.source_invoice_no && s.source_invoice_no === p.header.invoice_no && s.item_name.toLowerCase().includes(it.item_name.toLowerCase())) ||
-              (taggedBySourceInv.get(taggedKey) || []).includes(s.tag_no))
-        )
-        .map((s) => s.tag_no!)
-        .filter(Boolean);
+      const linkedStockRows = stockItems.filter(
+        (s) =>
+          !s.is_urd &&
+          !s.is_loose &&
+          Boolean(s.tag_no) &&
+          ((s.source_invoice_no &&
+            s.source_invoice_no === p.header.invoice_no &&
+            (cleanBaseName(s.item_name) === cleanBaseName(it.item_name) ||
+              s.item_name.toLowerCase().includes(it.item_name.toLowerCase()))) ||
+            (taggedBySourceInv.get(taggedKey) || []).includes(s.tag_no!))
+      );
+      const linkedTags = linkedStockRows.map((s) => s.tag_no!).filter(Boolean);
+
+      const taggedQty = linkedStockRows.reduce((s, x) => s + (Number(x.qty) || 0), 0);
+      const taggedGross = linkedStockRows.reduce((s, x) => s + (Number(x.gross_wt) || 0), 0);
+      const taggedNet = linkedStockRows.reduce((s, x) => s + (Number(x.net_wt) || 0), 0);
+
+      const baseQty = Math.max(1, Number(it.qty) || 1);
+      const remQty = matchingLoose
+        ? Math.max(0, Number(matchingLoose.qty) || 0)
+        : linkedTags.length > 0
+          ? Math.max(0, baseQty - taggedQty)
+          : baseQty;
+      const remGross = matchingLoose
+        ? Math.max(0, Number(matchingLoose.gross_wt) || 0)
+        : linkedTags.length > 0
+          ? Number(Math.max(0, (Number(it.gross_wt) || 0) - taggedGross).toFixed(3))
+          : Number(it.gross_wt) || 0;
+      const remNet = matchingLoose
+        ? Math.max(0, Number(matchingLoose.net_wt) || 0)
+        : linkedTags.length > 0
+          ? Number(Math.max(0, (Number(it.net_wt) || 0) - taggedNet).toFixed(3))
+          : Number(it.net_wt) || 0;
 
       lots.push({
         lotId: `inward-pur-${p.id}-${idx}`,
@@ -132,17 +165,17 @@ export function collectInwardStockLots(
         stockId: matchingLoose?.id,
         itemName: it.item_name,
         category: cat,
-        qty: Math.max(1, Number(matchingLoose?.qty ?? it.qty) || 1),
-        grossWt: Number(matchingLoose?.gross_wt ?? it.gross_wt) || 0,
+        qty: remQty,
+        grossWt: remGross,
         blackBeats: Number(it.black_b) || 0,
         stoneWt: Number(it.stone_wt) || 0,
-        netWt: Number(matchingLoose?.net_wt ?? it.net_wt) || 0,
+        netWt: remNet,
         purity: Number(it.purity) || 91.6,
         wastagePct: Number(it.wastage_pct) || 0,
         ratePerGm: Number(it.rate) || 0,
         huid: it.huid || matchingLoose?.huid || '',
         imageUrl: matchingLoose?.image_url,
-        isBarcoded: linkedTags.length > 0 && !matchingLoose,
+        isBarcoded: remQty <= 0 && remNet <= 0.001 && linkedTags.length > 0,
         linkedTags,
       });
     });

@@ -52,7 +52,16 @@ export interface BarcodeViewProps {
   onClose: () => void;
   goldRate?: number;
   onSaveStockItem?: (item: StockItem) => void;
-  onSaveBarcodeBatch?: (items: StockItem[], replacedLooseIds?: string[]) => void;
+  onSaveBarcodeBatch?: (
+    items: StockItem[],
+    replacedLooseIds?: string[],
+    looseDeductions?: {
+      stockId: string;
+      qtyDeducted: number;
+      grossDeducted: number;
+      netDeducted: number;
+    }[]
+  ) => void;
   onUpdateStockItemImage?: (stockIdOrTagNo: string, imageUrl: string | undefined) => void;
   onNavigateToSingleBarcode?: () => void;
   companyName?: string;
@@ -297,11 +306,82 @@ export const BarcodeView: React.FC<BarcodeViewProps> = ({
   // Grid Data (starts empty prior to user selecting an item or generating inward barcodes)
   const [gridRows, setGridRows] = useState<BarcodeGridRow[]>([]);
 
-  // Inward stock collected directly from Purchase Invoices and loose stock
+  // Active lot context when queueing rows individually
+  const [selectedLotId, setSelectedLotId] = useState<string>('');
+
+  // Inward stock collected directly from Purchase Invoices and loose stock (never fabricated presets)
   const inwardLots = useMemo(
     () => collectInwardStockLots(purchases, stockItems),
     [purchases, stockItems]
   );
+
+  // Live queue consumption per inward lot (automatically reduces Qty & Weight as soon as added to queue)
+  const inwardLotsWithRemaining = useMemo(() => {
+    const cleanName = (s: string) => s.replace(/\s*\([A-Z0-9-]+\)\s*$/i, '').trim().toLowerCase();
+    return inwardLots.map((lot) => {
+      const queuedForLot = gridRows.filter((r: any) => {
+        if (r.source_lot_id && r.source_lot_id === lot.lotId) return true;
+        if (lot.stockId && r.source_stock_id && r.source_stock_id === lot.stockId) return true;
+        if (!r.source_lot_id && !r.source_stock_id && r.source_invoice_no === lot.voucherNo) {
+          return cleanName(r.item_name || '') === cleanName(lot.itemName);
+        }
+        return false;
+      });
+      const queuedQty = queuedForLot.reduce((s, r) => s + Math.max(1, parseInt(String(r.qty), 10) || 1), 0);
+      const queuedGross = Number(
+        queuedForLot.reduce((s, r) => s + (parseFloat(String(r.gross_wt)) || 0), 0).toFixed(3)
+      );
+      const queuedNet = Number(
+        queuedForLot.reduce((s, r) => s + (parseFloat(String(r.net_wt)) || 0), 0).toFixed(3)
+      );
+      const remainingQty = Math.max(0, lot.qty - queuedQty);
+      const remainingGrossWt = Number(Math.max(0, lot.grossWt - queuedGross).toFixed(3));
+      const remainingNetWt = Number(Math.max(0, lot.netWt - queuedNet).toFixed(3));
+      return {
+        ...lot,
+        queuedQty,
+        queuedGross,
+        queuedNet,
+        remainingQty,
+        remainingGrossWt,
+        remainingNetWt,
+      };
+    });
+  }, [inwardLots, gridRows]);
+
+  const totalRemainingLooseNet = useMemo(
+    () =>
+      Number(
+        inwardLotsWithRemaining
+          .filter((l) => !l.isBarcoded && l.remainingNetWt > 0)
+          .reduce((s, l) => s + l.remainingNetWt, 0)
+          .toFixed(3)
+      ),
+    [inwardLotsWithRemaining]
+  );
+
+  // Group multi-item Purchase Invoices so multi-item stocks show total weight clearly
+  const multiItemVoucherGroups = useMemo(() => {
+    const map = new Map<string, typeof inwardLotsWithRemaining>();
+    inwardLotsWithRemaining
+      .filter((l) => !l.isBarcoded && l.remainingQty > 0)
+      .forEach((l) => {
+        const list = map.get(l.voucherNo) || [];
+        list.push(l);
+        map.set(l.voucherNo, list);
+      });
+    return Array.from(map.entries())
+      .filter(([, list]) => list.length > 1)
+      .map(([voucherNo, lots]) => ({
+        voucherNo,
+        supplierName: lots[0]?.supplierName || 'Supplier',
+        lots,
+        itemCount: lots.length,
+        totalQty: lots.reduce((s, l) => s + l.remainingQty, 0),
+        totalGrossWt: Number(lots.reduce((s, l) => s + l.remainingGrossWt, 0).toFixed(3)),
+        totalNetWt: Number(lots.reduce((s, l) => s + l.remainingNetWt, 0).toFixed(3)),
+      }));
+  }, [inwardLotsWithRemaining]);
 
   const allExistingTags = useMemo(() => {
     const tags = new Set<string>();
@@ -391,32 +471,50 @@ export const BarcodeView: React.FC<BarcodeViewProps> = ({
     alert(`⚖️ Digital Scale: Synchronized Gross Weight ${simulated}g to row #${activeRowIndex + 1} (${gridRows[activeRowIndex]?.tag})`);
   };
 
-  // Add a new row to grid with collision-free unique tag generation and automatic focus
+  // Add a new row to grid with collision-free unique tag generation & automatic deduction from selected inward lot
   const handleAddRow = (focusFirstCell = true) => {
     setGridRows((prev) => {
       const existingPool = new Set<string>(allExistingTags);
       prev.forEach((r) => {
         if (r.tag) existingPool.add(r.tag.toUpperCase());
       });
-      const [uniqueTag] = generateUniqueBarcodes(selectedItem || 'Ornament', 'Gold', 1, existingPool);
-      const newRow: BarcodeGridRow = {
+      const activeLot =
+        inwardLotsWithRemaining.find((l) => l.lotId === selectedLotId && l.remainingQty > 0) ||
+        inwardLotsWithRemaining.find(
+          (l) => selectedItem && l.itemName.toLowerCase() === selectedItem.toLowerCase() && l.remainingQty > 0
+        );
+      const itemTitle = activeLot?.itemName || selectedItem || 'Ornament';
+      const catTitle = activeLot?.category || 'Gold';
+      const [uniqueTag] = generateUniqueBarcodes(itemTitle, catTitle, 1, existingPool);
+      const unitGross = activeLot && activeLot.remainingQty > 0
+        ? Number((activeLot.remainingGrossWt / activeLot.remainingQty).toFixed(3))
+        : 0;
+      const unitNet = activeLot && activeLot.remainingQty > 0
+        ? Number((activeLot.remainingNetWt / activeLot.remainingQty).toFixed(3))
+        : 0;
+      const newRow: BarcodeGridRow & { source_lot_id?: string } = {
         id: `row-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
         tag: uniqueTag,
-        item_name: selectedItem || '22K Gold Ornament',
+        item_name: itemTitle,
         qty: 1,
-        gross_wt: 0,
-        net_wt: 0,
-        purity: 91.6,
-        black_b: 0,
-        stone_wt: 0,
+        gross_wt: unitGross,
+        net_wt: unitNet,
+        purity: activeLot?.purity || 91.6,
+        black_b: activeLot ? Number((activeLot.blackBeats / Math.max(1, activeLot.qty)).toFixed(3)) : 0,
+        stone_wt: activeLot ? Number((activeLot.stoneWt / Math.max(1, activeLot.qty)).toFixed(3)) : 0,
         diamond_wt: 0,
-        mkg_gm: 450,
+        mkg_gm: catTitle === 'Silver' ? 65 : 450,
         making_pct: 0,
         size: 'Std',
         hallmark_charges: 45,
-        huid: '',
+        huid: activeLot?.huid || '',
         manual_tag: `M-${String(prev.length + 1).padStart(2, '0')}`,
-        category: 'Gold',
+        image_url: activeLot?.imageUrl,
+        source_lot_id: activeLot?.lotId,
+        source_stock_id: activeLot?.stockId,
+        source_invoice_no: activeLot?.voucherNo,
+        supplier_name: activeLot?.supplierName,
+        category: catTitle,
       };
       const newRows = [...prev, newRow];
       if (focusFirstCell) {
@@ -447,20 +545,31 @@ export const BarcodeView: React.FC<BarcodeViewProps> = ({
   // Clear all grid rows and item filter
   const handleClear = () => {
     setSelectedItem('');
+    setSelectedLotId('');
     setGridRows([]);
     setSelectedPrintRowIds([]);
     setActiveRowIndex(0);
   };
 
-  // Generate unique per-piece rows from an inwarded lot
-  const buildUniqueRowsFromInwardLot = (lot: InwardStockLot, existingPool: Set<string>): BarcodeGridRow[] => {
-    const pieceCount = Math.max(1, Math.min(25, Math.round(lot.qty || 1)));
+  // Generate unique per-piece rows from an inwarded lot (using remaining un-queued qty & weight)
+  const buildUniqueRowsFromInwardLot = (
+    lot: InwardStockLot & { remainingQty?: number; remainingGrossWt?: number; remainingNetWt?: number },
+    existingPool: Set<string>,
+    maxPiecesToQueue?: number
+  ): (BarcodeGridRow & { source_lot_id?: string })[] => {
+    const availQty = Math.max(0, lot.remainingQty ?? lot.qty ?? 1);
+    const availGross = lot.remainingGrossWt ?? lot.grossWt ?? 0;
+    const availNet = lot.remainingNetWt ?? lot.netWt ?? 0;
+    if (availQty <= 0 && availNet <= 0) return [];
+    const targetCount = maxPiecesToQueue ? Math.min(availQty || 1, maxPiecesToQueue) : availQty || 1;
+    const pieceCount = Math.max(1, Math.min(25, Math.round(targetCount)));
     const uniqueTags = generateUniqueBarcodes(lot.itemName, lot.category, pieceCount, existingPool);
     uniqueTags.forEach((t) => existingPool.add(t.toUpperCase()));
-    const perGross = parseFloat((lot.grossWt / pieceCount).toFixed(3));
-    const perBlackB = parseFloat((lot.blackBeats / pieceCount).toFixed(3));
-    const perStone = parseFloat((lot.stoneWt / pieceCount).toFixed(3));
-    const perNet = parseFloat(Math.max(0, lot.netWt / pieceCount).toFixed(3));
+    const unitQtyDenominator = Math.max(1, availQty || 1);
+    const perGross = parseFloat((availGross / unitQtyDenominator).toFixed(3));
+    const perBlackB = parseFloat((lot.blackBeats / Math.max(1, lot.qty || 1)).toFixed(3));
+    const perStone = parseFloat((lot.stoneWt / Math.max(1, lot.qty || 1)).toFixed(3));
+    const perNet = parseFloat(Math.max(0, availNet / unitQtyDenominator).toFixed(3));
 
     return uniqueTags.map((tagNo, i) => ({
       id: `inw-row-${lot.lotId}-${i}-${Date.now()}`,
@@ -480,6 +589,7 @@ export const BarcodeView: React.FC<BarcodeViewProps> = ({
       huid: lot.huid || `HM${Math.floor(1000 + Math.random() * 8999)}`,
       manual_tag: `${lot.voucherNo}-${i + 1}`,
       image_url: lot.imageUrl,
+      source_lot_id: lot.lotId,
       source_stock_id: lot.stockId,
       source_invoice_no: lot.voucherNo,
       supplier_name: lot.supplierName,
@@ -488,21 +598,55 @@ export const BarcodeView: React.FC<BarcodeViewProps> = ({
     }));
   };
 
-  const handleLoadInwardLot = (lot: InwardStockLot) => {
+  const handleLoadInwardLot = (
+    lot: InwardStockLot & { remainingQty?: number; remainingGrossWt?: number; remainingNetWt?: number },
+    piecesToAdd?: number
+  ) => {
     const pool = new Set<string>(allExistingTags);
-    const newRows = buildUniqueRowsFromInwardLot(lot, pool);
+    const newRows = buildUniqueRowsFromInwardLot(lot, pool, piecesToAdd);
+    if (newRows.length === 0) {
+      setSavedNotice(`All items & weight from ${lot.itemName} are already in the barcode queue.`);
+      setTimeout(() => setSavedNotice(null), 2400);
+      return;
+    }
+    setSelectedLotId(lot.lotId);
     setSelectedItem(lot.itemName);
-    setGridRows(newRows);
-    setSelectedPrintRowIds(newRows.map((r) => r.id));
+    if (piecesToAdd && gridRows.length > 0) {
+      setGridRows((prev) => [...prev, ...newRows]);
+      setSelectedPrintRowIds((prev) => [...prev, ...newRows.map((r) => r.id)]);
+    } else {
+      setGridRows(newRows);
+      setSelectedPrintRowIds(newRows.map((r) => r.id));
+    }
     setActiveRowIndex(0);
-    setSavedNotice(`Generated ${newRows.length} unique barcode(s) for ${lot.itemName}`);
-    setTimeout(() => setSavedNotice(null), 2600);
+    setSavedNotice(`Added ${newRows.length} item(s) to barcode queue (${newRows.reduce((s, r) => s + (Number(r.net_wt) || 0), 0).toFixed(3)}g Net deducted from inward lot)`);
+    setTimeout(() => setSavedNotice(null), 2800);
+  };
+
+  const handleLoadVoucherGroup = (voucherNo: string) => {
+    const groupLots = inwardLotsWithRemaining.filter(
+      (l) => l.voucherNo === voucherNo && !l.isBarcoded && l.remainingQty > 0
+    );
+    if (groupLots.length === 0) return;
+    const pool = new Set<string>(allExistingTags);
+    const allGenerated: BarcodeGridRow[] = [];
+    groupLots.forEach((lot) => {
+      allGenerated.push(...buildUniqueRowsFromInwardLot(lot, pool));
+    });
+    const totalW = allGenerated.reduce((s, r) => s + (Number(r.net_wt) || 0), 0).toFixed(3);
+    setSelectedLotId(groupLots[0].lotId);
+    setSelectedItem(`${voucherNo} (${groupLots.length} items • ${totalW}g Net)`);
+    setGridRows(allGenerated);
+    setSelectedPrintRowIds(allGenerated.map((r) => r.id));
+    setActiveRowIndex(0);
+    setSavedNotice(`Loaded multi-item stock ${voucherNo}: ${allGenerated.length} barcode(s), Total Net ${totalW}g`);
+    setTimeout(() => setSavedNotice(null), 2800);
   };
 
   const handleGenerateAllPendingInward = () => {
-    const pending = inwardLots.filter((l) => !l.isBarcoded);
+    const pending = inwardLotsWithRemaining.filter((l) => !l.isBarcoded && l.remainingQty > 0);
     if (pending.length === 0) {
-      setSavedNotice('All inward lots already have barcodes generated.');
+      setSavedNotice('All inward lots already have barcodes queued/generated.');
       setTimeout(() => setSavedNotice(null), 2400);
       return;
     }
@@ -511,9 +655,10 @@ export const BarcodeView: React.FC<BarcodeViewProps> = ({
     pending.forEach((lot) => {
       allGenerated.push(...buildUniqueRowsFromInwardLot(lot, pool));
     });
+    setSelectedLotId(pending[0]?.lotId || '');
     setSelectedItem(pending.length === 1 ? pending[0].itemName : `All Inward Stock (${pending.length} lots)`);
-    setGridRows(allGenerated);
-    setSelectedPrintRowIds(allGenerated.map((r) => r.id));
+    setGridRows((prev) => [...prev, ...allGenerated]);
+    setSelectedPrintRowIds((prev) => [...prev, ...allGenerated.map((r) => r.id)]);
     setActiveRowIndex(0);
     setSavedNotice(`Generated ${allGenerated.length} unique barcodes across ${pending.length} inward lot(s)`);
     setTimeout(() => setSavedNotice(null), 2800);
@@ -573,18 +718,43 @@ export const BarcodeView: React.FC<BarcodeViewProps> = ({
       };
     });
 
-    const replacedLooseIds = Array.from(
-      new Set(validRows.map((r) => r.source_stock_id).filter((id): id is string => Boolean(id)))
-    );
+    const deductionMap = new Map<
+      string,
+      { stockId: string; qtyDeducted: number; grossDeducted: number; netDeducted: number }
+    >();
+    validRows.forEach((r) => {
+      if (!r.source_stock_id) return;
+      const cur = deductionMap.get(r.source_stock_id) || {
+        stockId: r.source_stock_id,
+        qtyDeducted: 0,
+        grossDeducted: 0,
+        netDeducted: 0,
+      };
+      cur.qtyDeducted += Math.max(1, parseInt(String(r.qty), 10) || 1);
+      cur.grossDeducted = Number((cur.grossDeducted + (parseFloat(String(r.gross_wt)) || 0)).toFixed(3));
+      cur.netDeducted = Number((cur.netDeducted + (parseFloat(String(r.net_wt)) || 0)).toFixed(3));
+      deductionMap.set(r.source_stock_id, cur);
+    });
+    const looseDeductions = Array.from(deductionMap.values());
+    const replacedLooseIds = looseDeductions
+      .filter((d) => {
+        const src = stockItems.find((s) => s.id === d.stockId);
+        if (!src) return true;
+        return (src.qty || 0) - d.qtyDeducted <= 0 && (src.net_wt || 0) - d.netDeducted <= 0.001;
+      })
+      .map((d) => d.stockId);
 
     if (onSaveBarcodeBatch) {
-      onSaveBarcodeBatch(barcodedStockItems, replacedLooseIds);
+      onSaveBarcodeBatch(barcodedStockItems, replacedLooseIds, looseDeductions);
     } else if (onSaveStockItem) {
       barcodedStockItems.forEach((stk) => onSaveStockItem(stk));
     }
 
-    setSavedNotice(`Saved ${barcodedStockItems.length} unique barcode(s) to Vault Stock`);
-    setTimeout(() => setSavedNotice(null), 2800);
+    setGridRows([]);
+    setSelectedPrintRowIds([]);
+    setSelectedLotId('');
+    setSavedNotice(`Saved ${barcodedStockItems.length} unique barcode(s) to Vault Stock & updated remaining inward stock`);
+    setTimeout(() => setSavedNotice(null), 3000);
   };
 
   // Summary Totals (Safely parsed as Numbers to prevent string concatenation)
@@ -683,8 +853,8 @@ export const BarcodeView: React.FC<BarcodeViewProps> = ({
     }));
 
     const existingTagged: ThermalTagRecord[] = stockItems
-      .filter((s) => s.tag_no && !rowTags.some((r) => r.tagNo === s.tag_no))
-      .slice(0, 12)
+      .filter((s) => !s.is_urd && !s.is_loose && Boolean(s.tag_no) && (s.qty || 0) > 0 && (s.net_wt || 0) > 0 && !rowTags.some((r) => r.tagNo === s.tag_no))
+      .slice(0, 20)
       .map((s) => ({
         id: `stock-${s.id}`,
         tagNo: s.tag_no!,
@@ -700,67 +870,58 @@ export const BarcodeView: React.FC<BarcodeViewProps> = ({
     return [...rowTags, ...existingTagged];
   }, [gridRows, selectedItem, stockItems]);
 
+  // Autocomplete shows ONLY actually added/inwarded stock & tagged vault stock (ZERO non-added preset templates)
   const itemAutocompleteOptions = useMemo<AutocompleteOption<any>[]>(() => {
-    const inwardOpts: AutocompleteOption<InwardStockLot>[] = inwardLots.map((lot) => ({
-      id: lot.lotId,
-      label: lot.itemName,
-      sublabel: `${lot.voucherNo} • ${lot.supplierName} • ${lot.qty} pc(s)`,
-      badge: lot.isBarcoded ? 'Inward (Tagged)' : 'Inward Stock',
-      meta: `${lot.grossWt}g`,
-      searchText: `${lot.itemName} ${lot.voucherNo} ${lot.supplierName} ${lot.category} ${lot.huid}`,
-      data: lot,
+    const voucherGroupOpts: AutocompleteOption<any>[] = multiItemVoucherGroups.map((vg) => ({
+      id: `vg-${vg.voucherNo}`,
+      label: `${vg.voucherNo} (${vg.itemCount} items — ${vg.supplierName})`,
+      sublabel: `Multi-Item Inward • ${vg.totalQty} pcs • Gross ${vg.totalGrossWt.toFixed(3)}g • Net ${vg.totalNetWt.toFixed(3)}g`,
+      badge: 'Multi-Item Lot',
+      meta: `${vg.totalNetWt.toFixed(3)}g`,
+      searchText: `${vg.voucherNo} ${vg.supplierName} ${vg.lots.map((l) => l.itemName).join(' ')}`,
+      data: { isVoucherGroup: true, voucherNo: vg.voucherNo },
     }));
 
+    const inwardOpts: AutocompleteOption<any>[] = inwardLotsWithRemaining
+      .filter((lot) => lot.remainingQty > 0 || lot.remainingNetWt > 0)
+      .map((lot) => ({
+        id: lot.lotId,
+        label: lot.itemName,
+        sublabel: `${lot.voucherNo} • ${lot.supplierName} • Rem ${lot.remainingQty} pc(s) • Gr ${lot.remainingGrossWt}g / Net ${lot.remainingNetWt}g`,
+        badge: 'Added Inward',
+        meta: `${lot.remainingGrossWt}g`,
+        searchText: `${lot.itemName} ${lot.voucherNo} ${lot.supplierName} ${lot.category} ${lot.huid}`,
+        data: lot,
+      }));
+
     const stockOpts: AutocompleteOption<StockItem>[] = stockItems
-      .filter((s) => !s.is_urd && s.tag_no)
+      .filter((s) => !s.is_urd && Boolean(s.tag_no) && (s.qty || 0) > 0 && (s.net_wt || 0) > 0)
       .map((s) => ({
         id: `stkopt-${s.id}`,
         label: s.item_name,
-        sublabel: `Tag: ${s.tag_no} • HUID: ${s.huid || 'N/A'}`,
-        badge: 'Vault Tag',
+        sublabel: `Tag: ${s.tag_no} • ${s.qty} pc(s) • HUID: ${s.huid || 'N/A'}`,
+        badge: 'Vault Stock',
         meta: `${s.net_wt}g`,
         searchText: `${s.item_name} ${s.tag_no || ''} ${s.huid || ''} ${s.category}`,
         data: s,
       }));
 
-    const catalogOpts: AutocompleteOption<string>[] = CATALOG_ITEMS.map((c) => ({
-      id: `cat-${c}`,
-      label: c,
-      sublabel: 'Master Preset Design Batch',
-      badge: 'Catalog',
-      meta: ITEM_BATCH_PRESETS[c] ? `${ITEM_BATCH_PRESETS[c].gross}g` : '',
-      searchText: c,
-      data: c,
-    }));
-
-    return [...inwardOpts, ...stockOpts, ...catalogOpts];
-  }, [inwardLots, stockItems]);
-
-  const handleSelectCatalogItem = (item: string) => {
-    setSelectedItem(item);
-    const pool = new Set<string>(allExistingTags);
-    const loadedRows = buildBatchRowsForItem(item).map((r) => {
-      const [uniqueTag] = generateUniqueBarcodes(item, r.category || 'Gold', 1, pool);
-      pool.add(uniqueTag.toUpperCase());
-      return { ...r, tag: uniqueTag, item_name: item };
-    });
-    setGridRows(loadedRows);
-    setSelectedPrintRowIds(loadedRows.map((r) => r.id));
-    setActiveRowIndex(0);
-    const firstColKey = visibleColumns[0]?.key || 'tag';
-    setTimeout(() => {
-      focusCell(0, firstColKey);
-    }, 60);
-  };
+    return [...voucherGroupOpts, ...inwardOpts, ...stockOpts];
+  }, [multiItemVoucherGroups, inwardLotsWithRemaining, stockItems]);
 
   const handleSelectAutocompleteItem = (opt: AutocompleteOption<any>) => {
-    if (opt.badge?.startsWith('Inward')) {
-      handleLoadInwardLot(opt.data as InwardStockLot);
+    if (opt.data?.isVoucherGroup) {
+      handleLoadVoucherGroup(opt.data.voucherNo);
       return;
     }
-    if (opt.badge === 'Vault Tag') {
+    if (opt.badge?.startsWith('Added Inward')) {
+      handleLoadInwardLot(opt.data);
+      return;
+    }
+    if (opt.badge === 'Vault Stock') {
       const stk = opt.data as StockItem;
       setSelectedItem(stk.item_name);
+      setSelectedLotId('');
       const row: BarcodeGridRow = {
         id: `row-stk-${stk.id}`,
         tag: stk.tag_no || '',
@@ -786,9 +947,7 @@ export const BarcodeView: React.FC<BarcodeViewProps> = ({
       setGridRows([row]);
       setSelectedPrintRowIds([row.id]);
       setActiveRowIndex(0);
-      return;
     }
-    handleSelectCatalogItem(String(opt.data));
   };
 
   // Autofocus the first cell only when grid rows exist
@@ -1029,9 +1188,53 @@ export const BarcodeView: React.FC<BarcodeViewProps> = ({
               type="button"
               onClick={() => {
                 if (!selectedItem.trim()) return;
-                handleSelectCatalogItem(selectedItem.trim());
-                setSavedNotice(`Loaded batch rows for ${selectedItem.trim()}`);
-                setTimeout(() => setSavedNotice(null), 1800);
+                const q = selectedItem.trim().toLowerCase();
+                const matchingLots = inwardLotsWithRemaining.filter(
+                  (l) => l.remainingQty > 0 && (l.itemName.toLowerCase().includes(q) || l.voucherNo.toLowerCase().includes(q))
+                );
+                if (matchingLots.length > 1) {
+                  const pool = new Set<string>(allExistingTags);
+                  const rows = matchingLots.flatMap((lot) => buildUniqueRowsFromInwardLot(lot, pool));
+                  setGridRows(rows);
+                  setSelectedPrintRowIds(rows.map((r) => r.id));
+                  setActiveRowIndex(0);
+                  setSavedNotice(`Loaded ${rows.length} added stock row(s) (${rows.reduce((s, r) => s + (Number(r.net_wt) || 0), 0).toFixed(3)}g Net)`);
+                } else if (matchingLots.length === 1) {
+                  handleLoadInwardLot(matchingLots[0]);
+                } else {
+                  const stkMatches = stockItems.filter((s) => !s.is_urd && (s.qty || 0) > 0 && s.item_name.toLowerCase().includes(q));
+                  if (stkMatches.length > 0) {
+                    const rows: BarcodeGridRow[] = stkMatches.map((stk) => ({
+                      id: `row-stk-${stk.id}`,
+                      tag: stk.tag_no || '',
+                      item_name: stk.item_name,
+                      qty: stk.qty || 1,
+                      gross_wt: stk.gross_wt,
+                      net_wt: stk.net_wt,
+                      purity: stk.purity,
+                      black_b: 0,
+                      stone_wt: Math.max(0, Number((stk.gross_wt - stk.net_wt).toFixed(3))),
+                      diamond_wt: 0,
+                      mkg_gm: 450,
+                      making_pct: 0,
+                      size: 'Std',
+                      hallmark_charges: 45,
+                      huid: stk.huid || '',
+                      manual_tag: stk.source_invoice_no || '',
+                      image_url: stk.image_url,
+                      category: stk.category,
+                      source_invoice_no: stk.source_invoice_no,
+                      supplier_name: stk.supplier_name,
+                    }));
+                    setGridRows(rows);
+                    setSelectedPrintRowIds(rows.map((r) => r.id));
+                    setActiveRowIndex(0);
+                    setSavedNotice(`Loaded ${rows.length} added vault stock item(s)`);
+                  } else {
+                    setSavedNotice('No added/inwarded stock matches that name.');
+                  }
+                }
+                setTimeout(() => setSavedNotice(null), 2200);
               }}
               className="h-7 px-2.5 bg-[#97144d] hover:bg-[#831244] text-white font-bold text-xs rounded-lg transition cursor-pointer shadow-2xs"
             >
@@ -1048,7 +1251,7 @@ export const BarcodeView: React.FC<BarcodeViewProps> = ({
               }`}
             >
               <PackageCheck className="w-3.5 h-3.5" />
-              <span>Inward Stock ({inwardLots.length})</span>
+              <span>Added Inward ({inwardLotsWithRemaining.filter((l) => l.remainingQty > 0).length})</span>
             </button>
           </div>
 
@@ -1111,8 +1314,8 @@ export const BarcodeView: React.FC<BarcodeViewProps> = ({
         </div>
       </div>
 
-      {/* ALL INWARDED STOCK READY FOR BARCODING (Displayed directly on Barcode screen) */}
-      {showInwardPanel && inwardLots.length > 0 && activeTab !== 'barcode_printing' && (
+      {/* ALL INWARDED STOCK READY FOR BARCODING (Auto-reduces Qty & Weight as queued) */}
+      {showInwardPanel && inwardLotsWithRemaining.length > 0 && activeTab !== 'barcode_printing' && (
         <div
           className={`mb-2 px-3 py-2 rounded-xl border shrink-0 space-y-1.5 ${
             isDark ? 'bg-white/[0.03] border-white/15' : 'bg-emerald-50/40 border-emerald-200'
@@ -1122,13 +1325,25 @@ export const BarcodeView: React.FC<BarcodeViewProps> = ({
             <div className="flex items-center space-x-2">
               <PackageCheck className="w-4 h-4 text-emerald-500" />
               <span className="font-bold text-[11.5px]">
-                Inward Stock Lots Ready for Barcoding ({inwardLots.length})
+                Added Inward Stock Ready for Barcoding ({inwardLotsWithRemaining.filter((l) => l.remainingQty > 0).length} pending)
               </span>
               <span className="text-[10px] opacity-70">
-                Purchased & loose inward inventory appears here directly — click Generate Unique Barcodes per lot or batch all.
+                Queueing rows automatically deducts remaining qty &amp; weight below. Total Remaining: {totalRemainingLooseNet.toFixed(3)}g Net
               </span>
             </div>
-            <div className="flex items-center space-x-1.5">
+            <div className="flex flex-wrap items-center gap-1.5">
+              {multiItemVoucherGroups.map((vg) => (
+                <button
+                  key={vg.voucherNo}
+                  type="button"
+                  onClick={() => handleLoadVoucherGroup(vg.voucherNo)}
+                  className="px-2.5 py-1 rounded-lg bg-amber-600 hover:bg-amber-700 text-white font-bold text-[10.5px] flex items-center space-x-1 cursor-pointer shadow-2xs"
+                  title={`Load all ${vg.itemCount} items from ${vg.voucherNo}`}
+                >
+                  <Layers className="w-3 h-3" />
+                  <span>Load {vg.voucherNo} ({vg.itemCount} items • {vg.totalGrossWt}g Gr / {vg.totalNetWt}g Net)</span>
+                </button>
+              ))}
               <button
                 type="button"
                 onClick={handleGenerateAllPendingInward}
@@ -1141,11 +1356,13 @@ export const BarcodeView: React.FC<BarcodeViewProps> = ({
           </div>
 
           <div className="flex gap-2 overflow-x-auto pb-1">
-            {inwardLots.map((lot) => (
+            {inwardLotsWithRemaining.map((lot) => (
               <div
                 key={lot.lotId}
-                className={`min-w-[235px] max-w-[265px] shrink-0 rounded-lg border p-2 flex flex-col justify-between gap-1.5 ${
-                  isDark ? 'bg-slate-900/90 border-white/15' : 'bg-white border-slate-200 shadow-2xs'
+                className={`min-w-[245px] max-w-[280px] shrink-0 rounded-lg border p-2 flex flex-col justify-between gap-1.5 ${
+                  lot.remainingQty === 0
+                    ? isDark ? 'bg-slate-900/40 border-emerald-500/30 opacity-75' : 'bg-emerald-50/40 border-emerald-200 opacity-80'
+                    : isDark ? 'bg-slate-900/90 border-white/15' : 'bg-white border-slate-200 shadow-2xs'
                 }`}
               >
                 <div className="flex items-start justify-between gap-1.5">
@@ -1157,32 +1374,70 @@ export const BarcodeView: React.FC<BarcodeViewProps> = ({
                   </div>
                   <span
                     className={`px-1.5 py-0.2 rounded text-[9px] font-bold shrink-0 ${
-                      lot.isBarcoded
+                      lot.remainingQty === 0
                         ? 'bg-emerald-500/20 text-emerald-500'
-                        : 'bg-amber-500/20 text-amber-500'
+                        : lot.queuedQty > 0
+                          ? 'bg-sky-500/20 text-sky-400'
+                          : 'bg-amber-500/20 text-amber-500'
                     }`}
                   >
-                    {lot.isBarcoded ? `${lot.linkedTags.length} Tagged` : 'Pending Tag'}
+                    {lot.remainingQty === 0
+                      ? (lot.queuedQty > 0 ? 'All Queued' : `${lot.linkedTags.length} Tagged`)
+                      : lot.queuedQty > 0
+                        ? `Queued ${lot.queuedQty}/${lot.qty}`
+                        : 'Pending Tag'}
                   </span>
                 </div>
 
-                <div className="flex items-center justify-between text-[10px] font-mono opacity-85">
-                  <span>Qty: <strong>{lot.qty}</strong></span>
-                  <span>Gr: <strong>{lot.grossWt}g</strong></span>
-                  <span>Net: <strong>{lot.netWt}g</strong></span>
+                <div className="flex items-center justify-between text-[10px] font-mono opacity-90">
+                  <span>Rem Qty: <strong>{lot.remainingQty}</strong>/{lot.qty}</span>
+                  <span>Gr: <strong>{lot.remainingGrossWt}g</strong></span>
+                  <span>Net: <strong>{lot.remainingNetWt}g</strong></span>
                   <span>{lot.purity}%</span>
                 </div>
 
-                <button
-                  type="button"
-                  onClick={() => handleLoadInwardLot(lot)}
-                  className="w-full py-1 px-2 rounded bg-[#97144d] hover:bg-[#831244] text-white font-bold text-[10.5px] flex items-center justify-center space-x-1 cursor-pointer transition"
-                >
-                  <Barcode className="w-3 h-3" />
-                  <span>Generate Unique Barcodes ({lot.qty})</span>
-                </button>
+                <div className="flex items-center gap-1">
+                  <button
+                    type="button"
+                    disabled={lot.remainingQty <= 0 && lot.remainingNetWt <= 0}
+                    onClick={() => handleLoadInwardLot(lot, 1)}
+                    className="py-1 px-2 rounded bg-slate-700 hover:bg-slate-800 disabled:opacity-40 text-white font-bold text-[10px] cursor-pointer transition shrink-0"
+                    title="Queue 1 piece and reduce inward lot qty & weight"
+                  >
+                    +1 Pc
+                  </button>
+                  <button
+                    type="button"
+                    disabled={lot.remainingQty <= 0 && lot.remainingNetWt <= 0}
+                    onClick={() => handleLoadInwardLot(lot)}
+                    className="flex-1 py-1 px-2 rounded bg-[#97144d] hover:bg-[#831244] disabled:opacity-40 text-white font-bold text-[10.5px] flex items-center justify-center space-x-1 cursor-pointer transition"
+                  >
+                    <Barcode className="w-3 h-3" />
+                    <span>{lot.remainingQty > 0 ? `Queue Barcodes (${lot.remainingQty})` : 'Queued'}</span>
+                  </button>
+                </div>
               </div>
             ))}
+          </div>
+        </div>
+      )}
+
+      {/* SELECTED MULTI-ITEM TOTAL WEIGHT & QUEUE SUMMARY BANNER */}
+      {gridRows.length > 0 && activeTab !== 'barcode_printing' && (
+        <div
+          className={`mb-2 px-3 py-1.5 rounded-lg border text-[11px] font-mono flex flex-wrap items-center justify-between gap-2 shrink-0 ${
+            isDark
+              ? 'bg-indigo-950/35 border-indigo-500/30 text-indigo-100'
+              : 'bg-indigo-50/70 border-indigo-200 text-indigo-950'
+          }`}
+        >
+          <span className="font-sans font-bold">
+            Selected Stock Queue: {selectedItem || `${gridRows.length} item(s)`} ({gridRows.length} row{gridRows.length > 1 ? 's' : ''} • {totals.qty} pc)
+          </span>
+          <div className="flex flex-wrap items-center gap-3">
+            <span>Total Gross Wt: <strong>{totals.gross.toFixed(3)} g</strong></span>
+            <span>Total Net Wt: <strong className="text-emerald-600">{totals.net.toFixed(3)} g</strong></span>
+            <span>Total Fine Wt: <strong className="text-amber-600">{totals.fine.toFixed(3)} g</strong></span>
           </div>
         </div>
       )}
@@ -1196,8 +1451,8 @@ export const BarcodeView: React.FC<BarcodeViewProps> = ({
               : 'bg-amber-50 border-amber-200 text-amber-900'
           }`}
         >
-          <span><strong>Stock Transfer (Loose → Tagged Barcode):</strong> Assign gross & net weights from bulk loose inventory of <strong>{selectedItem}</strong> to generate individual trackable HUID tags.</span>
-          <span className="font-mono font-bold text-amber-500">Available Loose: 285.400 g</span>
+          <span><strong>Stock Transfer (Loose → Tagged Barcode):</strong> Assign gross & net weights from bulk loose inventory{selectedItem ? <> of <strong>{selectedItem}</strong></> : ''} to generate individual trackable HUID tags.</span>
+          <span className="font-mono font-bold text-amber-500">Available Loose: {totalRemainingLooseNet.toFixed(3)} g</span>
         </div>
       )}
 

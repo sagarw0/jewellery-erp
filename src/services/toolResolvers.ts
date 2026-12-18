@@ -9,6 +9,7 @@ import {
   resolveManageBhishiScheme,
   resolveGetDigitalLinks,
   resolveStartTransactionWorkflow,
+  resolveQueryBullionRates,
 } from './copilotDomainResolvers';
 import {
   resolveBranchScope,
@@ -986,6 +987,8 @@ export function executeToolCall(
       return resolveKaragirPendingOrders(args, context);
     case 'query_customer_receivables':
       return resolveCustomerReceivables(args, context);
+    case 'query_bullion_rates':
+      return resolveQueryBullionRates(args, context);
     default:
       return {
         toolName,

@@ -34,6 +34,7 @@ import {
 } from '../utils/goldSchemeEngine';
 import { buildPartnerPortalLink, formatWhatsAppDigits } from '../utils/partnerLinks';
 import { localDb } from './localDatabaseService';
+import { bullionRatesService, calculateAllKaratRates } from './bullionRatesService';
 
 // ============================================================================
 // SHARED MERGE & EXTRACTION HELPERS
@@ -1358,5 +1359,83 @@ export function resolveStartTransactionWorkflow(
       prefilledData,
       summaryNote: capturedSummary,
     },
+  };
+}
+
+// ============================================================================
+// 6. ALL INDIA BULLION RATE RESOLVER (IBJA / MCX LIVE BENCHMARK)
+// ============================================================================
+export function resolveQueryBullionRates(
+  _args: Record<string, any>,
+  context: ErpContext
+): ToolExecutionResult {
+  const live = bullionRatesService.getRates();
+  const base24k = live.gold24k > 0 ? live.gold24k : context.gold24kRate || 11560;
+  const baseSilver = live.silver999 > 0 ? live.silver999 : context.silverRate || 135.5;
+  const derived = calculateAllKaratRates(base24k, baseSilver, live.showroomMarkupGold || 0, live.showroomMarkupSilver || 0);
+
+  const g24_10g = derived.gold24kTola;
+  const g22_10g = derived.gold22kTola;
+  const g18_10g = derived.gold18k * 10;
+  const g14_10g = derived.gold14k * 10;
+
+  const g24_tola = Math.round(derived.gold24k * 11.664);
+  const g22_tola = Math.round(derived.gold22k * 11.664);
+
+  return {
+    toolName: 'query_bullion_rates',
+    success: true,
+    markdownText:
+      `### 🇮🇳 All India Bullion Spot Rates (${live.source})\n` +
+      `- **24K Pure Gold (999):** **${formatCurrency(derived.gold24k)}/g** • **${formatCurrency(g24_10g)}/10g** • *With 3% GST: ${formatCurrency(Math.round(g24_10g * 1.03))}/10g* (1 Tola: ${formatCurrency(g24_tola)})\n` +
+      `- **22K BIS Hallmark (916):** **${formatCurrency(derived.gold22k)}/g** • **${formatCurrency(g22_10g)}/10g** • *With 3% GST: ${formatCurrency(Math.round(g22_10g * 1.03))}/10g* (1 Tola: ${formatCurrency(g22_tola)})\n` +
+      `- **18K Studded Gold (750):** **${formatCurrency(derived.gold18k)}/g** • **${formatCurrency(g18_10g)}/10g**\n` +
+      `- **Fine Silver (999):** **${formatCurrency(derived.silver999)}/g** • **${formatCurrency(derived.silverKg)}/Kg** • *With 3% GST: ${formatCurrency(Math.round(derived.silverKg * 1.03))}/Kg*\n` +
+      `\n_Source: **${live.source}**${live.usdInrRate ? ` • USD/INR ₹${live.usdInrRate}` : ''} • Updated ${live.lastUpdated}_`,
+    summaryCards: [
+      {
+        id: 'rate-24k',
+        title: 'All India 24K Gold (999)',
+        value: `${formatCurrency(g24_10g)} / 10g`,
+        subtext: `${formatCurrency(derived.gold24k)}/g (${live.source})`,
+        colorScheme: 'amber',
+      },
+      {
+        id: 'rate-22k',
+        title: '22K BIS Hallmark (916)',
+        value: `${formatCurrency(g22_10g)} / 10g`,
+        subtext: `${formatCurrency(derived.gold22k)}/g • GST 3%: ${formatCurrency(Math.round(g22_10g * 1.03))}`,
+        colorScheme: 'rose',
+      },
+      {
+        id: 'rate-sil',
+        title: 'Fine Silver (999)',
+        value: `${formatCurrency(derived.silverKg)} / Kg`,
+        subtext: `${formatCurrency(derived.silver999)}/g • 925: ${formatCurrency(derived.silver925)}/g`,
+        colorScheme: 'emerald',
+      },
+    ],
+    tableData: {
+      title: `All India Bullion Rate Card (${live.source})`,
+      subtitle: `Updated: ${live.lastUpdated}${live.spotXauUsd ? ` • Intl Spot: $${live.spotXauUsd}/oz` : ''}`,
+      columns: [
+        { key: 'metal', label: 'Metal & Purity', align: 'left' },
+        { key: 'perGram', label: 'Rate / 1g', align: 'right' },
+        { key: 'perUnit', label: 'Rate / 10g (or Kg)', align: 'right' },
+        { key: 'withGst', label: 'Incl. 3% GST', align: 'right' },
+      ],
+      rows: [
+        { metal: 'Gold 24K (999 Fine)', perGram: formatCurrency(derived.gold24k), perUnit: `${formatCurrency(g24_10g)} /10g`, withGst: formatCurrency(Math.round(g24_10g * 1.03)) },
+        { metal: 'Gold 22K (916 BIS)', perGram: formatCurrency(derived.gold22k), perUnit: `${formatCurrency(g22_10g)} /10g`, withGst: formatCurrency(Math.round(g22_10g * 1.03)) },
+        { metal: 'Gold 18K (750 Diamond)', perGram: formatCurrency(derived.gold18k), perUnit: `${formatCurrency(g18_10g)} /10g`, withGst: formatCurrency(Math.round(g18_10g * 1.03)) },
+        { metal: 'Gold 14K (585)', perGram: formatCurrency(derived.gold14k), perUnit: `${formatCurrency(g14_10g)} /10g`, withGst: formatCurrency(Math.round(g14_10g * 1.03)) },
+        { metal: 'Silver 999 (Fine Bar)', perGram: formatCurrency(derived.silver999), perUnit: `${formatCurrency(derived.silverKg)} /Kg`, withGst: formatCurrency(Math.round(derived.silverKg * 1.03)) },
+        { metal: 'Silver 925 (Sterling)', perGram: formatCurrency(derived.silver925), perUnit: `${formatCurrency(Math.round(derived.silver925 * 1000))} /Kg`, withGst: formatCurrency(Math.round(derived.silver925 * 1000 * 1.03)) },
+      ],
+    },
+    quickChips: [
+      { label: '💰 Start Sales POS', action: 'start_task', payload: 'sales_invoice' },
+      { label: '🛒 Purchase Inward', action: 'start_task', payload: 'purchase_inward' },
+    ],
   };
 }

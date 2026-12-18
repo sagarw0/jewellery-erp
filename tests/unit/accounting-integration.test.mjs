@@ -1193,6 +1193,375 @@ try {
   assert.ok(tenantEng.resolveActiveTenantProfile().company_name);
   console.log('  ✓ Qty proportional scaling, Teams chat scoping, seller admin auth, buyer URLs, dynamic branding & auto-provisioning verified\n');
 
+  // 19. Opening Stock Auto-Calc, Barcode Lot Deduction, All India Bullion Copilot Rate, Purchase 5g+3g+2g Split & >50L 1% TDS
+  console.log('19. Testing Opening Stock Auto-Calc, Partial Barcode Lot Deduction, All India Bullion Rate & Purchase Split + TDS:');
+  const openWithLoss = calcEng.calculateOpeningStockMetrics({
+    grossWt: 15,
+    blackBeeds: 0.3,
+    stoneWt: 0.7,
+    diamondWt: 1.0,
+    bagWt: 0.25,
+    qty: 2,
+    purity: 91.6,
+    lossWt: 0.45,
+    salesWastagePct: 0,
+    makingType: 'Making Gram',
+    makingRate: 800,
+    makingDiscountPct: 25,
+    stoneRate: 500,
+    diamondRate: 25000,
+    metalRatePerGm: 10000,
+  });
+  const openNoLoss = calcEng.calculateOpeningStockMetrics({
+    grossWt: 15,
+    blackBeeds: 0.3,
+    stoneWt: 0.7,
+    diamondWt: 1.0,
+    bagWt: 0.25,
+    qty: 2,
+    purity: 91.6,
+    lossWt: 0,
+    salesWastagePct: 0,
+    makingType: 'Making Gram',
+    makingRate: 800,
+    makingDiscountPct: 25,
+    stoneRate: 500,
+    diamondRate: 25000,
+    metalRatePerGm: 10000,
+  });
+  assert.equal(openWithLoss.diamondGrams, 0.2);
+  assert.equal(openWithLoss.nonMetalDeductionWt, 1.45);
+  assert.equal(openWithLoss.netWt, 13.55);
+  assert.equal(openWithLoss.totalBagWt, 0.5);
+  assert.equal(openWithLoss.finalWt, 13.1);
+  assert.equal(openWithLoss.lossValueReduction, 4500);
+  assert.equal(openWithLoss.metalValue, 131000);
+  assert.equal(openWithLoss.grossMakingAmt, 10480);
+  assert.equal(openWithLoss.makingDiscountAmt, 2620);
+  assert.equal(openWithLoss.netMakingAmt, 7860);
+  assert.ok(openWithLoss.finalWt < openNoLoss.finalWt, 'Gold loss must reduce Final Weight');
+  assert.ok(openWithLoss.fineWt < openNoLoss.fineWt, 'Gold loss must reduce Fine Weight');
+  assert.ok(
+    openWithLoss.computedTotalValue < openNoLoss.computedTotalValue,
+    'Gold loss must reduce Opening Stock total valuation'
+  );
+
+  // TDS threshold checks
+  assert.equal(calcEng.TDS_PURCHASE_THRESHOLD, 5000000);
+  assert.equal(calcEng.shouldAutoApplyPurchaseTds(5000000), false);
+  assert.equal(calcEng.shouldAutoApplyPurchaseTds(5000001), true);
+
+  // Partial barcode queue deduction checks
+  const partialLots = bcGen.collectInwardStockLots(
+    [
+      {
+        id: 'pur-part-1',
+        header: {
+          supplier_name: 'Laxmi Chains',
+          remark: '',
+          payment_mode: 'Credit',
+          invoice_prefix: 'PUR',
+          manual_no: '',
+          invoice_date: '2026-12-18',
+          invoice_no: 'PUR-26-888',
+          state: 'Maharashtra (27)',
+          gst_not_required: false,
+          weightwise: true,
+        },
+        items: [
+          {
+            id: 'pi-part-1',
+            trans_type: 'Gold Purchase',
+            item_name: '22K Rope Chain',
+            qty: 2,
+            gross_wt: 20,
+            black_b: 0,
+            stone_wt: 1,
+            net_wt: 19,
+            purity: 91.6,
+            rate: 10500,
+            amount: 199500,
+            wastage_pct: 1,
+            fin_plus_wastage: 17.594,
+            total_amt: 199500,
+            huid: 'H88811',
+          },
+        ],
+        payment: {
+          by_cash: 0,
+          payment_type: 'Credit',
+          by_cheque: 0,
+          bank_name: '',
+          cheque_no: '',
+          cheque_date: '',
+          details: '',
+          gst_pct: 1.5,
+          hgst_pct: 1.5,
+          mgst_pct: 0,
+          tds_pct: 0,
+          gst_amt: 2992.5,
+          hgst_amt: 2992.5,
+          mgst_amt: 0,
+          tds_amt: 0,
+          purchase_amt: 199500,
+          discount: 0,
+          sales_amt: 0,
+          bill_amount: 205485,
+          sub_tax: 5985,
+          tcs_tax_pct: 0,
+          tcs_tax_amt: 0,
+          paid_amount: 0,
+          net_balance: 205485,
+        },
+        created_at: '2026-12-18T10:00:00Z',
+      },
+    ],
+    [
+      {
+        id: 'stk-tagged-1',
+        item_name: '22K Rope Chain',
+        category: 'Gold',
+        purity: 91.6,
+        qty: 1,
+        gross_wt: 10,
+        black_b: 0,
+        stone_wt: 0.5,
+        net_wt: 9.5,
+        fine_wt: 8.702,
+        rate_per_gm: 10500,
+        making_rate: 0,
+        is_sold: false,
+        is_loose: false,
+        tag_no: 'SW-888-01',
+        huid: 'H88811',
+        source_invoice_no: 'PUR-26-888',
+        supplier_name: 'Laxmi Chains',
+        inward_date: '2026-12-18',
+      },
+    ]
+  );
+  assert.equal(partialLots.length, 1);
+  assert.equal(partialLots[0].qty, 1, 'Remaining barcode qty must decrement after 1 pc tagged');
+  assert.equal(partialLots[0].netWt, 9.5, 'Remaining barcode net wt must decrement proportionally');
+  assert.equal(partialLots[0].isBarcoded, false, 'Partially tagged lot remains available for remaining qty');
+
+  // All India Bullion Copilot query resolution
+  const bullionCopilotRes = await copilotRouter.semanticRouter.processUserMessage(
+    'What is today All India bullion gold and silver rate?',
+    [],
+    {
+      customers: [],
+      orders: [],
+      stockItems: [],
+      karagirIssues: [],
+      debtors: [],
+      vendors: [],
+      daybook: [],
+      salesInvoices: [],
+      purchases: [],
+      refineries: [],
+      gold24kRate: 11560,
+      gold22kRate: 10589,
+      silverRate: 135.5,
+    }
+  );
+  assert.equal(bullionCopilotRes.toolCallExecuted?.toolName, 'query_bullion_rates');
+  assert.ok(
+    bullionCopilotRes.text.includes('All India Bullion') &&
+      bullionCopilotRes.text.includes('24K') &&
+      bullionCopilotRes.text.includes('22K'),
+    'Copilot bullion query must return All India Bullion spot breakdown'
+  );
+  assert.ok((bullionCopilotRes.tableData?.rows?.length || 0) >= 4);
+
+  // 10g Purchase Split: 5g Bank + 3g Metal Provided + 2g Credit + Weight Balance Tracking
+  const splitPurchase10g = {
+    id: 'pur-split-10g',
+    header: {
+      supplier_name: 'Zaveri Bullion Suppliers',
+      remark: '10g split test: 5g bank + 3g metal + 2g cr',
+      payment_mode: 'Split',
+      invoice_prefix: 'PUR',
+      manual_no: '',
+      invoice_date: '2026-12-18',
+      invoice_no: 'PUR-26-990',
+      state: 'Maharashtra (27)',
+      gst_not_required: true,
+      weightwise: true,
+    },
+    items: [
+      {
+        id: 'pi-split-1',
+        trans_type: 'Gold Purchase',
+        item_name: '22K Coin Lot',
+        qty: 1,
+        gross_wt: 10.0,
+        black_b: 0,
+        stone_wt: 0,
+        net_wt: 10.0,
+        purity: 91.6,
+        rate: 10000,
+        amount: 100000,
+        wastage_pct: 1.0,
+        fin_plus_wastage: 9.26,
+        total_amt: 100000,
+        huid: 'H99011',
+      },
+    ],
+    payment: {
+      by_cash: 0,
+      payment_type: 'Split',
+      by_cheque: 50000,
+      bank_name: 'HDFC Current A/c',
+      cheque_no: '',
+      cheque_date: '2026-12-18',
+      details: 'Metal Provided: 3.000g (₹30,000)',
+      gst_pct: 0,
+      hgst_pct: 0,
+      mgst_pct: 0,
+      tds_pct: 0,
+      gst_amt: 0,
+      hgst_amt: 0,
+      mgst_amt: 0,
+      tds_amt: 0,
+      purchase_amt: 100000,
+      discount: 0,
+      sales_amt: 0,
+      bill_amount: 100000,
+      sub_tax: 0,
+      tcs_tax_pct: 0,
+      tcs_tax_amt: 0,
+      paid_amount: 50000,
+      net_balance: 20000,
+      settlement_mode: 'Split',
+      paid_submode: 'Bank',
+      paid_metal_wt_eq: 5.0,
+      credit_wt_fine: 1.852,
+      credit_wt_net: 2.0,
+      metal_provided: {
+        category: 'Gold',
+        item_name: '22K Raw Gold Bar',
+        gross_wt: 3.0,
+        purity: 91.6,
+        net_wt: 3.0,
+        fine_wt: 2.748,
+        rate_per_gm: 10000,
+        amount: 30000,
+      },
+    },
+    created_at: '2026-12-18T10:05:00Z',
+  };
+  const splitEffects = engine.buildPurchaseAccountingEffects(splitPurchase10g, 10000);
+  const splitDr = splitEffects.accountPostings
+    .filter((p) => p.side === 'Dr')
+    .reduce((s, p) => s + p.delta, 0);
+  const splitCr = splitEffects.accountPostings
+    .filter((p) => p.side === 'Cr')
+    .reduce((s, p) => s + p.delta, 0);
+  assert.equal(splitDr, 100000);
+  assert.equal(splitCr, 100000);
+  assert.equal(
+    splitEffects.accountPostings.find((p) => p.code === 'AC-METAL-BARTER')?.delta,
+    30000,
+    'Metal Provided must post Cr AC-METAL-BARTER'
+  );
+  assert.equal(
+    splitEffects.accountPostings.find((p) => p.code === 'AC-BANK-01')?.delta,
+    50000,
+    'Paid amount must post Cr AC-BANK-01'
+  );
+  assert.equal(
+    splitEffects.accountPostings.find((p) => p.name === 'Zaveri Bullion Suppliers')?.delta,
+    20000,
+    'Credit balance after Cash/Bank + Metal Provided must be ₹20,000'
+  );
+  const updatedVendorList = engine.applyVendorBalanceDelta(
+    [
+      {
+        id: 'ven-zav',
+        vendor_code: 'VEN-01',
+        vendor_name: 'Zaveri Bullion Suppliers',
+        contact_person: 'Zaveri',
+        phone: '9820012345',
+        city: 'Mumbai',
+        state: 'Maharashtra (27)',
+        address: 'Zaveri Bazaar',
+        vendor_type: 'Bullion Dealer',
+        opening_balance_cash: 10000,
+        opening_balance_gold_fine_gm: 5.0,
+        opening_balance_silver_fine_gm: 0,
+        balance_type: 'Cr',
+        status: 'Active',
+        created_at: '2026-01-01',
+      },
+    ],
+    'Zaveri Bullion Suppliers',
+    20000,
+    { goldFineGm: 1.852 }
+  );
+  assert.equal(updatedVendorList[0].opening_balance_cash, 30000);
+  assert.equal(updatedVendorList[0].opening_balance_gold_fine_gm, 6.852);
+
+  // Over ₹50 Lakhs Purchase with 1% TDS Sec 194Q + 3% GST + Metal Barter
+  const over50LPur = {
+    ...splitPurchase10g,
+    id: 'pur-over-50l',
+    header: { ...splitPurchase10g.header, invoice_no: 'PUR-26-991', gst_not_required: false },
+    items: [
+      {
+        ...splitPurchase10g.items[0],
+        net_wt: 600,
+        gross_wt: 600,
+        rate: 10000,
+        amount: 6000000,
+        total_amt: 6000000,
+        fin_plus_wastage: 555.6,
+      },
+    ],
+    payment: {
+      ...splitPurchase10g.payment,
+      by_cheque: 3000000,
+      gst_pct: 1.5,
+      hgst_pct: 1.5,
+      mgst_pct: 0,
+      tds_pct: 1.0,
+      gst_amt: 90000,
+      hgst_amt: 90000,
+      mgst_amt: 0,
+      tds_amt: 60000,
+      purchase_amt: 6000000,
+      bill_amount: 6120000,
+      sub_tax: 180000,
+      paid_amount: 3000000,
+      net_balance: 2120000,
+      metal_provided: {
+        category: 'Gold',
+        item_name: 'Bullion 999 Bar',
+        gross_wt: 100,
+        purity: 99.9,
+        net_wt: 100,
+        fine_wt: 99.9,
+        rate_per_gm: 10000,
+        amount: 1000000,
+      },
+    },
+  };
+  const over50LEffects = engine.buildPurchaseAccountingEffects(over50LPur, 10000);
+  const over50LDr = over50LEffects.accountPostings
+    .filter((p) => p.side === 'Dr')
+    .reduce((s, p) => s + p.delta, 0);
+  const over50LCr = over50LEffects.accountPostings
+    .filter((p) => p.side === 'Cr')
+    .reduce((s, p) => s + p.delta, 0);
+  assert.equal(over50LDr, 6180000);
+  assert.equal(over50LCr, 6180000);
+  assert.equal(
+    over50LEffects.accountPostings.find((p) => p.code === 'AC-TDS-194Q')?.delta,
+    60000,
+    'Over ₹50L purchase must credit 1% TDS Sec 194Q (₹60,000)'
+  );
+  console.log('  ✓ Opening Stock auto-calc/loss, partial barcode lot deduction, All India Bullion Copilot & 5g+3g+2g Purchase + >50L 1% TDS verified\n');
+
   console.log('ALL E2E ACCOUNTING & MODULE ASSERTIONS PASSED!');
 } finally {
   fs.rmSync(outDir, { recursive: true, force: true });

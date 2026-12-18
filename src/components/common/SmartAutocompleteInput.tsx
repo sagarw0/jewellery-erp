@@ -30,6 +30,8 @@ interface SmartAutocompleteInputProps<T> {
   clearButton?: boolean;
   onClear?: () => void;
   inputId?: string;
+  onKeyDown?: (e: React.KeyboardEvent<HTMLInputElement>) => void;
+  dataCell?: string;
 }
 
 /**
@@ -53,6 +55,8 @@ export function SmartAutocompleteInput<T>({
   clearButton = false,
   onClear,
   inputId,
+  onKeyDown,
+  dataCell,
 }: SmartAutocompleteInputProps<T>) {
   const { isDark } = useTheme();
   const [isOpen, setIsOpen] = useState(false);
@@ -127,8 +131,10 @@ export function SmartAutocompleteInput<T>({
       if (filtered.length > 0) {
         e.preventDefault();
         commitOption(filtered[Math.min(highlightedIdx, filtered.length - 1)] || filtered[0]);
+        return;
       }
     }
+    onKeyDown?.(e);
   };
 
   const dropdownNode =
@@ -218,6 +224,7 @@ export function SmartAutocompleteInput<T>({
       <input
         ref={inputRef}
         id={inputId}
+        data-cell={dataCell}
         type="text"
         value={value}
         disabled={disabled}

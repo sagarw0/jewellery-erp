@@ -403,6 +403,18 @@ export const QUERY_CUSTOMER_RECEIVABLES_SCHEMA: FunctionDeclaration = {
   },
 };
 
+export const QUERY_BULLION_RATES_SCHEMA: FunctionDeclaration = {
+  name: 'query_bullion_rates',
+  description: 'Returns live All India Bullion Spot (IBJA / MCX) rates for 24K, 22K, 18K, 14K Gold and Fine Silver 999/925 per gram, per 10g, per Tola, per Kg, and inclusive of 3% GST.',
+  parameters: {
+    type: 'object',
+    properties: {
+      raw_query: { type: 'string', description: 'Original user query asking for bullion / gold / silver rate' },
+    },
+    required: [],
+  },
+};
+
 // ============================================================================
 // Array of all Tools for LLM Function Calling Registration
 // ============================================================================
@@ -422,6 +434,7 @@ export const ERP_TOOL_DECLARATIONS: FunctionDeclaration[] = [
   QUERY_URD_COLLECTIONS_SCHEMA,
   QUERY_KARAGIR_PENDING_ORDERS_SCHEMA,
   QUERY_CUSTOMER_RECEIVABLES_SCHEMA,
+  QUERY_BULLION_RATES_SCHEMA,
 ];
 
 export const ERP_TOOLS: ToolDefinition[] = ERP_TOOL_DECLARATIONS.map((fn) => ({

@@ -180,6 +180,23 @@ export class SemanticRouterService {
     }
 
     // ------------------------------------------------------------------------
+    // LIVE ALL INDIA BULLION RATES SEARCH (IBJA / MCX 24K / 22K / 18K / Silver)
+    // ------------------------------------------------------------------------
+    const asksBullionRate =
+      !isExplicitNav &&
+      !/\b(sell|sale bill|make a bill|create bill|purchase bill|order book|new order|record sale)\b/i.test(norm) &&
+      (
+        /\b(all india bullion|bullion rate|gold rate|silver rate|gold price|silver price|ibja|mcx rate|today.*gold.*rate|today.*silver.*rate|24k rate|22k rate|18k rate|916 rate|today rate|live rate|spot rate|bhav)\b/i.test(norm) ||
+        (/\b(gold|silver|bullion|24k|22k|18k|916|999)\b/i.test(norm) && /\b(rate|price|rates|prices|spot|benchmark|today|भाव|दर)\b/i.test(norm))
+      );
+    if (asksBullionRate) {
+      return {
+        functionName: 'query_bullion_rates',
+        arguments: { raw_query: text },
+      };
+    }
+
+    // ------------------------------------------------------------------------
     // V2 INTENT B: Customer Payment Receivable / Outstanding Payment List
     // ------------------------------------------------------------------------
     const asksReceivable =

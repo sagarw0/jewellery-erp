@@ -811,7 +811,7 @@ export const CatalogueManagerView: React.FC<CatalogueManagerViewProps> = ({
       {/* Add New Shop Catalogue Modal */}
       {showAddShopModal && (
         <div
-          className="fixed inset-0 z-50 bg-black/65 backdrop-blur-xs flex items-center justify-center p-4"
+          className="fixed inset-0 z-[100] bg-black/65 backdrop-blur-xs flex items-center justify-center p-4"
           onClick={() => setShowAddShopModal(false)}
         >
           <form

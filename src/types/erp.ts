@@ -534,6 +534,22 @@ export interface RefineryCalculation {
   tcs_tax_amt: number;          // "TCS Tax Amt"
   paid_amount: number;          // "Paid Amount"
   net_balance: number;          // "Net Balance"
+  settlement_mode?: 'Paid' | 'Credit' | 'Metal' | 'Split';
+  paid_submode?: 'Cash' | 'Bank' | 'Cash+Bank';
+  paid_metal_wt_eq?: number;    // Grams settled via Cash / Bank
+  credit_wt_fine?: number;      // Remaining fine metal weight kept on credit with vendor (g)
+  credit_wt_net?: number;       // Remaining net weight equivalent kept on credit with vendor (g)
+  metal_provided?: {
+    category: 'Gold' | 'Silver';
+    item_name: string;
+    gross_wt: number;
+    purity: number;
+    net_wt: number;
+    fine_wt: number;
+    rate_per_gm: number;
+    amount: number;
+    stock_id?: string;
+  };
 }
 
 export interface RefineryRecord {
@@ -561,7 +577,7 @@ export type PurchaseTab =
 export interface PurchaseHeader {
   supplier_name: string;        // "Supplier Name"
   remark: string;               // "Remark"
-  payment_mode: 'Cash' | 'Credit'; // "Cash" / "Credit"
+  payment_mode: 'Cash' | 'Credit' | 'Paid' | 'Metal' | 'Split';
   invoice_prefix: string;       // "Invoice Prefix"
   manual_no: string;            // "Manual No"
   invoice_date: string;         // "Invoice Date"
@@ -616,6 +632,22 @@ export interface PurchasePayment {
   tcs_tax_amt: number;          // "TCS Tax Amt"
   paid_amount: number;          // "Paid Amount"
   net_balance: number;          // "Net Balance"
+  settlement_mode?: 'Paid' | 'Credit' | 'Metal' | 'Split';
+  paid_submode?: 'Cash' | 'Bank' | 'Cash+Bank';
+  paid_metal_wt_eq?: number;    // Grams settled via Cash / Bank
+  credit_wt_fine?: number;      // Remaining fine metal weight kept on credit with vendor (g)
+  credit_wt_net?: number;       // Remaining net weight equivalent kept on credit with vendor (g)
+  metal_provided?: {
+    category: 'Gold' | 'Silver';
+    item_name: string;
+    gross_wt: number;
+    purity: number;
+    net_wt: number;
+    fine_wt: number;
+    rate_per_gm: number;
+    amount: number;
+    stock_id?: string;
+  };
 }
 
 export interface PurchaseRecord {
@@ -812,6 +844,7 @@ export interface BarcodeTagItem {
   manual_tag: string;
   is_printed: boolean;
   is_loose: boolean;
+  image_url?: string;
   created_at?: string;
 }
 

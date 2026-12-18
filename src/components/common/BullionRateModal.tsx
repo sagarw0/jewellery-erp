@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { createPortal } from 'react-dom';
 import {
   Coins,
   TrendingUp,
@@ -115,8 +116,8 @@ export const BullionRateModal: React.FC<BullionRateModalProps> = ({
   const displayLocation = addressLine || tenantProfile.headquarters || 'Main Showroom';
   const rateCardMessage = `✨ *${displayCompany} & BULLION* ✨\n📅 *Daily Bullion Rate Card • ${todayDate}*\n━━━━━━━━━━━━━━━━━━━━\n🥇 *GOLD RATES:*\n• 24K Pure (999): ₹${rates.gold24k.toLocaleString('en-IN')}/gm (₹${rates.gold24kTola.toLocaleString('en-IN')}/10g)\n• 22K Hallmark (916): ₹${rates.gold22k.toLocaleString('en-IN')}/gm (₹${rates.gold22kTola.toLocaleString('en-IN')}/10g)\n• 18K Diamond (750): ₹${rates.gold18k.toLocaleString('en-IN')}/gm\n• 14K Studded (585): ₹${rates.gold14k.toLocaleString('en-IN')}/gm\n\n🥈 *SILVER RATES:*\n• Fine Silver (999): ₹${rates.silver999.toLocaleString('en-IN')}/gm (₹${rates.silverKg.toLocaleString('en-IN')}/Kg)\n• Sterling Silver (925): ₹${rates.silver925.toLocaleString('en-IN')}/gm\n━━━━━━━━━━━━━━━━━━━━\n📌 _Rates subject to market fluctuation. Hallmark 100% Guaranteed._\n📍 ${displayLocation}`;
 
-  return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/70 backdrop-blur-md animate-in fade-in duration-200">
+  const modalContent = (
+    <div className="fixed inset-0 z-[100] flex items-center justify-center p-3 sm:p-4 bg-black/70 backdrop-blur-md animate-in fade-in duration-200">
       <div
         className={`w-full max-w-4xl rounded-3xl border shadow-lg overflow-hidden flex flex-col max-h-[92vh] transition-all ${
           isDark
@@ -133,7 +134,7 @@ export const BullionRateModal: React.FC<BullionRateModalProps> = ({
             <div>
               <div className="flex items-center space-x-2">
                 <h2 className="text-base font-semibold tracking-tight font-sans">
-                  Real-Time Bullion Rate Center
+                  All India Bullion Rate Center (IBJA / MCX Spot)
                 </h2>
                 <span
                   className={`text-[10px] px-2.5 py-0.5 rounded-full font-medium border flex items-center space-x-1.5 ${
@@ -626,4 +627,6 @@ export const BullionRateModal: React.FC<BullionRateModalProps> = ({
       )}
     </div>
   );
+
+  return typeof document !== 'undefined' ? createPortal(modalContent, document.body) : null;
 };

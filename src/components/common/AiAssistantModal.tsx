@@ -51,6 +51,7 @@ import {
   ChatTableData,
   AiChatbotEngine,
 } from '../../services/aiChatbotService';
+import { bullionRatesService } from '../../services/bullionRatesService';
 import {
   AccountMaster,
   CustomerRecord,
@@ -509,11 +510,27 @@ I can compute cross-branch & customer math, check all ERP counts/balances, manag
     setIsThinking(true);
 
     try {
+      // Refresh live All India Bullion rates automatically whenever user asks about rates
+      let activeContext = context;
+      if (/\b(rate|price|bullion|ibja|mcx|24k|22k|18k|916|gold|silver|bhav)\b/i.test(userText)) {
+        try {
+          const fresh = await bullionRatesService.fetchLiveRates();
+          activeContext = {
+            ...context,
+            gold24kRate: fresh.gold24k,
+            gold22kRate: fresh.gold22k,
+            silverRate: fresh.silver999,
+          };
+        } catch {
+          // Use latest available cached rates cleanly offline
+        }
+      }
+
       // Execute Semantic LLM Router with full-sentence understanding & Function Calling
       const result = await semanticRouter.processUserMessage(
         userText,
         [...messages, userMsg],
-        context
+        activeContext
       );
 
       // Programmatic Client Navigation Execution

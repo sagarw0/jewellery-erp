@@ -522,7 +522,7 @@ export const DigitalCatalogueView: React.FC<DigitalCatalogueViewProps> = ({
       {/* Interactive Image Zoom Modal */}
       {zoomedProduct && (
         <div
-          className="fixed inset-0 z-50 bg-black/85 backdrop-blur-sm flex items-center justify-center p-3 sm:p-6"
+          className="fixed inset-0 z-[100] bg-black/85 backdrop-blur-sm flex items-center justify-center p-3 sm:p-6"
           onClick={() => setZoomedProduct(null)}
         >
           <div
@@ -678,7 +678,7 @@ export const DigitalCatalogueView: React.FC<DigitalCatalogueViewProps> = ({
       {/* Customer WhatsApp Enquiry Modal */}
       {enquireProduct && activeEnquiryPreview && (
         <div
-          className="fixed inset-0 z-50 bg-black/75 backdrop-blur-xs flex items-center justify-center p-4"
+          className="fixed inset-0 z-[100] bg-black/75 backdrop-blur-xs flex items-center justify-center p-4"
           onClick={() => setEnquireProduct(null)}
         >
           <form

@@ -273,3 +273,124 @@ export function scaleLineWeightsOnQtyChange<T extends QtyScalableLine>(
       : {}),
   };
 }
+
+export interface OpeningStockCalcInput {
+  grossWt: number;
+  blackBeeds?: number;
+  stoneWt?: number;
+  diamondWt?: number;
+  bagWt?: number;
+  qty?: number;
+  purity?: number;
+  lossWt?: number;
+  lossPct?: number;
+  salesWastagePct?: number;
+  makingType?: 'Making Gram' | 'Making %';
+  makingRate?: number;
+  makingDiscountPct?: number;
+  stoneRate?: number;
+  diamondRate?: number;
+  metalRatePerGm?: number;
+  hallmarkCharges?: number;
+  fixRate?: number;
+}
+
+export interface OpeningStockCalcResult {
+  diamondGrams: number;
+  nonMetalDeductionWt: number;
+  netWt: number;
+  effectiveLossWt: number;
+  wastageAddedWt: number;
+  finalWt: number;
+  fineWt: number;
+  totalBagWt: number;
+  lossValueReduction: number;
+  metalValue: number;
+  grossMakingAmt: number;
+  makingDiscountAmt: number;
+  netMakingAmt: number;
+  stoneAmt: number;
+  diamondAmt: number;
+  computedTotalValue: number;
+}
+
+/**
+ * Computes auto-deducted weights, gold loss adjustments, fine gold weight,
+ * discounted making charges, and final inventory value for Item Master Opening Stock.
+ */
+export function calculateOpeningStockMetrics(
+  input: OpeningStockCalcInput
+): OpeningStockCalcResult {
+  const gross = Math.max(0, Number(input.grossWt) || 0);
+  const bb = Math.max(0, Number(input.blackBeeds) || 0);
+  const stone = Math.max(0, Number(input.stoneWt) || 0);
+  const diaCt = Math.max(0, Number(input.diamondWt) || 0);
+  const diamondGrams = roundTo(diaCt * 0.2, 3);
+  const bag = Math.max(0, Number(input.bagWt) || 0);
+  const qty = Math.max(1, Math.round(Number(input.qty) || 1));
+  const purity = Math.max(0, Math.min(100, Number(input.purity) || 0));
+
+  const nonMetalDeductionWt = roundTo(bb + stone + diamondGrams + bag, 3);
+  const netWt = roundTo(Math.max(0, gross - nonMetalDeductionWt), 3);
+
+  const explicitLossWt = Math.max(0, Number(input.lossWt) || 0);
+  const explicitLossPct = Math.max(0, Math.min(100, Number(input.lossPct) || 0));
+  const effectiveLossWt =
+    explicitLossWt > 0 ? roundTo(explicitLossWt, 3) : roundTo((netWt * explicitLossPct) / 100, 3);
+
+  const salesWastagePct = Math.max(0, Number(input.salesWastagePct) || 0);
+  const wastageAddedWt = roundTo((netWt * salesWastagePct) / 100, 3);
+
+  const finalWt = roundTo(Math.max(0, netWt - effectiveLossWt + wastageAddedWt), 3);
+  const fineWt = roundTo((finalWt * purity) / 100, 3);
+  const totalBagWt = roundTo(bag * qty, 3);
+
+  const metalRate = Math.max(0, Number(input.metalRatePerGm) || 0);
+  const lossValueReduction = roundTo(effectiveLossWt * metalRate, 2);
+  const metalValue = roundTo(finalWt * metalRate, 2);
+
+  const mkgRate = Math.max(0, Number(input.makingRate) || 0);
+  const grossMakingAmt =
+    input.makingType === 'Making %'
+      ? roundTo((metalValue * mkgRate) / 100, 2)
+      : roundTo(finalWt * mkgRate, 2);
+  const discPct = Math.max(0, Math.min(100, Number(input.makingDiscountPct) || 0));
+  const makingDiscountAmt = roundTo((grossMakingAmt * discPct) / 100, 2);
+  const netMakingAmt = roundTo(Math.max(0, grossMakingAmt - makingDiscountAmt), 2);
+
+  const stoneAmt = roundTo(stone * Math.max(0, Number(input.stoneRate) || 0), 2);
+  const diamondAmt = roundTo(diaCt * Math.max(0, Number(input.diamondRate) || 0), 2);
+  const hallmark = Math.max(0, Number(input.hallmarkCharges) || 0);
+  const fix = Math.max(0, Number(input.fixRate) || 0);
+
+  const computedTotalValue =
+    fix > 0
+      ? roundTo(fix * qty, 2)
+      : roundTo(metalValue + netMakingAmt + stoneAmt + diamondAmt + hallmark, 2);
+
+  return {
+    diamondGrams,
+    nonMetalDeductionWt,
+    netWt,
+    effectiveLossWt,
+    wastageAddedWt,
+    finalWt,
+    fineWt,
+    totalBagWt,
+    lossValueReduction,
+    metalValue,
+    grossMakingAmt,
+    makingDiscountAmt,
+    netMakingAmt,
+    stoneAmt,
+    diamondAmt,
+    computedTotalValue,
+  };
+}
+
+export const TDS_PURCHASE_THRESHOLD = 5000000; // ₹50 Lakhs
+export const TDS_PURCHASE_RATE_PCT = 1.0;
+
+export function shouldAutoApplyPurchaseTds(taxableAmount: number): boolean {
+  return (Number(taxableAmount) || 0) > TDS_PURCHASE_THRESHOLD;
+}

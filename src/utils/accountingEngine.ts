@@ -185,6 +185,8 @@ export function buildPurchaseAccountingEffects(
   const billAmt = roundTo(record.payment.bill_amount || taxableAmt + gstAmt - tdsAmt - discAmt, 2);
   const cashPaid = roundTo(record.payment.by_cash || 0, 2);
   const bankPaid = roundTo(record.payment.by_cheque || 0, 2);
+  const metalProvided = record.payment.metal_provided;
+  const metalProvidedAmt = roundTo(metalProvided?.amount || 0, 2);
   const dt = record.header.invoice_date || new Date().toISOString().slice(0, 10);
   const invNo = record.header.invoice_no;
 
@@ -221,14 +223,16 @@ export function buildPurchaseAccountingEffects(
     invoice_type: 'Purchase Bill',
     invoice_no: invNo,
     total_amt: billAmt,
-    urd_amt: 0,
+    urd_amt: metalProvidedAmt,
     net_amt: billAmt,
     cash_received: 0,
     cash_payment: cashPaid,
     bank_received: 0,
     bank_payment: bankPaid,
     date: dt,
-    details: `Supplier: ${record.header.supplier_name} (${record.items.length} lots, GST ${gstAmt > 0 ? '3%' : 'Exempt'})`,
+    details: `Supplier: ${record.header.supplier_name} (${record.items.length} lots, GST ${gstAmt > 0 ? '3%' : 'Exempt'}${
+      metalProvidedAmt > 0 ? `, Metal Given ${metalProvided?.net_wt || 0}g` : ''
+    })`,
     total_amt_without_disc: taxableAmt,
   };
 
@@ -254,6 +258,14 @@ export function buildPurchaseAccountingEffects(
   if (bankPaid > 0) {
     creditEntries.push({ date: dt, particulars: `By Bank/RTGS Paid (${record.header.supplier_name})`, v_no: invNo, rs: bankPaid });
   }
+  if (metalProvidedAmt > 0) {
+    creditEntries.push({
+      date: dt,
+      particulars: `By Metal Given (${metalProvided?.item_name || 'Bullion'} ${metalProvided?.net_wt || 0}g to ${record.header.supplier_name})`,
+      v_no: invNo,
+      rs: metalProvidedAmt,
+    });
+  }
 
   const gstEntry: GstTransactionEntry | null =
     !record.header.gst_not_required && gstAmt > 0
@@ -275,7 +287,7 @@ export function buildPurchaseAccountingEffects(
         }
       : null;
 
-  const unpaid = roundTo(billAmt - (cashPaid + bankPaid), 2);
+  const unpaid = roundTo(Math.max(0, billAmt - (cashPaid + bankPaid + metalProvidedAmt)), 2);
   const accountPostings: { code: string; name: string; type: string; group: string; delta: number; side: 'Dr' | 'Cr' }[] = [
     { code: 'AC-PUR-01', name: 'Purchase Account (Bullion & Jewellery)', type: 'Expense', group: 'Direct Expense', delta: taxableAmt, side: 'Dr' },
     { code: `AC-SUP-${record.header.supplier_name.slice(0, 6).toUpperCase().replace(/[^A-Z0-9]/g, '')}`, name: record.header.supplier_name, type: 'Liabilities', group: 'SUNDRY CREDITORS', delta: unpaid, side: 'Cr' },
@@ -287,6 +299,7 @@ export function buildPurchaseAccountingEffects(
   if (discAmt > 0) accountPostings.push({ code: 'AC-DISC-PUR', name: 'Purchase Discount Received', type: 'Income', group: 'Indirect Income', delta: discAmt, side: 'Cr' });
   if (cashPaid > 0) accountPostings.push({ code: 'AC-CASH-01', name: 'Cash Account (Main Drawer)', type: 'Assets', group: 'Cash Account', delta: cashPaid, side: 'Cr' });
   if (bankPaid > 0) accountPostings.push({ code: 'AC-BANK-01', name: 'HDFC Current Account (A/c 502000123456)', type: 'Assets', group: 'Bank Account', delta: bankPaid, side: 'Cr' });
+  if (metalProvidedAmt > 0) accountPostings.push({ code: 'AC-METAL-BARTER', name: 'Metal Provided to Vendor (Bullion/URD Outward)', type: 'Assets', group: 'Stock-in-Hand', delta: metalProvidedAmt, side: 'Cr' });
 
   const drSum = roundTo(accountPostings.filter((p) => p.side === 'Dr').reduce((s, p) => s + p.delta, 0), 2);
   const crSum = roundTo(accountPostings.filter((p) => p.side === 'Cr').reduce((s, p) => s + p.delta, 0), 2);
@@ -686,16 +699,27 @@ export function seedInitialGstLedger(): GstTransactionEntry[] {
   ];
 }
 
-export function applyVendorBalanceDelta(vendors: Vendor[], supplierName: string, deltaUnpaid: number): Vendor[] {
-  if (!deltaUnpaid) return vendors;
+export function applyVendorBalanceDelta(
+  vendors: Vendor[],
+  supplierName: string,
+  deltaUnpaid: number,
+  weightDelta?: { goldFineGm?: number; silverFineGm?: number }
+): Vendor[] {
+  const goldDelta = roundTo(weightDelta?.goldFineGm || 0, 3);
+  const silverDelta = roundTo(weightDelta?.silverFineGm || 0, 3);
+  if (!deltaUnpaid && !goldDelta && !silverDelta) return vendors;
   return vendors.map((v) => {
     if (v.vendor_name.toLowerCase() !== supplierName.toLowerCase()) return v;
     const signed = v.balance_type === 'Cr' ? v.opening_balance_cash : -v.opening_balance_cash;
-    const nextSigned = roundTo(signed + deltaUnpaid, 2);
+    const nextSigned = roundTo(signed + (deltaUnpaid || 0), 2);
+    const curGold = Number(v.opening_balance_gold_fine_gm) || 0;
+    const curSilver = Number(v.opening_balance_silver_fine_gm) || 0;
     return {
       ...v,
       opening_balance_cash: Math.abs(nextSigned),
       balance_type: nextSigned >= 0 ? 'Cr' : 'Dr',
+      opening_balance_gold_fine_gm: Math.max(0, roundTo(curGold + goldDelta, 3)),
+      opening_balance_silver_fine_gm: Math.max(0, roundTo(curSilver + silverDelta, 3)),
     };
   });
 }

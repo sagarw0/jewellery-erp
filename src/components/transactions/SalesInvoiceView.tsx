@@ -63,6 +63,7 @@ const GST_STATES = [
 interface SalesInvoiceViewProps {
   onClose: () => void;
   goldRate: number;
+  silverRate?: number;
   customers?: CustomerRecord[];
   onSaveCustomer?: (customer: CustomerRecord) => void;
   stockItems?: StockItem[];
@@ -85,6 +86,7 @@ interface SalesInvoiceViewProps {
 export const SalesInvoiceView: React.FC<SalesInvoiceViewProps> = ({
   onClose,
   goldRate,
+  silverRate = 135,
   customers = [],
   onSaveCustomer,
   stockItems = [],
@@ -227,11 +229,11 @@ export const SalesInvoiceView: React.FC<SalesInvoiceViewProps> = ({
           stone_wt: roundTo(Math.max(0, gWt - nWt), 3),
           net_wt: nWt,
           purity: firstStk.purity,
-          rate: firstStk.category === 'Silver' ? 92 : goldRate,
+          rate: firstStk.category === 'Silver' ? silverRate : goldRate,
           making_per_gm: 420,
           making_amt: mkg,
           hallmark_charges: 45,
-          total_amt: roundTo(nWt * (firstStk.category === 'Silver' ? 92 : goldRate) + mkg + 45, 2),
+          total_amt: roundTo(nWt * (firstStk.category === 'Silver' ? silverRate : goldRate) + mkg + 45, 2),
           huid: firstStk.huid,
         },
       ];
@@ -349,7 +351,7 @@ export const SalesInvoiceView: React.FC<SalesInvoiceViewProps> = ({
   const handleAddFromStock = (stkId: string) => {
     const stk = stockItems.find((s) => s.id === stkId);
     if (!stk) return;
-    const rate = stk.rate_per_gm || (stk.category === 'Silver' ? 92 : goldRate);
+    const rate = stk.rate_per_gm || (stk.category === 'Silver' ? silverRate : goldRate);
     const mkgPerGm = stk.category === 'Silver' ? 60 : 420;
     const unitGrossWt = stk.qty > 1 ? roundTo(stk.gross_wt / stk.qty, 3) : stk.gross_wt;
     const unitNetWt = stk.qty > 1 ? roundTo(stk.net_wt / stk.qty, 3) : stk.net_wt;
@@ -1006,7 +1008,67 @@ export const SalesInvoiceView: React.FC<SalesInvoiceViewProps> = ({
               </tr>
             </thead>
             <tbody className={`divide-y font-mono text-[11px] ${isDark ? 'divide-white/10' : 'divide-slate-200'}`}>
-              {items.map((it, idx) => (
+              {items.map((it, idx) => {
+                const visibleEditableCols = fieldConfig.lineFields.filter(
+                  (c) => c.visible && c.key !== 'total_amt'
+                );
+                const firstEditableKey = visibleEditableCols[0]?.key || 'item_name';
+                const lastEditableKey =
+                  visibleEditableCols[visibleEditableCols.length - 1]?.key || 'hallmark_charges';
+
+                const focusSalesCell = (targetRowIdx: number, targetColKey: string) => {
+                  requestAnimationFrame(() => {
+                    setTimeout(() => {
+                      const el = document.querySelector<HTMLInputElement>(
+                        `[data-cell="sales:${targetRowIdx}:${targetColKey}"]`
+                      );
+                      if (el) {
+                        el.focus();
+                        el.select?.();
+                      }
+                    }, 20);
+                  });
+                };
+
+                const handleSalesCellKeyDown = (
+                  e: React.KeyboardEvent<HTMLInputElement>,
+                  colKey: string
+                ) => {
+                  if (e.key !== 'Tab') return;
+                  if (!e.shiftKey && colKey === lastEditableKey) {
+                    e.preventDefault();
+                    if (idx === items.length - 1) {
+                      const nextRowIdx = items.length;
+                      setItems((prev) => [
+                        ...prev,
+                        {
+                          id: `it-${Date.now()}-${nextRowIdx}`,
+                          item_name: '',
+                          category: 'Gold',
+                          qty: 1,
+                          gross_wt: 0,
+                          black_beats: 0,
+                          stone_wt: 0,
+                          net_wt: 0,
+                          purity: 91.6,
+                          rate: goldRate,
+                          making_per_gm: 400,
+                          making_amt: 0,
+                          hallmark_charges: 45,
+                          total_amt: 0,
+                        },
+                      ]);
+                      focusSalesCell(nextRowIdx, firstEditableKey);
+                    } else {
+                      focusSalesCell(idx + 1, firstEditableKey);
+                    }
+                  } else if (e.shiftKey && colKey === firstEditableKey && idx > 0) {
+                    e.preventDefault();
+                    focusSalesCell(idx - 1, lastEditableKey);
+                  }
+                };
+
+                return (
                 <tr key={it.id} className={isDark ? 'hover:bg-white/[0.03]' : 'hover:bg-slate-50'}>
                   <td className="px-2 py-1.5 text-center opacity-60">{idx + 1}</td>
                   {fieldConfig.lineFields
@@ -1020,6 +1082,8 @@ export const SalesInvoiceView: React.FC<SalesInvoiceViewProps> = ({
                               onChange={(val) => updateLine(idx, 'item_name', val)}
                               options={salesItemOptions}
                               onSelect={(opt) => applyUnifiedItemToLine(idx, opt.data)}
+                              onKeyDown={(e) => handleSalesCellKeyDown(e, col.key)}
+                              dataCell={`sales:${idx}:${col.key}`}
                               placeholder="Search item or tag..."
                               className={`w-full px-2 py-1 rounded border text-xs font-semibold ${inputCls}`}
                             />
@@ -1037,10 +1101,12 @@ export const SalesInvoiceView: React.FC<SalesInvoiceViewProps> = ({
                         return (
                           <td key={col.key} className="px-2 py-1.5 w-20 min-w-[76px]">
                             <input
+                              data-cell={`sales:${idx}:${col.key}`}
                               type="number"
                               step={0.1}
                               value={it.purity}
                               onChange={(e) => updateLine(idx, 'purity', parseFloat(e.target.value) || 0)}
+                              onKeyDown={(e) => handleSalesCellKeyDown(e, col.key)}
                               className={`w-full px-1.5 py-1 rounded border text-center text-xs ${inputCls}`}
                             />
                           </td>
@@ -1050,10 +1116,12 @@ export const SalesInvoiceView: React.FC<SalesInvoiceViewProps> = ({
                         return (
                           <td key={col.key} className="px-2 py-1.5 w-18 min-w-[68px]">
                             <input
+                              data-cell={`sales:${idx}:${col.key}`}
                               type="number"
                               min={1}
                               value={it.qty || 1}
                               onChange={(e) => updateLine(idx, 'qty', Math.max(1, parseInt(e.target.value, 10) || 1))}
+                              onKeyDown={(e) => handleSalesCellKeyDown(e, col.key)}
                               className={`w-full px-1.5 py-1 rounded border text-center text-xs font-bold ${inputCls}`}
                             />
                           </td>
@@ -1063,6 +1131,7 @@ export const SalesInvoiceView: React.FC<SalesInvoiceViewProps> = ({
                         return (
                           <td key={col.key} className="px-2 py-1.5 font-sans w-24 min-w-[88px]">
                             <input
+                              data-cell={`sales:${idx}:${col.key}`}
                               type={col.fieldType === 'number' ? 'number' : 'text'}
                               value={it.custom_fields?.[col.key] ?? ''}
                               onChange={(e) =>
@@ -1083,6 +1152,7 @@ export const SalesInvoiceView: React.FC<SalesInvoiceViewProps> = ({
                                   )
                                 )
                               }
+                              onKeyDown={(e) => handleSalesCellKeyDown(e, col.key)}
                               placeholder={col.placeholder || col.label}
                               className={`w-full px-2 py-1 rounded border text-xs ${col.align === 'right' ? 'text-right font-mono' : 'text-left'
                                 } ${inputCls}`}
@@ -1096,6 +1166,7 @@ export const SalesInvoiceView: React.FC<SalesInvoiceViewProps> = ({
                       return (
                         <td key={col.key} className="px-2 py-1.5 w-24 min-w-[88px]">
                           <input
+                            data-cell={`sales:${idx}:${col.key}`}
                             type={isNum ? 'number' : 'text'}
                             step={col.key.includes('wt') || col.key === 'black_beats' ? 0.001 : undefined}
                             value={rawValue}
@@ -1106,6 +1177,7 @@ export const SalesInvoiceView: React.FC<SalesInvoiceViewProps> = ({
                                 isNum ? parseFloat(e.target.value) || 0 : e.target.value
                               )
                             }
+                            onKeyDown={(e) => handleSalesCellKeyDown(e, col.key)}
                             className={`w-full px-2 py-1 rounded border text-xs ${col.align === 'right' ? 'text-right' : col.align === 'center' ? 'text-center' : 'text-left font-sans'
                               } ${col.key === 'net_wt' ? 'font-bold' : ''} ${inputCls}`}
                           />
@@ -1122,7 +1194,8 @@ export const SalesInvoiceView: React.FC<SalesInvoiceViewProps> = ({
                     </button>
                   </td>
                 </tr>
-              ))}
+                );
+              })}
             </tbody>
           </table>
         </div>

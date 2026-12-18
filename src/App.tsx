@@ -1658,7 +1658,30 @@ export function App() {
     setPurchases((prev) => [taggedRecord, ...prev]);
 
     const effects = buildPurchaseAccountingEffects(taggedRecord, gold22kRate);
-    setStockItems((prev) => [...effects.newStockEntries, ...prev]);
+    const barteredStockId = taggedRecord.payment.metal_provided?.stock_id;
+    const barteredNetWt = taggedRecord.payment.metal_provided?.net_wt || 0;
+    setStockItems((prev) => {
+      const updatedExisting =
+        barteredStockId && barteredNetWt > 0
+          ? prev
+              .map((st) => {
+                if (st.id !== barteredStockId) return st;
+                const remNet = roundTo(Math.max(0, (st.net_wt || 0) - barteredNetWt), 3);
+                const remGross = roundTo(Math.max(0, (st.gross_wt || 0) - barteredNetWt), 3);
+                const purityFrac = (st.purity || 91.6) / 100;
+                return {
+                  ...st,
+                  qty: remNet <= 0.001 ? 0 : st.qty,
+                  net_wt: remNet,
+                  gross_wt: remGross,
+                  fine_wt: roundTo(remNet * purityFrac, 3),
+                  total_value: roundTo(remNet * (st.rate_per_gm || 0), 2),
+                };
+              })
+              .filter((st) => (st.qty ?? 1) > 0 && (st.net_wt ?? 0) > 0.001)
+          : prev;
+      return [...effects.newStockEntries, ...updatedExisting];
+    });
 
     if (effects.dayBookEntry) {
       setDaybook((prev) => [effects.dayBookEntry!, ...prev]);
@@ -1693,8 +1716,30 @@ export function App() {
         return next;
       });
     }
+    const billAmt = taggedRecord.payment.bill_amount || 0;
+    const unpaidAmt = taggedRecord.payment.net_balance || 0;
+    const creditFrac = billAmt > 0 && unpaidAmt > 0.5 ? Math.min(1, unpaidAmt / billAmt) : 0;
+    const goldFineAdded = roundTo(
+      taggedRecord.items
+        .filter((it) => !it.trans_type.toLowerCase().includes('silver'))
+        .reduce((s, it) => s + (Number(it.fin_plus_wastage) || 0), 0) * creditFrac,
+      3
+    );
+    const silverFineAdded = roundTo(
+      taggedRecord.items
+        .filter((it) => it.trans_type.toLowerCase().includes('silver'))
+        .reduce((s, it) => s + (Number(it.fin_plus_wastage) || 0), 0) * creditFrac,
+      3
+    );
     setVendors((prev) =>
-      applyVendorBalanceDelta(prev, record.header.supplier_name, record.payment.net_balance || 0)
+      applyVendorBalanceDelta(
+        prev,
+        taggedRecord.header.supplier_name,
+        unpaidAmt,
+        goldFineAdded > 0 || silverFineAdded > 0
+          ? { goldFineGm: goldFineAdded, silverFineGm: silverFineAdded }
+          : undefined
+      )
     );
 
     if (linkedPoId) {
@@ -1911,18 +1956,47 @@ export function App() {
     cloudService.saveStockItem(taggedItem);
   };
 
-  const handleSaveBarcodeBatch = (newTaggedItems: StockItem[], replacedLooseIds: string[] = []) => {
+  const handleSaveBarcodeBatch = (
+    newTaggedItems: StockItem[],
+    replacedLooseIds: string[] = [],
+    looseDeductions: {
+      stockId: string;
+      qtyDeducted: number;
+      grossDeducted: number;
+      netDeducted: number;
+    }[] = []
+  ) => {
     const taggedBatch = newTaggedItems.map((stk) => ({
       ...stk,
       branch_id: stk.branch_id || activeWriteBranchId,
     }));
+    const dedMap = new Map(looseDeductions.map((d) => [d.stockId, d]));
     setStockItems((prev) => {
-      const remaining = replacedLooseIds.length > 0
-        ? prev.filter((s) => !replacedLooseIds.includes(s.id))
-        : prev;
-      return [...taggedBatch, ...remaining];
+      const updatedLoose = prev
+        .map((s) => {
+          if (replacedLooseIds.includes(s.id)) return null;
+          const ded = dedMap.get(s.id);
+          if (!ded) return s;
+          const nextQty = Math.max(0, (s.qty || 0) - ded.qtyDeducted);
+          const nextGross = Number(Math.max(0, (s.gross_wt || 0) - ded.grossDeducted).toFixed(3));
+          const nextNet = Number(Math.max(0, (s.net_wt || 0) - ded.netDeducted).toFixed(3));
+          if (nextQty <= 0 && nextNet <= 0.001) return null;
+          const nextFine = Number(((nextNet * (s.purity || 91.6)) / 100).toFixed(3));
+          const updated: StockItem = {
+            ...s,
+            qty: Math.max(0, nextQty),
+            gross_wt: nextGross,
+            net_wt: nextNet,
+            fine_wt: nextFine,
+            total_value: Math.round(nextNet * (s.rate_per_gm || gold22kRate)),
+          };
+          cloudService.saveStockItem(updated, activeTenant.id);
+          return updated;
+        })
+        .filter((x): x is StockItem => Boolean(x));
+      return [...taggedBatch, ...updatedLoose];
     });
-    taggedBatch.forEach((stk) => cloudService.saveStockItem(stk));
+    taggedBatch.forEach((stk) => cloudService.saveStockItem(stk, activeTenant.id));
   };
 
   const handleUpdateStockItemImage = (stockIdOrTagNo: string, imageUrl: string | undefined) => {
@@ -2680,6 +2754,10 @@ export function App() {
                 onAddItem={handleAddItemToStock}
                 onClose={() => setMasterSubView(null)}
                 goldRate={gold24kRate}
+                gold22kRate={gold22kRate}
+                silverRate={silverRate}
+                stockItems={scopedStockItems}
+                tenantId={activeTenant.id}
                 branchLabel={selectedBranchLabel}
                 companyName={activeTenant.company_name}
                 huidLicense={activeTenant.huid_license}
@@ -2829,6 +2907,7 @@ export function App() {
                 <SalesInvoiceView
                   onClose={() => setTransSubView(null)}
                   goldRate={gold22kRate}
+                  silverRate={silverRate}
                   customers={customers}
                   onSaveCustomer={handleSaveCustomer}
                   stockItems={scopedStockItems}
@@ -3135,6 +3214,19 @@ export function App() {
           </span>
         </div>
       </footer>
+
+      {/* Live All India Bullion Rate Center Modal */}
+      <BullionRateModal
+        isOpen={showBullionRates}
+        onClose={() => setShowBullionRates(false)}
+        onApplyRates={(g24, g22, sil) => {
+          setGold24kRate(g24);
+          setGold22kRate(g22);
+          setSilverRate(sil);
+        }}
+        companyName={activeTenant.company_name}
+        addressLine={branches[0]?.address || activeTenant.headquarters}
+      />
 
       {/* Global Executive Analytics Modal */}
       <AnalyticsModal

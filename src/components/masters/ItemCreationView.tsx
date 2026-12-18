@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useRef } from 'react';
+import React, { useState, useMemo, useRef, useEffect } from 'react';
 import {
   CheckCircle2,
   Scale,
@@ -11,15 +11,26 @@ import { useTheme } from '../../context/ThemeContext';
 import { FocusedInputPopup } from '../common/FocusedInputPopup';
 import { ThermalTagPreviewPanel, ThermalTagRecord } from '../common/ThermalTagCard';
 import { FieldHelpModal } from '../common/FieldHelpModal';
+import {
+  calculateOpeningStockMetrics,
+  formatCurrency,
+  roundTo,
+} from '../../utils/calculations';
+import { localDb } from '../../db/database';
+import { resolveActiveTenantId } from '../../utils/tenantEngine';
 
 interface ItemCreationViewProps {
   onAddItem: (item: StockItem) => void;
   onClose: () => void;
   goldRate?: number;
+  gold22kRate?: number;
+  silverRate?: number;
   branchLabel?: string;
   initialTab?: 'item_definition' | 'opening_stock' | 'print_preview';
   companyName?: string;
   huidLicense?: string;
+  stockItems?: StockItem[];
+  tenantId?: string;
 }
 
 interface PresetCatalogItem {
@@ -34,18 +45,33 @@ interface PresetCatalogItem {
   defaultWt: number;
   blackB: number;
   stoneWt: number;
+  diamondWt?: number;
+  bagWt?: number;
+  lossWt?: number;
+  lossPct?: number;
+  salesWastagePct?: number;
   size: string;
   mkgGm: number;
   discPct: number;
   stoneRate: number;
+  diamondRate?: number;
+  fixRate?: number;
   purRate: number;
   purWast: number;
   purMkg: number;
+  reorderType?: 'Q' | 'W';
   reorderVal: number;
   huid: string;
   hallChg: number;
   hsn: string;
   uom: string;
+  weightOrQty?: 'WeightWise' | 'QtyWise' | 'Both';
+  description?: string;
+  salesman?: string;
+  location?: string;
+  shelfTray?: string;
+  isUrd?: boolean;
+  sourceTag?: string;
 }
 
 const PRESET_CATALOG_ITEMS: PresetCatalogItem[] = [
@@ -70,72 +96,78 @@ const PRESET_CATALOG_ITEMS: PresetCatalogItem[] = [
 export const ItemCreationView: React.FC<ItemCreationViewProps> = ({
   onAddItem,
   onClose,
-  goldRate = 11120,
+  goldRate = 11560,
+  gold22kRate: gold22kProp,
+  silverRate = 135,
   branchLabel = 'All Branches',
   initialTab = 'item_definition',
   companyName,
   huidLicense,
+  stockItems = [],
+  tenantId,
 }) => {
   const { isDark } = useTheme();
   const imageInputRef = useRef<HTMLInputElement | null>(null);
+  const effectiveTenantId = tenantId || resolveActiveTenantId();
+  const live24k = goldRate > 0 ? goldRate : 11560;
+  const live22k = gold22kProp && gold22kProp > 0 ? gold22kProp : Math.round(live24k * 0.916);
 
   const [activeTab, setActiveTab] = useState<'item_definition' | 'opening_stock' | 'print_preview'>(initialTab);
 
-  // Existing Tags Store
-  const [tags, setTags] = useState<BarcodeTagItem[]>([
-    {
-      id: 'tag-1',
-      sr_no: 1,
-      tag_no: 'TAG-916-8821',
-      item_name: '22K 916 Badam Peti Antique Choker',
-      item_type: 'Necklace',
-      category: 'Gold',
-      tray: 'Tray A-01',
-      section: 'Shop Floor Display',
-      qty: 1,
-      gross_wt: 24.65,
-      net_wt: 23.85,
-      purity: 91.6,
-      black_b: 0.2,
-      stone_wt: 0.6,
-      making_per_gm: 480,
-      making_pct: 0,
-      size: '16"',
-      hallmark_charges: 45,
-      huid: 'B8K2M1',
-      manual_tag: 'M-01',
-      is_printed: true,
-      is_loose: false,
-      created_at: '2026-11-25',
-    },
-    {
-      id: 'tag-2',
-      sr_no: 2,
-      tag_no: 'TAG-916-8822',
-      item_name: '22K 916 Jents Angathi Royal Ring',
-      item_type: 'Ring',
-      category: 'Gold',
-      tray: 'Tray R-03',
-      section: 'Counter 1 Case',
-      qty: 1,
-      gross_wt: 8.25,
-      net_wt: 8.25,
-      purity: 91.6,
-      black_b: 0,
-      stone_wt: 0,
-      making_per_gm: 420,
-      making_pct: 0,
-      size: '22',
-      hallmark_charges: 45,
-      huid: 'B9K3N4',
-      manual_tag: 'M-02',
-      is_printed: true,
-      is_loose: false,
-      created_at: '2026-11-25',
-    },
-  ]);
+  // Persisted Master Items created via Item Master ("Create Item") so they always appear in Opening Stock
+  const [masterItems, setMasterItems] = useState<PresetCatalogItem[]>(() =>
+    localDb.getTable<PresetCatalogItem[]>('erp_master_items', [], effectiveTenantId)
+  );
 
-  const [selectedTagId, setSelectedTagId] = useState<string>(tags[0].id);
+  // Session-added real tags (only items with actual added stock weight/tag — never hardcoded non-added stock)
+  const [sessionTags, setSessionTags] = useState<BarcodeTagItem[]>([]);
+  const [deletedTagIds, setDeletedTagIds] = useState<string[]>([]);
+
+  const tags = useMemo<BarcodeTagItem[]>(() => {
+    const vaultTags: BarcodeTagItem[] = stockItems
+      .filter((s) => !s.is_urd && !s.is_loose && Boolean(s.tag_no) && (s.qty || 0) > 0 && (s.net_wt || 0) > 0)
+      .map((s, idx) => ({
+        id: s.id,
+        sr_no: idx + 1,
+        tag_no: s.tag_no!,
+        item_name: s.item_name,
+        item_type: s.category || 'Gold',
+        category: (s.category as 'Gold' | 'Silver' | 'Diamond' | 'Platinum') || 'Gold',
+        tray: 'Vault Display',
+        section: 'Showroom Vault',
+        qty: s.qty || 1,
+        gross_wt: s.gross_wt,
+        net_wt: s.net_wt,
+        purity: s.purity || 91.6,
+        black_b: 0,
+        stone_wt: Math.max(0, roundTo((s.gross_wt || 0) - (s.net_wt || 0), 3)),
+        making_per_gm: 450,
+        making_pct: 0,
+        size: 'Std',
+        hallmark_charges: 45,
+        huid: s.huid || '',
+        manual_tag: s.source_invoice_no || '',
+        is_printed: true,
+        is_loose: false,
+        image_url: s.image_url,
+        created_at: s.inward_date || new Date().toISOString().split('T')[0],
+      }));
+
+    const seen = new Set<string>(vaultTags.map((v) => v.tag_no));
+    const merged = [
+      ...sessionTags.filter((st) => !seen.has(st.tag_no)),
+      ...vaultTags,
+    ].filter((t) => !deletedTagIds.includes(t.id));
+
+    return merged;
+  }, [stockItems, sessionTags, deletedTagIds]);
+
+  const [selectedTagId, setSelectedTagId] = useState<string>('');
+  useEffect(() => {
+    if (tags.length > 0 && (!selectedTagId || !tags.some((t) => t.id === selectedTagId))) {
+      setSelectedTagId(tags[0].id);
+    }
+  }, [tags, selectedTagId]);
 
   // Form State - Unselected initially until user selects an item
   const [itemCode, setItemCode] = useState('');
@@ -150,10 +182,58 @@ export const ItemCreationView: React.FC<ItemCreationViewProps> = ({
   const [isItemDropdownOpen, setIsItemDropdownOpen] = useState(false);
   const [highlightedIndex, setHighlightedIndex] = useState(0);
 
-  // Master Catalog Definitions (Inwarded stock is handled exclusively on the Barcode Management screen)
-  const allCatalogItems = useMemo<(PresetCatalogItem & { sourceTag?: string })[]>(() => {
-    return PRESET_CATALOG_ITEMS;
-  }, []);
+  // Combined Master Catalog: User-Created Master Items first, then Added Stock Items, then Reference Presets
+  const allCatalogItems = useMemo<PresetCatalogItem[]>(() => {
+    const createdList: PresetCatalogItem[] = masterItems.map((m) => ({
+      ...m,
+      sourceTag: m.sourceTag || 'Created',
+    }));
+    const knownNames = new Set(createdList.map((m) => m.name.trim().toLowerCase()));
+
+    const stockCatalog: PresetCatalogItem[] = [];
+    stockItems
+      .filter((s) => !s.is_urd && (s.qty || 0) > 0)
+      .forEach((s) => {
+        const cleanName = s.item_name.trim();
+        const key = cleanName.toLowerCase();
+        if (knownNames.has(key)) return;
+        knownNames.add(key);
+        const cat = (['Gold', 'Silver', 'Diamond', 'Platinum'].includes(s.category)
+          ? s.category
+          : 'Gold') as PresetCatalogItem['category'];
+        stockCatalog.push({
+          group: cat,
+          category: cat,
+          type: `${s.purity || 91.6}% ${cat}`,
+          itemType: 'Ornament',
+          design: 'Standard',
+          name: cleanName,
+          code: s.tag_no || s.id.slice(-6).toUpperCase(),
+          purity: s.purity || 91.6,
+          defaultWt: s.gross_wt || 0,
+          blackB: 0,
+          stoneWt: Math.max(0, roundTo((s.gross_wt || 0) - (s.net_wt || 0), 3)),
+          size: 'Std',
+          mkgGm: 450,
+          discPct: 0,
+          stoneRate: 0,
+          purRate: s.rate_per_gm || (cat === 'Silver' ? silverRate : s.purity >= 99 ? live24k : live22k),
+          purWast: 0.8,
+          purMkg: 320,
+          reorderVal: 2,
+          huid: s.huid || '',
+          hallChg: 45,
+          hsn: cat === 'Silver' ? '71141110' : '71131910',
+          uom: 'GRAM',
+          sourceTag: s.tag_no ? 'Added Stock' : 'In Stock',
+        });
+      });
+
+    const presetList = PRESET_CATALOG_ITEMS.filter(
+      (p) => !knownNames.has(p.name.trim().toLowerCase())
+    );
+    return [...createdList, ...stockCatalog, ...presetList];
+  }, [masterItems, stockItems, silverRate, live24k, live22k]);
 
   // Filter catalog items dynamically as user types
   const filteredCatalogItems = useMemo(() => {
@@ -199,6 +279,8 @@ export const ItemCreationView: React.FC<ItemCreationViewProps> = ({
     setPurchaseRate(0);
     setPurWastagePct(0);
     setPurMkgGm(0);
+    setLossWt(0);
+    setLossPct(0);
     setReorderVal(0);
     setHuid('');
     setHallmarkCharges(0);
@@ -208,44 +290,84 @@ export const ItemCreationView: React.FC<ItemCreationViewProps> = ({
     setSalesman('');
     setLocation('');
     setShelfTray('');
+    setItemImagePreview(null);
+  };
+
+  const resolveAutoRate = (cat: string, pur: number) => {
+    const cleanCat = (cat || '').toLowerCase();
+    if (cleanCat.includes('silver')) return silverRate;
+    if (pur >= 99) return live24k;
+    if (Math.abs(pur - 91.6) < 0.5) return live22k;
+    if (pur > 0) return Math.round((live24k * pur) / 100);
+    return live22k;
   };
 
   const handleSelectItem = (item: PresetCatalogItem) => {
-    const fullLabel = `${item.group} : ${item.type} : ${item.name} : 0 : ${item.code}`;
-    const computedFinal = parseFloat(Math.max(0, item.defaultWt - item.blackB - item.stoneWt).toFixed(3));
+    const qtyCount = 1;
+    const isSilver = item.category === 'Silver' || item.group.toLowerCase().includes('silver');
+    const effPur = item.purity || (isSilver ? 92.5 : 91.6);
+    const autoMetalRate = item.purRate > 0 ? item.purRate : resolveAutoRate(item.category, effPur);
+    const metrics = calculateOpeningStockMetrics({
+      grossWt: item.defaultWt || 0,
+      blackBeeds: item.blackB || 0,
+      stoneWt: item.stoneWt || 0,
+      diamondWt: item.diamondWt || 0,
+      bagWt: item.bagWt || 0,
+      qty: qtyCount,
+      purity: effPur,
+      lossWt: item.lossWt || 0,
+      lossPct: item.lossPct || 0,
+      salesWastagePct: item.salesWastagePct || 0,
+      makingType: 'Making Gram',
+      makingRate: item.mkgGm || 0,
+      makingDiscountPct: item.discPct || 0,
+      stoneRate: item.stoneRate || 0,
+      diamondRate: item.diamondRate || 0,
+      metalRatePerGm: autoMetalRate,
+      hallmarkCharges: item.hallChg ?? 45,
+      fixRate: item.fixRate || 0,
+    });
+    const fullLabel = `${item.group} : ${item.type} : ${item.name} : ${metrics.finalWt} : ${item.code}`;
     setHasSelectedItem(true);
     setItemName(fullLabel);
     setItemCode(item.code);
     setItemType(item.itemType);
     setItemGroup(item.type);
     setDesign(item.design);
-    setWeightOrQty('WeightWise');
-    setUom(item.uom);
-    setPurity(item.purity);
-    setGrossWt(item.defaultWt);
-    setBlackBeeds(item.blackB);
-    setStoneWt(item.stoneWt);
-    setDiamondWt(0);
-    setBagWt(0);
-    setFinalWt(computedFinal);
-    setQty(1);
-    setSize(item.size);
-    setMakingRate(item.mkgGm);
-    setMakingDiscountPct(item.discPct);
-    setSalesWastagePct(0);
-    setStoneRate(item.stoneRate);
-    setPurchaseRate(item.purRate);
-    setPurWastagePct(item.purWast);
-    setPurMkgGm(item.purMkg);
-    setReorderVal(item.reorderVal);
-    setHuid(item.huid);
-    setHallmarkCharges(item.hallChg);
-    setHSNCode(item.hsn);
-    setDescription(`${item.type} ${item.name} — ${item.design}`);
-    setCategory(item.category);
-    setSalesman('Sagar Wadkar (Counter 1)');
-    setLocation('Shop Floor Display');
-    setShelfTray('Tray A-01 (Rings)');
+    setWeightOrQty(item.weightOrQty || 'WeightWise');
+    setUom(item.uom || 'GRAM');
+    setPurity(effPur);
+    setGrossWt(item.defaultWt || 0);
+    setBlackBeeds(item.blackB || 0);
+    setStoneWt(item.stoneWt || 0);
+    setDiamondWt(item.diamondWt || 0);
+    setBagWt(item.bagWt || 0);
+    setTotalBagWt(metrics.totalBagWt);
+    setLossWt(item.lossWt || 0);
+    setLossPct(item.lossPct || 0);
+    setFinalWt(metrics.finalWt);
+    setQty(qtyCount);
+    setSize(item.size || 'Std');
+    setMakingRate(item.mkgGm || 0);
+    setMakingDiscountPct(item.discPct || 0);
+    setSalesWastagePct(item.salesWastagePct || 0);
+    setStoneRate(item.stoneRate || 0);
+    setDiamondRate(item.diamondRate || 0);
+    setFixRate(item.fixRate || 0);
+    setPurchaseRate(autoMetalRate);
+    setPurWastagePct(item.purWast || 0);
+    setPurMkgGm(item.purMkg || 0);
+    setReorderType(item.reorderType || 'Q');
+    setReorderVal(item.reorderVal || 0);
+    setHuid(item.huid || '');
+    setHallmarkCharges(item.hallChg ?? 45);
+    setHSNCode(item.hsn || (isSilver ? '71141110' : '71131910'));
+    setDescription(item.description || `${item.type} ${item.name}${item.design ? ` — ${item.design}` : ''}`);
+    setCategory(item.category || 'Gold');
+    setSalesman(item.salesman || 'Counter 1 (Senior Sales)');
+    setLocation(item.location || 'Shop Floor Display');
+    setShelfTray(item.shelfTray || 'Tray A-01 (Rings)');
+    if (typeof item.isUrd === 'boolean') setIsUrdMaster(item.isUrd);
     setIsItemDropdownOpen(false);
   };
 
@@ -292,6 +414,8 @@ export const ItemCreationView: React.FC<ItemCreationViewProps> = ({
   const [stoneWt, setStoneWt] = useState(0);
   const [diamondWt, setDiamondWt] = useState(0);
   const [bagWt, setBagWt] = useState(0);
+  const [lossWt, setLossWt] = useState(0);
+  const [lossPct, setLossPct] = useState(0);
   const [purity, setPurity] = useState(0);
   const [finalWt, setFinalWt] = useState(0);
   const [qty, setQty] = useState(0);
@@ -371,11 +495,65 @@ export const ItemCreationView: React.FC<ItemCreationViewProps> = ({
 
   const [savedNotice, setSavedNotice] = useState<string | null>(null);
 
-  // Automatically compute Net Weight = Gross - BlackBeeds - StoneWt - (Diamond*0.2) - BagWt
-  const netWt = useMemo(() => {
-    const calculated = grossWt - blackBeeds - stoneWt - (diamondWt * 0.2) - bagWt;
-    return calculated > 0 ? parseFloat(calculated.toFixed(3)) : 0;
-  }, [grossWt, blackBeeds, stoneWt, diamondWt, bagWt]);
+  const effectiveMetalRate = useMemo(() => {
+    if (purchaseRate > 0) return purchaseRate;
+    return resolveAutoRate(category || itemGroup, purity || 91.6);
+  }, [purchaseRate, category, itemGroup, purity, live24k, live22k, silverRate]);
+
+  // Automatically compute Net Weight, Loss Deduction, Final Weight, Fine Weight & Stock Valuation
+  const openingMetrics = useMemo(
+    () =>
+      calculateOpeningStockMetrics({
+        grossWt,
+        blackBeeds,
+        stoneWt,
+        diamondWt,
+        bagWt,
+        qty,
+        purity,
+        lossWt,
+        lossPct,
+        salesWastagePct,
+        makingType,
+        makingRate,
+        makingDiscountPct,
+        stoneRate,
+        diamondRate,
+        metalRatePerGm: effectiveMetalRate,
+        hallmarkCharges,
+        fixRate,
+      }),
+    [
+      grossWt,
+      blackBeeds,
+      stoneWt,
+      diamondWt,
+      bagWt,
+      qty,
+      purity,
+      lossWt,
+      lossPct,
+      salesWastagePct,
+      makingType,
+      makingRate,
+      makingDiscountPct,
+      stoneRate,
+      diamondRate,
+      effectiveMetalRate,
+      hallmarkCharges,
+      fixRate,
+    ]
+  );
+
+  const netWt = openingMetrics.netWt;
+
+  useEffect(() => {
+    setFinalWt(openingMetrics.finalWt);
+  }, [openingMetrics.finalWt]);
+
+  useEffect(() => {
+    setTotalBagWt(openingMetrics.totalBagWt);
+  }, [openingMetrics.totalBagWt]);
 
   const thermalTags = useMemo<ThermalTagRecord[]>(
     () =>
@@ -390,6 +568,7 @@ export const ItemCreationView: React.FC<ItemCreationViewProps> = ({
         stoneWt: t.stone_wt,
         huid: t.huid,
         size: t.size,
+        imageUrl: t.image_url,
       })),
     [tags]
   );
@@ -405,32 +584,134 @@ export const ItemCreationView: React.FC<ItemCreationViewProps> = ({
   const handleReadScale = () => {
     const simulated = parseFloat((Math.random() * 20 + 5).toFixed(3));
     setGrossWt(simulated);
-    setFinalWt(simulated);
   };
 
-  const handleSaveAndGenerateTag = () => {
+  const extractCleanItemDisplayName = (raw: string): string => {
+    const parts = raw.split(' : ').map((s) => s.trim());
+    if (parts.length >= 3 && parts[2]) return parts[2];
+    return raw.trim();
+  };
+
+  const handleSaveAndGenerateTag = (switchToOpeningAfterCreate = false) => {
     if (!itemName.trim()) {
       setSavedNotice('Please enter an Item Name');
       setTimeout(() => setSavedNotice(null), 2200);
       return;
     }
 
+    const cleanDisplayName = extractCleanItemDisplayName(itemName);
+    const derivedCat = (category ||
+      (itemGroup.toLowerCase().includes('silver')
+        ? 'Silver'
+        : itemGroup.toLowerCase().includes('diamond')
+          ? 'Diamond'
+          : itemGroup.toLowerCase().includes('platinum')
+            ? 'Platinum'
+            : 'Gold')) as 'Gold' | 'Silver' | 'Diamond' | 'Platinum';
+    const effectivePurity = purity || (derivedCat === 'Silver' ? 92.5 : 91.6);
+    const effectiveCode =
+      itemCode.trim() || `IT${String(masterItems.length + 18).padStart(4, '0')}`;
+    const effGroup =
+      itemGroup || (derivedCat === 'Silver' ? 'Silver 925' : effectivePurity >= 99 ? '24K Bullion' : '22K Gold');
+    const effUom = uom || 'GRAM';
+    const effRate = purchaseRate > 0 ? purchaseRate : resolveAutoRate(derivedCat, effectivePurity);
+
+    // 1. Persist Created Master Item Definition so it is ALWAYS selectable in Opening Stock & Create Item
+    const createdDef: PresetCatalogItem = {
+      group: derivedCat,
+      category: derivedCat,
+      type: effGroup,
+      itemType: itemType || 'Ornament',
+      design: design || 'Standard',
+      name: cleanDisplayName,
+      code: effectiveCode,
+      purity: effectivePurity,
+      defaultWt: grossWt,
+      blackB: blackBeeds,
+      stoneWt,
+      diamondWt,
+      bagWt,
+      lossWt,
+      lossPct,
+      salesWastagePct,
+      size: size || 'Std',
+      mkgGm: makingRate,
+      discPct: makingDiscountPct,
+      stoneRate,
+      diamondRate,
+      fixRate,
+      purRate: effRate,
+      purWast: purWastagePct,
+      purMkg: purMkgGm,
+      reorderType,
+      reorderVal,
+      huid: huid.toUpperCase(),
+      hallChg: hallmarkCharges || 45,
+      hsn: hsnCode || (derivedCat === 'Silver' ? '71141110' : '71131910'),
+      uom: effUom,
+      weightOrQty: weightOrQty || 'WeightWise',
+      description: description || `${effGroup} ${cleanDisplayName}`,
+      salesman: salesman || 'Counter 1 (Senior Sales)',
+      location: location || 'Shop Floor Display',
+      shelfTray: shelfTray || 'Tray A-01 (Rings)',
+      isUrd: isUrdMaster,
+      sourceTag: 'Created',
+    };
+
+    setMasterItems((prev) => {
+      const idx = prev.findIndex(
+        (m) =>
+          m.code.toLowerCase() === effectiveCode.toLowerCase() ||
+          m.name.trim().toLowerCase() === cleanDisplayName.toLowerCase()
+      );
+      const next = idx >= 0 ? prev.map((m, i) => (i === idx ? createdDef : m)) : [createdDef, ...prev];
+      localDb.saveTable('erp_master_items', next, effectiveTenantId);
+      return next;
+    });
+
+    setItemCode(effectiveCode);
+    setHasSelectedItem(true);
+
+    // If created from Tab 1 without Opening Stock weight yet, save Master Definition cleanly
+    // without fabricating a 0g barcoded stock item or fake thermal tag.
+    if (activeTab === 'item_definition' && grossWt <= 0 && openingMetrics.finalWt <= 0) {
+      setCategory(derivedCat);
+      setItemGroup(effGroup);
+      setPurity(effectivePurity);
+      setUom(effUom);
+      setPurchaseRate(effRate);
+      if (!hsnCode) setHSNCode(createdDef.hsn);
+      if (switchToOpeningAfterCreate) {
+        setActiveTab('opening_stock');
+        setSavedNotice(`Saved "${cleanDisplayName}" (${effectiveCode}) — add weights below`);
+      } else {
+        setSavedNotice(`Created "${cleanDisplayName}" (${effectiveCode}) — now listed in Opening Stock!`);
+      }
+      setTimeout(() => setSavedNotice(null), 3200);
+      return;
+    }
+
+    if (grossWt <= 0 && openingMetrics.finalWt <= 0) {
+      setSavedNotice('Please enter Gross Weight > 0 to add Opening Stock.');
+      setTimeout(() => setSavedNotice(null), 2600);
+      return;
+    }
+
+    // 2. Save real Opening Stock item + Thermal Tag
     const prefix = isUrdMaster ? 'URD' : 'TAG';
-    const effectivePurity = purity || 91.6;
-    const effectiveCategory = (category || 'Gold') as 'Gold' | 'Silver' | 'Diamond' | 'Platinum';
     const newTagNo = `${prefix}-${effectivePurity >= 90 ? '916' : '750'}-${Math.floor(1000 + Math.random() * 9000)}`;
     const newTag: BarcodeTagItem = {
       id: `tag-${Date.now()}`,
       sr_no: tags.length + 1,
       tag_no: newTagNo,
-      item_name: itemName,
+      item_name: cleanDisplayName,
       item_type: itemType || 'Ornament',
-      category: effectiveCategory,
+      category: derivedCat,
       tray: shelfTray,
       section: location,
       qty: Math.max(1, qty),
       gross_wt: grossWt,
-      net_wt: netWt,
+      net_wt: openingMetrics.finalWt,
       purity: effectivePurity,
       black_b: blackBeeds,
       stone_wt: stoneWt,
@@ -442,33 +723,34 @@ export const ItemCreationView: React.FC<ItemCreationViewProps> = ({
       manual_tag: `M-${tags.length + 1}`,
       is_printed: true,
       is_loose: false,
+      image_url: itemImagePreview || undefined,
       created_at: new Date().toISOString().split('T')[0],
     };
 
-    setTags((prev) => [newTag, ...prev]);
+    setSessionTags((prev) => [newTag, ...prev]);
     setSelectedTagId(newTag.id);
 
-    const fineWt = parseFloat(((netWt * effectivePurity) / 100).toFixed(3));
-    const unitRate = purchaseRate || goldRate;
     onAddItem({
       id: newTag.id,
-      item_name: itemName,
+      item_name: cleanDisplayName,
       qty: Math.max(1, qty),
       gross_wt: grossWt,
-      net_wt: netWt,
-      fine_wt: fineWt,
+      net_wt: openingMetrics.finalWt,
+      fine_wt: openingMetrics.fineWt,
       purity: effectivePurity,
-      category: effectiveCategory,
+      category: derivedCat,
       tag_no: newTagNo,
       huid: huid.toUpperCase(),
       is_urd: isUrdMaster,
       is_loose: false,
-      rate_per_gm: unitRate,
-      total_value: Math.round(netWt * unitRate),
+      rate_per_gm: effRate,
+      total_value: openingMetrics.computedTotalValue,
+      image_url: itemImagePreview || undefined,
+      inward_date: new Date().toISOString().split('T')[0],
     });
 
-    setSavedNotice(`Saved ${newTagNo}`);
-    setTimeout(() => setSavedNotice(null), 2600);
+    setSavedNotice(`Saved Opening Stock ${newTagNo} (${openingMetrics.finalWt.toFixed(3)}g • ${formatCurrency(openingMetrics.computedTotalValue)})`);
+    setTimeout(() => setSavedNotice(null), 3000);
   };
 
   const handleImagePick = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -650,16 +932,16 @@ export const ItemCreationView: React.FC<ItemCreationViewProps> = ({
                     * Item Type
                   </label>
                   <div className="flex-1 flex items-center space-x-1">
-                      <select
-                        value={itemType}
-                        onChange={(e) => setItemType(e.target.value)}
-                        className={`flex-1 h-7 px-2 text-xs border rounded focus:outline-none ${inputCls}`}
-                      >
-                        <option value="">-- Select Type --</option>
-                        {itemTypes.map((t) => (
-                          <option key={t} value={t}>{t}</option>
-                        ))}
-                      </select>
+                    <select
+                      value={itemType}
+                      onChange={(e) => setItemType(e.target.value)}
+                      className={`flex-1 h-7 px-2 text-xs border rounded focus:outline-none ${inputCls}`}
+                    >
+                      <option value="">-- Select Type --</option>
+                      {itemTypes.map((t) => (
+                        <option key={t} value={t}>{t}</option>
+                      ))}
+                    </select>
                     <button
                       type="button"
                       onClick={() => setShowItemTypeModal(true)}
@@ -679,7 +961,22 @@ export const ItemCreationView: React.FC<ItemCreationViewProps> = ({
                   <div className="flex-1 flex items-center space-x-1">
                     <select
                       value={itemGroup}
-                      onChange={(e) => setItemGroup(e.target.value)}
+                      onChange={(e) => {
+                        const grp = e.target.value;
+                        setItemGroup(grp);
+                        const grpLower = grp.toLowerCase();
+                        let nextPur = purity;
+                        let nextCat = category;
+                        if (grpLower.includes('22k')) { nextPur = 91.6; nextCat = 'Gold'; }
+                        else if (grpLower.includes('18k')) { nextPur = 75.0; nextCat = 'Gold'; }
+                        else if (grpLower.includes('24k') || grpLower.includes('bullion')) { nextPur = 99.9; nextCat = 'Gold'; }
+                        else if (grpLower.includes('silver')) { nextPur = 92.5; nextCat = 'Silver'; }
+                        else if (grpLower.includes('platinum')) { nextPur = 95.0; nextCat = 'Platinum'; }
+                        else if (grpLower.includes('diamond')) { nextPur = 75.0; nextCat = 'Diamond'; }
+                        if (nextPur) setPurity(nextPur);
+                        if (nextCat) setCategory(nextCat);
+                        setPurchaseRate(resolveAutoRate(nextCat || grp, nextPur || 91.6));
+                      }}
                       className={`flex-1 h-7 px-2 text-xs border rounded focus:outline-none ${inputCls}`}
                     >
                       <option value="">-- Select Group --</option>
@@ -858,7 +1155,7 @@ export const ItemCreationView: React.FC<ItemCreationViewProps> = ({
                             const isHighlighted = idx === highlightedIndex;
                             return (
                               <div
-                                key={item.code}
+                                key={`${item.code}-${idx}`}
                                 onMouseDown={(e) => {
                                   e.preventDefault();
                                   handleSelectItem(item);
@@ -871,7 +1168,14 @@ export const ItemCreationView: React.FC<ItemCreationViewProps> = ({
                                     : 'hover:bg-rose-50'
                                   }`}
                               >
-                                <span className="truncate">{fullLabel}</span>
+                                <span className="truncate flex items-center gap-1.5">
+                                  {item.sourceTag && (
+                                    <span className="px-1.5 py-0.2 rounded bg-emerald-500/20 text-emerald-500 text-[9.5px] font-sans font-bold shrink-0">
+                                      {item.sourceTag}
+                                    </span>
+                                  )}
+                                  <span className="truncate">{fullLabel}</span>
+                                </span>
                                 <span className="text-[10px] opacity-75 shrink-0 ml-2">{item.defaultWt}g</span>
                               </div>
                             );
@@ -969,21 +1273,64 @@ export const ItemCreationView: React.FC<ItemCreationViewProps> = ({
                       type="number"
                       step={0.1}
                       value={purity || ''}
-                      onChange={(e) => setPurity(parseFloat(e.target.value) || 91.6)}
+                      onChange={(e) => {
+                        const p = parseFloat(e.target.value) || 0;
+                        setPurity(p);
+                        if (p > 0) setPurchaseRate(resolveAutoRate(category || itemGroup, p));
+                      }}
                       className={`flex-1 min-w-0 h-6 px-1.5 text-xs font-mono text-right border rounded focus:outline-none ${inputCls}`}
                     />
                   </div>
 
                   <div className="flex items-center">
                     <label className={`w-28 text-right pr-2 font-semibold shrink-0 text-[11px] ${labelCls}`}>
-                      Final Weight
+                      Gold Loss (g / %)
+                    </label>
+                    <div className="flex-1 flex items-center space-x-1 min-w-0">
+                      <input
+                        type="number"
+                        step={0.001}
+                        min={0}
+                        placeholder="Loss g"
+                        value={lossWt || ''}
+                        onChange={(e) => {
+                          const v = Math.max(0, parseFloat(e.target.value) || 0);
+                          setLossWt(v);
+                          setLossPct(grossWt > 0 ? roundTo((v / grossWt) * 100, 2) : 0);
+                        }}
+                        className={`flex-1 min-w-0 h-6 px-1.5 text-xs font-mono text-right border rounded focus:outline-none ${inputCls}`}
+                        title="Gold loss in grams (automatically deducts from Final Weight & Valuation)"
+                      />
+                      <input
+                        type="number"
+                        step={0.1}
+                        min={0}
+                        placeholder="%"
+                        value={lossPct || ''}
+                        onChange={(e) => {
+                          const pct = Math.max(0, parseFloat(e.target.value) || 0);
+                          setLossPct(pct);
+                          setLossWt(0);
+                        }}
+                        className={`w-14 h-6 px-1 text-xs font-mono text-right border rounded focus:outline-none shrink-0 ${inputCls}`}
+                        title="Gold loss % of Net Wt"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="flex items-center">
+                    <label className={`w-28 text-right pr-2 font-semibold shrink-0 text-[11px] ${labelCls}`}>
+                      Final Wt (Auto)
                     </label>
                     <input
-                      type="number"
-                      step={0.001}
-                      value={finalWt || ''}
-                      onChange={(e) => setFinalWt(parseFloat(e.target.value) || 0)}
-                      className={`flex-1 min-w-0 h-6 px-1.5 text-xs font-mono text-right border rounded focus:outline-none ${inputCls}`}
+                      type="text"
+                      readOnly
+                      value={hasSelectedItem || grossWt > 0 || finalWt > 0 ? `${finalWt.toFixed(3)} g` : ''}
+                      className={`flex-1 min-w-0 h-6 px-1.5 text-xs font-mono font-bold text-right border rounded ${isDark
+                        ? 'bg-emerald-950/40 border-emerald-700/50 text-emerald-300'
+                        : 'bg-emerald-50 border-emerald-300 text-emerald-800'
+                        }`}
+                      title="Auto-calculated: Net Wt - Gold Loss + Wastage"
                     />
                   </div>
 
@@ -1328,6 +1675,35 @@ export const ItemCreationView: React.FC<ItemCreationViewProps> = ({
                   </div>
                 </div>
               </div>
+
+              {/* LIVE AUTO-CALCULATION & GOLD LOSS VALUATION STRIP */}
+              <div
+                className={`mt-2 px-3 py-1.5 rounded-lg border flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono ${isDark
+                  ? 'bg-slate-900/80 border-white/10 text-slate-200'
+                  : 'bg-slate-50 border-slate-200 text-slate-800'
+                  }`}
+              >
+                <span>
+                  Deductions: <strong>-{openingMetrics.nonMetalDeductionWt.toFixed(3)}g</strong>
+                </span>
+                {openingMetrics.effectiveLossWt > 0 && (
+                  <span className="text-rose-500 font-bold">
+                    Gold Loss: -{openingMetrics.effectiveLossWt.toFixed(3)}g (-{formatCurrency(openingMetrics.lossValueReduction)})
+                  </span>
+                )}
+                <span>
+                  Final Wt: <strong className="text-emerald-600">{openingMetrics.finalWt.toFixed(3)}g</strong>
+                </span>
+                <span>
+                  Fine Gold: <strong className="text-amber-600">{openingMetrics.fineWt.toFixed(3)}g</strong>
+                </span>
+                <span>
+                  Net Making: <strong>{formatCurrency(openingMetrics.netMakingAmt)}</strong>
+                </span>
+                <span>
+                  Valuation: <strong className="text-[#97144d]">{formatCurrency(openingMetrics.computedTotalValue)}</strong>
+                </span>
+              </div>
             </fieldset>
           )}
 
@@ -1354,20 +1730,28 @@ export const ItemCreationView: React.FC<ItemCreationViewProps> = ({
           <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
-              onClick={handleSaveAndGenerateTag}
+              onClick={() => handleSaveAndGenerateTag(false)}
               className="px-4 py-1.5 rounded-lg text-xs font-bold bg-gradient-to-r from-[#db2777] to-[#be185d] hover:from-[#be185d] hover:to-[#9d174d] text-white shadow-sm transition cursor-pointer"
             >
               Save
             </button>
+            {activeTab === 'item_definition' && (
+              <button
+                type="button"
+                onClick={() => handleSaveAndGenerateTag(true)}
+                className="px-3.5 py-1.5 rounded-lg text-xs font-bold bg-emerald-600 hover:bg-emerald-700 text-white shadow-sm transition cursor-pointer"
+              >
+                Save &amp; Add Opening Stock →
+              </button>
+            )}
 
             <button
               type="button"
               onClick={() => {
-                if (tags.length > 1) {
-                  const next = tags.filter((t) => t.id !== selectedTagId);
-                  setTags(next);
-                  setSelectedTagId(next[0].id);
-                  setSavedNotice('Deleted tag');
+                if (tags.length > 0 && selectedTagId) {
+                  setDeletedTagIds((prev) => [...prev, selectedTagId]);
+                  setSessionTags((prev) => prev.filter((t) => t.id !== selectedTagId));
+                  setSavedNotice('Removed tag from preview');
                   setTimeout(() => setSavedNotice(null), 1800);
                 }
               }}
@@ -1444,9 +1828,9 @@ export const ItemCreationView: React.FC<ItemCreationViewProps> = ({
               </button>
             </div>
             <div className="space-y-1 max-h-60 overflow-y-auto pr-1">
-              {allCatalogItems.map((item) => (
+              {allCatalogItems.map((item, idx) => (
                 <button
-                  key={item.code}
+                  key={`${item.code}-${idx}`}
                   type="button"
                   onClick={() => {
                     handleSelectItem(item);
