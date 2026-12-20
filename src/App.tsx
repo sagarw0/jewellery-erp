@@ -1717,26 +1717,33 @@ export function App() {
       });
     }
     const billAmt = taggedRecord.payment.bill_amount || 0;
-    const unpaidAmt = taggedRecord.payment.net_balance || 0;
+    const unpaidAmt = taggedRecord.payment.net_balance ?? 0;
     const creditFrac = billAmt > 0 && unpaidAmt > 0.5 ? Math.min(1, unpaidAmt / billAmt) : 0;
-    const goldFineAdded = roundTo(
-      taggedRecord.items
-        .filter((it) => !it.trans_type.toLowerCase().includes('silver'))
-        .reduce((s, it) => s + (Number(it.fin_plus_wastage) || 0), 0) * creditFrac,
-      3
-    );
-    const silverFineAdded = roundTo(
-      taggedRecord.items
-        .filter((it) => it.trans_type.toLowerCase().includes('silver'))
-        .reduce((s, it) => s + (Number(it.fin_plus_wastage) || 0), 0) * creditFrac,
-      3
-    );
+    const hasExplicitDelta =
+      taggedRecord.payment.vendor_gold_wt_delta !== undefined ||
+      taggedRecord.payment.vendor_silver_wt_delta !== undefined;
+    const goldFineAdded = hasExplicitDelta
+      ? roundTo(taggedRecord.payment.vendor_gold_wt_delta || 0, 3)
+      : roundTo(
+          taggedRecord.items
+            .filter((it) => !it.trans_type.toLowerCase().includes('silver'))
+            .reduce((s, it) => s + (Number(it.fin_plus_wastage) || 0), 0) * creditFrac,
+          3
+        );
+    const silverFineAdded = hasExplicitDelta
+      ? roundTo(taggedRecord.payment.vendor_silver_wt_delta || 0, 3)
+      : roundTo(
+          taggedRecord.items
+            .filter((it) => it.trans_type.toLowerCase().includes('silver'))
+            .reduce((s, it) => s + (Number(it.fin_plus_wastage) || 0), 0) * creditFrac,
+          3
+        );
     setVendors((prev) =>
       applyVendorBalanceDelta(
         prev,
         taggedRecord.header.supplier_name,
         unpaidAmt,
-        goldFineAdded > 0 || silverFineAdded > 0
+        goldFineAdded !== 0 || silverFineAdded !== 0
           ? { goldFineGm: goldFineAdded, silverFineGm: silverFineAdded }
           : undefined
       )
@@ -2837,8 +2844,8 @@ export function App() {
                 hotkey="F5"
                 branchLabel={selectedBranchLabel}
                 onClose={() => setTransSubView(null)}
-                maxWidth="max-w-[1140px]"
-                fitContent={true}
+                maxWidth="max-w-[960px]"
+                fitContent={false}
               >
                 <PurchaseInvoiceView
                   purchases={scopedPurchases}

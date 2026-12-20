@@ -287,10 +287,13 @@ export function buildPurchaseAccountingEffects(
         }
       : null;
 
-  const unpaid = roundTo(Math.max(0, billAmt - (cashPaid + bankPaid + metalProvidedAmt)), 2);
+  const totalSettled = roundTo(cashPaid + bankPaid + metalProvidedAmt, 2);
+  const settledDiff = roundTo(billAmt - totalSettled, 2);
+  const supSide: 'Dr' | 'Cr' = settledDiff >= 0 ? 'Cr' : 'Dr';
+  const supDelta = roundTo(Math.abs(settledDiff), 2);
   const accountPostings: { code: string; name: string; type: string; group: string; delta: number; side: 'Dr' | 'Cr' }[] = [
     { code: 'AC-PUR-01', name: 'Purchase Account (Bullion & Jewellery)', type: 'Expense', group: 'Direct Expense', delta: taxableAmt, side: 'Dr' },
-    { code: `AC-SUP-${record.header.supplier_name.slice(0, 6).toUpperCase().replace(/[^A-Z0-9]/g, '')}`, name: record.header.supplier_name, type: 'Liabilities', group: 'SUNDRY CREDITORS', delta: unpaid, side: 'Cr' },
+    { code: `AC-SUP-${record.header.supplier_name.slice(0, 6).toUpperCase().replace(/[^A-Z0-9]/g, '')}`, name: record.header.supplier_name, type: 'Liabilities', group: 'SUNDRY CREDITORS', delta: supDelta, side: supSide },
   ];
   if (cgstAmt > 0) accountPostings.push({ code: 'AC-TAX-CGST-IN', name: 'CGST 1.5% Input Credit', type: 'Assets', group: 'DUTIES & TAXES', delta: cgstAmt, side: 'Dr' });
   if (sgstAmt > 0) accountPostings.push({ code: 'AC-TAX-SGST-IN', name: 'SGST 1.5% Input Credit', type: 'Assets', group: 'DUTIES & TAXES', delta: sgstAmt, side: 'Dr' });
@@ -718,8 +721,8 @@ export function applyVendorBalanceDelta(
       ...v,
       opening_balance_cash: Math.abs(nextSigned),
       balance_type: nextSigned >= 0 ? 'Cr' : 'Dr',
-      opening_balance_gold_fine_gm: Math.max(0, roundTo(curGold + goldDelta, 3)),
-      opening_balance_silver_fine_gm: Math.max(0, roundTo(curSilver + silverDelta, 3)),
+      opening_balance_gold_fine_gm: roundTo(curGold + goldDelta, 3),
+      opening_balance_silver_fine_gm: roundTo(curSilver + silverDelta, 3),
     };
   });
 }

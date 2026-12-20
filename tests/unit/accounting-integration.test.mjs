@@ -1560,7 +1560,93 @@ try {
     60000,
     'Over ₹50L purchase must credit 1% TDS Sec 194Q (₹60,000)'
   );
-  console.log('  ✓ Opening Stock auto-calc/loss, partial barcode lot deduction, All India Bullion Copilot & 5g+3g+2g Purchase + >50L 1% TDS verified\n');
+
+  // Settling current purchase + previous vendor balance using BOTH Cash & Metal Provided
+  const prevBalClearPur = {
+    ...splitPurchase10g,
+    id: 'pur-clear-prev',
+    header: { ...splitPurchase10g.header, supplier_name: 'MMTC-PAMP India Bullion Ltd', invoice_no: 'PUR-26-992', gst_not_required: false },
+    items: [
+      {
+        ...splitPurchase10g.items[0],
+        net_wt: 31.4,
+        gross_wt: 34.1,
+        rate: 7250,
+        amount: 227650,
+        total_amt: 227650,
+        fin_plus_wastage: 29.076,
+      },
+    ],
+    payment: {
+      ...splitPurchase10g.payment,
+      by_cash: 50000,
+      by_cheque: 0,
+      gst_pct: 1.5,
+      hgst_pct: 1.5,
+      mgst_pct: 0,
+      tds_pct: 0,
+      gst_amt: 3414.75,
+      hgst_amt: 3414.75,
+      mgst_amt: 0,
+      tds_amt: 0,
+      purchase_amt: 227650,
+      bill_amount: 234480,
+      sub_tax: 6829.5,
+      paid_amount: 50000,
+      net_balance: -606466.4,
+      vendor_gold_wt_delta: -45.274,
+      metal_provided: {
+        category: 'Gold',
+        item_name: '22K 916 Casted Bangle',
+        gross_wt: 74.4,
+        purity: 91.6,
+        net_wt: 74.4,
+        fine_wt: 68.15,
+        rate_per_gm: 10631,
+        amount: 790946.4,
+      },
+    },
+  };
+  const clearPrevEffects = engine.buildPurchaseAccountingEffects(prevBalClearPur, 10631);
+  const clearDr = Number(
+    clearPrevEffects.accountPostings.filter((p) => p.side === 'Dr').reduce((s, p) => s + p.delta, 0).toFixed(2)
+  );
+  const clearCr = Number(
+    clearPrevEffects.accountPostings.filter((p) => p.side === 'Cr').reduce((s, p) => s + p.delta, 0).toFixed(2)
+  );
+  assert.equal(clearDr, clearCr, 'Settling previous balance via excess Cash+Metal must keep Dr === Cr balanced');
+  assert.equal(
+    clearPrevEffects.accountPostings.find((p) => p.name === 'MMTC-PAMP India Bullion Ltd')?.side,
+    'Dr',
+    'Excess Cash+Metal must debit Sundry Creditor to reduce previous payable'
+  );
+  const mmtcAfterClear = engine.applyVendorBalanceDelta(
+    [
+      {
+        id: 'ven-mmtc',
+        vendor_code: 'VEN-02',
+        vendor_name: 'MMTC-PAMP India Bullion Ltd',
+        contact_person: 'MMTC',
+        phone: '9820099999',
+        city: 'Mumbai',
+        state: 'Maharashtra (27)',
+        address: 'Zaveri Bazaar',
+        vendor_type: 'Bullion Dealer',
+        opening_balance_cash: 1250000,
+        opening_balance_gold_fine_gm: 125.45,
+        opening_balance_silver_fine_gm: 0,
+        balance_type: 'Cr',
+        status: 'Active',
+        created_at: '2026-01-01',
+      },
+    ],
+    'MMTC-PAMP India Bullion Ltd',
+    -606466.4,
+    { goldFineGm: -45.274 }
+  );
+  assert.equal(mmtcAfterClear[0].opening_balance_cash, 643533.6);
+  assert.equal(mmtcAfterClear[0].opening_balance_gold_fine_gm, 80.176);
+  console.log('  ✓ Opening Stock auto-calc/loss, partial barcode lot deduction, All India Bullion Copilot, 5g+3g+2g Split, Prev Bal Settlement (Cash+Metal) & >50L 1% TDS verified\n');
 
   console.log('ALL E2E ACCOUNTING & MODULE ASSERTIONS PASSED!');
 } finally {

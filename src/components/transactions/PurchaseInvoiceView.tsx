@@ -14,9 +14,7 @@ import {
   ChevronUp,
   Barcode,
   Send,
-  Coins,
   Banknote,
-  Landmark,
   Scale,
 } from 'lucide-react';
 import {
@@ -237,14 +235,11 @@ export const PurchaseInvoiceView: React.FC<PurchaseInvoiceViewProps> = ({
     return [createEmptyRow(base22kRate, 1)];
   });
 
-  // Payment & Metal Barter Settlement fields
-  const [showPaidPanel, setShowPaidPanel] = useState(false);
-  const [paidSubMode, setPaidSubMode] = useState<'Cash' | 'Bank' | 'Cash+Bank'>('Bank');
+  // Direct Cash + Bank + Metal Settlement fields (single-screen entry, zero extra clicks)
   const [paidWtInput, setPaidWtInput] = useState<string>('');
-  const [byCash, setByCash] = useState<string>('0');
-  const [byCheque, setByCheque] = useState<string>('0');
+  const [byCash, setByCash] = useState<string>('');
+  const [byCheque, setByCheque] = useState<string>('');
   const [bankName, setBankName] = useState<string>('HDFC Current A/c');
-  const [enableMetalProvided, setEnableMetalProvided] = useState(false);
   const [metalCategory, setMetalCategory] = useState<'Gold' | 'Silver'>('Gold');
   const [metalItemName, setMetalItemName] = useState<string>('22K Raw Gold / Bar');
   const [metalPurity, setMetalPurity] = useState<string>('91.6');
@@ -473,6 +468,18 @@ export const PurchaseInvoiceView: React.FC<PurchaseInvoiceViewProps> = ({
     );
     const taxableValue = roundTo(validRows.reduce((s, r) => s + (Number(r.total_amt) || 0), 0), 2);
 
+    const billGoldFine = roundTo(
+      validRows
+        .filter((r) => !r.trans_type.toLowerCase().includes('silver'))
+        .reduce((s, r) => s + (Number(r.fin_plus_wastage) || 0), 0),
+      3
+    );
+    const billSilverFine = roundTo(
+      validRows
+        .filter((r) => r.trans_type.toLowerCase().includes('silver'))
+        .reduce((s, r) => s + (Number(r.fin_plus_wastage) || 0), 0),
+      3
+    );
     const silverWeight = validRows
       .filter((r) => r.trans_type.toLowerCase().includes('silver'))
       .reduce((s, r) => s + (Number(r.net_wt) || 0), 0);
@@ -491,14 +498,12 @@ export const PurchaseInvoiceView: React.FC<PurchaseInvoiceViewProps> = ({
     const effectiveBillRatePerNetGm =
       totalNet > 0 ? roundTo(netPayable / totalNet, 2) : base22kRate;
 
-    const cash = showPaidPanel ? Math.max(0, Number(byCash) || 0) : 0;
-    const bank = showPaidPanel ? Math.max(0, Number(byCheque) || 0) : 0;
+    const cash = Math.max(0, Number(byCash) || 0);
+    const bank = Math.max(0, Number(byCheque) || 0);
     const paidAmount = roundTo(cash + bank, 2);
 
-    const mNetWt = enableMetalProvided ? Math.max(0, Number(metalNetWt) || 0) : 0;
-    const mPurity = enableMetalProvided
-      ? Math.max(0, Math.min(100, Number(metalPurity) || 0))
-      : 0;
+    const mNetWt = Math.max(0, Number(metalNetWt) || 0);
+    const mPurity = Math.max(0, Math.min(100, Number(metalPurity) || 0));
     const mFineWt = roundTo(mNetWt * (mPurity / 100), 3);
     const defaultMetalRate =
       metalCategory === 'Silver'
@@ -506,17 +511,34 @@ export const PurchaseInvoiceView: React.FC<PurchaseInvoiceViewProps> = ({
         : mPurity >= 99
           ? gold24kCalc
           : roundTo((base22kRate / 91.6) * mPurity, 2);
-    const mRate = enableMetalProvided
-      ? Number(metalRatePerGm) > 0
-        ? Number(metalRatePerGm)
-        : defaultMetalRate
+    const mRate =
+      mNetWt > 0
+        ? Number(metalRatePerGm) > 0
+          ? Number(metalRatePerGm)
+          : defaultMetalRate
+        : 0;
+    const metalProvidedAmt = mNetWt > 0 ? roundTo(mNetWt * mRate, 2) : 0;
+
+    // Previous Vendor Ledger Balances (Amount Cr/Dr + Gold Fine g + Silver Fine g)
+    const prevSignedCash = selectedVendorObj
+      ? selectedVendorObj.balance_type === 'Dr'
+        ? -(Number(selectedVendorObj.opening_balance_cash) || 0)
+        : Number(selectedVendorObj.opening_balance_cash) || 0
       : 0;
-    const metalProvidedAmt = enableMetalProvided ? roundTo(mNetWt * mRate, 2) : 0;
+    const prevGoldFine = Number(selectedVendorObj?.opening_balance_gold_fine_gm) || 0;
+    const prevSilverFine = Number(selectedVendorObj?.opening_balance_silver_fine_gm) || 0;
+    const prevPurchaseCount = supplierName.trim()
+      ? purchases.filter(
+          (p) => p.header.supplier_name.trim().toLowerCase() === supplierName.trim().toLowerCase()
+        ).length
+      : 0;
 
     const totalSettled = roundTo(paidAmount + metalProvidedAmt, 2);
-    const netBalance = roundTo(Math.max(0, netPayable - totalSettled), 2);
-    const overSettledAmt =
-      totalSettled > netPayable + 0.5 ? roundTo(totalSettled - netPayable, 2) : 0;
+    // Signed delta against vendor account: + adds credit due, - settles previous balance / advance
+    const billBalanceDelta = roundTo(netPayable - totalSettled, 2);
+    const netBalance = billBalanceDelta;
+    const curBillUnpaid = roundTo(Math.max(0, billBalanceDelta), 2);
+    const excessOverCurrentBill = roundTo(Math.max(0, totalSettled - netPayable), 2);
 
     const paidWtEq =
       effectiveBillRatePerNetGm > 0 ? roundTo(paidAmount / effectiveBillRatePerNetGm, 3) : 0;
@@ -524,19 +546,40 @@ export const PurchaseInvoiceView: React.FC<PurchaseInvoiceViewProps> = ({
       effectiveBillRatePerNetGm > 0
         ? roundTo(metalProvidedAmt / effectiveBillRatePerNetGm, 3)
         : mNetWt;
-    const creditRatio = netPayable > 0 ? Math.max(0, netBalance / netPayable) : 0;
+
+    // Convert Cash/Bank portion applied to current bill into fine weight eq + deduct physical metal given directly
+    const billPortionPaidCash = netPayable > 0 ? Math.min(paidAmount, netPayable) : 0;
+    const paidGoldFine =
+      netPayable > 0 && billGoldFine > 0
+        ? roundTo(billPortionPaidCash * (billGoldFine / netPayable), 3)
+        : 0;
+    const paidSilverFine =
+      netPayable > 0 && billSilverFine > 0
+        ? roundTo(billPortionPaidCash * (billSilverFine / netPayable), 3)
+        : 0;
+    const mGoldFine = mNetWt > 0 && metalCategory === 'Gold' ? mFineWt : 0;
+    const mSilverFine = mNetWt > 0 && metalCategory === 'Silver' ? mFineWt : 0;
+
+    const vendorGoldWtDelta = roundTo(billGoldFine - paidGoldFine - mGoldFine, 3);
+    const vendorSilverWtDelta = roundTo(billSilverFine - paidSilverFine - mSilverFine, 3);
+
+    const closingCashSigned = roundTo(prevSignedCash + billBalanceDelta, 2);
+    const closingGoldFine = roundTo(prevGoldFine + vendorGoldWtDelta, 3);
+    const closingSilverFine = roundTo(prevSilverFine + vendorSilverWtDelta, 3);
+
+    const creditRatio = netPayable > 0 && curBillUnpaid > 0.5 ? curBillUnpaid / netPayable : 0;
     const creditWtNet =
-      netBalance > 0.5 && totalNet > 0 ? roundTo(totalNet * creditRatio, 3) : 0;
+      curBillUnpaid > 0.5 && totalNet > 0 ? roundTo(totalNet * creditRatio, 3) : 0;
     const creditWtFine =
-      netBalance > 0.5 && totalFine > 0 ? roundTo(totalFine * creditRatio, 3) : 0;
+      curBillUnpaid > 0.5 && totalFine > 0 ? roundTo(totalFine * creditRatio, 3) : 0;
 
     const settlementMode: 'Paid' | 'Credit' | 'Metal' | 'Split' =
       (paidAmount > 0 && metalProvidedAmt > 0) ||
-      ((paidAmount > 0 || metalProvidedAmt > 0) && netBalance > 0.5)
+      ((paidAmount > 0 || metalProvidedAmt > 0) && curBillUnpaid > 0.5)
         ? 'Split'
-        : metalProvidedAmt > 0 && paidAmount === 0 && netBalance <= 0.5
+        : metalProvidedAmt > 0 && paidAmount === 0 && curBillUnpaid <= 0.5
           ? 'Metal'
-          : paidAmount > 0 && metalProvidedAmt === 0 && netBalance <= 0.5
+          : paidAmount > 0 && metalProvidedAmt === 0 && curBillUnpaid <= 0.5
             ? 'Paid'
             : 'Credit';
 
@@ -544,6 +587,8 @@ export const PurchaseInvoiceView: React.FC<PurchaseInvoiceViewProps> = ({
       totalGross,
       totalNet,
       totalFine,
+      billGoldFine,
+      billSilverFine,
       taxableValue,
       billMetalCategory,
       autoTdsEligible,
@@ -560,13 +605,26 @@ export const PurchaseInvoiceView: React.FC<PurchaseInvoiceViewProps> = ({
       mNetWt,
       mPurity,
       mFineWt,
+      mGoldFine,
+      mSilverFine,
       defaultMetalRate,
       mRate,
       metalProvidedAmt,
       metalProvidedBillWtEq,
       totalSettled,
+      billBalanceDelta,
       netBalance,
-      overSettledAmt,
+      curBillUnpaid,
+      excessOverCurrentBill,
+      prevSignedCash,
+      prevGoldFine,
+      prevSilverFine,
+      prevPurchaseCount,
+      vendorGoldWtDelta,
+      vendorSilverWtDelta,
+      closingCashSigned,
+      closingGoldFine,
+      closingSilverFine,
       creditWtNet,
       creditWtFine,
       settlementMode,
@@ -576,10 +634,8 @@ export const PurchaseInvoiceView: React.FC<PurchaseInvoiceViewProps> = ({
     isTaxExempt,
     isInterState,
     tdsOverride,
-    showPaidPanel,
     byCash,
     byCheque,
-    enableMetalProvided,
     metalNetWt,
     metalPurity,
     metalRatePerGm,
@@ -587,6 +643,9 @@ export const PurchaseInvoiceView: React.FC<PurchaseInvoiceViewProps> = ({
     base22kRate,
     gold24kCalc,
     silverRate,
+    selectedVendorObj,
+    supplierName,
+    purchases,
   ]);
 
   const handleSaveQuickVendor = (e: React.FormEvent) => {
@@ -642,17 +701,6 @@ export const PurchaseInvoiceView: React.FC<PurchaseInvoiceViewProps> = ({
       setStatusMessage({
         type: 'error',
         text: 'Add at least one ornament with Item Name and Gross Weight > 0.',
-      });
-      return;
-    }
-    if (totals.overSettledAmt > 1) {
-      setStatusMessage({
-        type: 'error',
-        text: `Paid + Metal Provided (${formatCurrency(
-          totals.totalSettled
-        )}) exceeds Net Payable (${formatCurrency(
-          totals.netPayable
-        )}). Reduce Cash/Bank or Metal weight before saving.`,
       });
       return;
     }
@@ -733,12 +781,21 @@ export const PurchaseInvoiceView: React.FC<PurchaseInvoiceViewProps> = ({
         paid_amount: totals.paidAmount,
         net_balance: totals.netBalance,
         settlement_mode: totals.settlementMode,
-        paid_submode: showPaidPanel ? paidSubMode : undefined,
+        paid_submode:
+          totals.cash > 0 && totals.bank > 0
+            ? 'Cash+Bank'
+            : totals.bank > 0
+              ? 'Bank'
+              : totals.cash > 0
+                ? 'Cash'
+                : undefined,
         paid_metal_wt_eq: totals.paidWtEq,
         credit_wt_fine: totals.creditWtFine,
         credit_wt_net: totals.creditWtNet,
+        vendor_gold_wt_delta: totals.vendorGoldWtDelta,
+        vendor_silver_wt_delta: totals.vendorSilverWtDelta,
         metal_provided:
-          enableMetalProvided && totals.mNetWt > 0
+          totals.mNetWt > 0
             ? {
                 category: metalCategory,
                 item_name: metalItemName.trim() || `${totals.mPurity}% ${metalCategory}`,
@@ -778,11 +835,9 @@ export const PurchaseInvoiceView: React.FC<PurchaseInvoiceViewProps> = ({
     setLastAutoInvoiceNo(nextPreviewAfterSave);
     setSelectedPoId('');
     setItems([createEmptyRow(base22kRate, 1)]);
-    setShowPaidPanel(false);
     setPaidWtInput('');
-    setByCash('0');
-    setByCheque('0');
-    setEnableMetalProvided(false);
+    setByCash('');
+    setByCheque('');
     setMetalNetWt('');
     setMetalRatePerGm('');
     setSelectedMetalStockId('');
@@ -800,10 +855,10 @@ export const PurchaseInvoiceView: React.FC<PurchaseInvoiceViewProps> = ({
     }`;
 
   return (
-    <div className="space-y-3.5 text-xs">
-      {/* Top Toolbar: Tabs + GST Mode Pill */}
-      <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-500/20">
-        <div className="flex items-center gap-1.5">
+    <div className="space-y-2 text-xs">
+      {/* Compact Top Toolbar */}
+      <div className="flex flex-wrap items-center justify-between gap-2 pb-1.5 border-b border-slate-500/20">
+        <div className="flex items-center gap-1">
           {[
             { id: 'entry', label: 'New Purchase Bill' },
             { id: 'pos', label: `Open Vendor POs (${openVendorPOs.length})` },
@@ -813,8 +868,8 @@ export const PurchaseInvoiceView: React.FC<PurchaseInvoiceViewProps> = ({
               key={t.id}
               type="button"
               onClick={() => setActiveTab(t.id as typeof activeTab)}
-              className={`px-3 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer ${activeTab === t.id
-                ? 'bg-[#871246] text-white shadow'
+              className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition cursor-pointer ${activeTab === t.id
+                ? 'bg-[#871246] text-white shadow-xs'
                 : isDark
                   ? 'bg-white/5 text-slate-300 hover:bg-white/10'
                   : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
@@ -881,119 +936,137 @@ export const PurchaseInvoiceView: React.FC<PurchaseInvoiceViewProps> = ({
         </div>
       )}
 
-      {/* TAB 1: MINIMAL PURCHASE ENTRY */}
+      {/* TAB 1: COMPACT EXECUTIVE PURCHASE ENTRY */}
       {activeTab === 'entry' && (
-        <form onSubmit={handleSubmitBill} className="space-y-3.5">
-          {/* Required Header Strip */}
-          <div className={`p-3.5 rounded-xl border grid grid-cols-1 sm:grid-cols-12 gap-3 ${subSurface}`}>
-            <div className="sm:col-span-4">
-              <div className="flex items-center justify-between mb-1">
-                <label className={labelCls}>* Vendor / Supplier</label>
+        <form onSubmit={handleSubmitBill} className="space-y-2">
+          {/* Compact Header + Previous Purchase Balance Strip */}
+          <div className={`p-2.5 rounded-xl border space-y-2 ${subSurface}`}>
+            <div className="grid grid-cols-1 sm:grid-cols-12 gap-2">
+              <div className="sm:col-span-4">
+                <div className="flex items-center justify-between mb-0.5">
+                  <label className={labelCls}>* Vendor / Supplier</label>
+                  <button
+                    type="button"
+                    onClick={() => setShowAddVendor(true)}
+                    className="text-[10.5px] font-bold text-rose-500 hover:underline flex items-center gap-0.5 cursor-pointer"
+                  >
+                    <Plus className="w-3 h-3" /> Quick Vendor
+                  </button>
+                </div>
+                <SmartAutocompleteInput
+                  value={supplierName}
+                  onChange={(val) => {
+                    setSupplierName(val);
+                    const exact = vendors.find((v) => v.vendor_name.toLowerCase() === val.trim().toLowerCase());
+                    if (exact?.state) setSupplyState(exact.state);
+                  }}
+                  options={vendorSearchOptions}
+                  onSelect={(opt) => {
+                    const v = opt.data;
+                    setSupplierName(v.vendor_name);
+                    if (v.state) setSupplyState(v.state);
+                  }}
+                  placeholder="Search vendor name, phone or code & Enter..."
+                  required={true}
+                  showSearchIcon={true}
+                  clearButton={true}
+                  className={`w-full rounded-lg border px-2 py-1 text-xs font-medium outline-none ${inputCls}`}
+                />
+              </div>
+
+              <div className="sm:col-span-2">
+                <label className={`block mb-0.5 ${labelCls}`}>* Supplier Bill No</label>
+                <input
+                  type="text"
+                  value={invoiceNo}
+                  onChange={(e) => setInvoiceNo(e.target.value)}
+                  required
+                  className={`w-full rounded-lg border px-2 py-1 text-xs font-semibold outline-none ${inputCls}`}
+                />
+              </div>
+
+              <div className="sm:col-span-2">
+                <label className={`block mb-0.5 ${labelCls}`}>* Bill Date</label>
+                <input
+                  type="date"
+                  value={invoiceDate}
+                  onChange={(e) => setInvoiceDate(e.target.value)}
+                  required
+                  className={`w-full rounded-lg border px-2 py-1 text-xs outline-none ${inputCls}`}
+                />
+              </div>
+
+              <div className="sm:col-span-2">
+                <label className={`block mb-0.5 ${labelCls}`}>Supply State</label>
+                <select
+                  value={supplyState}
+                  onChange={(e) => setSupplyState(e.target.value)}
+                  className={`w-full rounded-lg border px-1.5 py-1 text-xs outline-none ${inputCls}`}
+                >
+                  {INDIAN_STATES.map((st) => (
+                    <option key={st} value={st}>
+                      {st}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="sm:col-span-2 flex flex-col justify-end gap-1">
+                <label className="flex items-center gap-1.5 text-[11px] font-medium cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={isTaxExempt}
+                    onChange={(e) => setIsTaxExempt(e.target.checked)}
+                    className="rounded accent-rose-600"
+                  />
+                  URD / Tax Exempt
+                </label>
                 <button
                   type="button"
-                  onClick={() => setShowAddVendor(true)}
-                  className="text-[11px] font-bold text-rose-500 hover:underline flex items-center gap-0.5 cursor-pointer"
+                  onClick={() => setShowOptionalMeta((s) => !s)}
+                  className={`text-[11px] font-semibold flex items-center gap-1 cursor-pointer ${isDark ? 'text-amber-300' : 'text-rose-700'
+                    }`}
                 >
-                  <Plus className="w-3 h-3" /> Quick Vendor
+                  {showOptionalMeta ? (
+                    <ChevronUp className="w-3 h-3" />
+                  ) : (
+                    <ChevronDown className="w-3 h-3" />
+                  )}
+                  Link PO / TDS
                 </button>
               </div>
-              <SmartAutocompleteInput
-                value={supplierName}
-                onChange={(val) => {
-                  setSupplierName(val);
-                  const exact = vendors.find((v) => v.vendor_name.toLowerCase() === val.trim().toLowerCase());
-                  if (exact?.state) setSupplyState(exact.state);
-                }}
-                options={vendorSearchOptions}
-                onSelect={(opt) => {
-                  const v = opt.data;
-                  setSupplierName(v.vendor_name);
-                  if (v.state) setSupplyState(v.state);
-                }}
-                placeholder="Search vendor name, phone or code & Enter..."
-                required={true}
-                showSearchIcon={true}
-                clearButton={true}
-                className={`w-full rounded-lg border px-2.5 py-1.5 text-xs font-medium outline-none ${inputCls}`}
-              />
-              {selectedVendorObj && (
-                <div className="mt-1 flex flex-wrap items-center gap-2 text-[10.5px]">
-                  <span className="opacity-70">Vendor Bal:</span>
-                  <span className="px-1.5 py-0.5 rounded bg-rose-500/10 text-rose-500 font-bold">
-                    {formatCurrency(selectedVendorObj.opening_balance_cash || 0)}{' '}
-                    {selectedVendorObj.balance_type || 'Cr'}
+            </div>
+
+            {selectedVendorObj && (
+              <div
+                data-testid="vendor-prev-balance-bar"
+                className={`px-2.5 py-1 rounded-lg border flex flex-wrap items-center justify-between gap-2 text-[11px] ${
+                  isDark ? 'bg-[#0b1326] border-white/10' : 'bg-white border-slate-200'
+                }`}
+              >
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="font-bold uppercase tracking-wide text-[10px] opacity-75">
+                    Previous Purchase Bal ({totals.prevPurchaseCount} Bills):
                   </span>
-                  <span className="px-1.5 py-0.5 rounded bg-amber-500/10 text-amber-500 font-bold">
-                    Au Fine: {formatWeight(selectedVendorObj.opening_balance_gold_fine_gm || 0)}
+                  <span
+                    className={`px-1.5 py-0.5 rounded font-bold ${
+                      totals.prevSignedCash >= 0
+                        ? 'bg-rose-500/10 text-rose-500'
+                        : 'bg-sky-500/15 text-sky-500'
+                    }`}
+                  >
+                    Amt: {formatCurrency(Math.abs(totals.prevSignedCash))}{' '}
+                    {totals.prevSignedCash >= 0 ? 'Cr (Payable)' : 'Dr (Adv)'}
+                  </span>
+                  <span className="px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-500 font-bold">
+                    Au Fine: {totals.prevGoldFine < 0 ? `${Math.abs(totals.prevGoldFine).toFixed(3)} g Adv` : formatWeight(totals.prevGoldFine)}
                   </span>
                   <span className="px-1.5 py-0.5 rounded bg-slate-500/15 font-semibold">
-                    Ag Fine: {formatWeight(selectedVendorObj.opening_balance_silver_fine_gm || 0)}
+                    Ag Fine: {totals.prevSilverFine < 0 ? `${Math.abs(totals.prevSilverFine).toFixed(3)} g Adv` : formatWeight(totals.prevSilverFine)}
                   </span>
                 </div>
-              )}
-            </div>
-
-            <div className="sm:col-span-2">
-              <label className={`block mb-1 ${labelCls}`}>* Supplier Bill No</label>
-              <input
-                type="text"
-                value={invoiceNo}
-                onChange={(e) => setInvoiceNo(e.target.value)}
-                required
-                className={`w-full rounded-lg border px-2.5 py-1.5 text-xs font-semibold outline-none ${inputCls}`}
-              />
-            </div>
-
-            <div className="sm:col-span-2">
-              <label className={`block mb-1 ${labelCls}`}>* Bill Date</label>
-              <input
-                type="date"
-                value={invoiceDate}
-                onChange={(e) => setInvoiceDate(e.target.value)}
-                required
-                className={`w-full rounded-lg border px-2 py-1.5 text-xs outline-none ${inputCls}`}
-              />
-            </div>
-
-            <div className="sm:col-span-2">
-              <label className={`block mb-1 ${labelCls}`}>Supply State</label>
-              <select
-                value={supplyState}
-                onChange={(e) => setSupplyState(e.target.value)}
-                className={`w-full rounded-lg border px-2 py-1.5 text-xs outline-none ${inputCls}`}
-              >
-                {INDIAN_STATES.map((st) => (
-                  <option key={st} value={st}>
-                    {st}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            <div className="sm:col-span-2 flex flex-col justify-end gap-1.5">
-              <label className="flex items-center gap-1.5 text-[11px] font-medium cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={isTaxExempt}
-                  onChange={(e) => setIsTaxExempt(e.target.checked)}
-                  className="rounded accent-rose-600"
-                />
-                URD / Tax Exempt
-              </label>
-              <button
-                type="button"
-                onClick={() => setShowOptionalMeta((s) => !s)}
-                className={`text-[11px] font-semibold flex items-center gap-1 cursor-pointer ${isDark ? 'text-amber-300' : 'text-rose-700'
-                  }`}
-              >
-                {showOptionalMeta ? (
-                  <ChevronUp className="w-3 h-3" />
-                ) : (
-                  <ChevronDown className="w-3 h-3" />
-                )}
-                Link PO / TDS
-              </button>
-            </div>
+              </div>
+            )}
 
             {showOptionalMeta && (
               <div className="sm:col-span-12 pt-2.5 mt-1 border-t border-slate-500/20 grid grid-cols-1 sm:grid-cols-4 gap-3">
@@ -1056,37 +1129,37 @@ export const PurchaseInvoiceView: React.FC<PurchaseInvoiceViewProps> = ({
             )}
           </div>
 
-          {/* Ornament Line Grid */}
+          {/* Compact Ornament Line Grid */}
           <div className={`rounded-xl border overflow-hidden ${subSurface}`}>
-            <div className="px-3.5 py-2 border-b border-slate-500/20 flex items-center justify-between">
+            <div className="px-3 py-1.5 border-b border-slate-500/20 flex items-center justify-between">
               <span className="text-xs font-bold">Purchased Ornaments &amp; Bullion Lots</span>
               <button
                 type="button"
                 onClick={handleAddRow}
-                className="px-2.5 py-1 rounded-lg bg-[#871246] hover:bg-[#6e0e39] text-white text-[11px] font-semibold flex items-center gap-1 cursor-pointer"
+                className="px-2 py-0.5 rounded-md bg-[#871246] hover:bg-[#6e0e39] text-white text-[11px] font-semibold flex items-center gap-1 cursor-pointer"
               >
-                <Plus className="w-3.5 h-3.5" /> Add Lot
+                <Plus className="w-3 h-3" /> Add Lot
               </button>
             </div>
-            <div className="overflow-x-auto">
+            <div className="overflow-x-auto max-h-[155px] overflow-y-auto">
               <table className="w-full text-xs text-left">
                 <thead
-                  className={`text-[10px] uppercase border-b ${isDark ? 'bg-[#0b1222] border-white/10 text-slate-400' : 'bg-slate-100 border-slate-200 text-slate-600'
+                  className={`text-[10px] uppercase border-b sticky top-0 z-10 ${isDark ? 'bg-[#0b1222] border-white/10 text-slate-400' : 'bg-slate-100 border-slate-200 text-slate-600'
                     }`}
                 >
                   <tr>
-                    <th className="px-2.5 py-2">* Item / Ornament</th>
-                    <th className="px-2 py-2">Category</th>
-                    <th className="px-1.5 py-2 w-14 text-right">Qty</th>
-                    <th className="px-1.5 py-2 w-20 text-right">* Gross(g)</th>
-                    <th className="px-1.5 py-2 w-16 text-right">Less(g)</th>
-                    <th className="px-2 py-2 w-18 text-right">Net(g)</th>
-                    <th className="px-1.5 py-2 w-16 text-right">Wast%</th>
-                    <th className="px-2 py-2 w-18 text-right">Fine(g)</th>
-                    <th className="px-1.5 py-2 w-20 text-right">Rate/g</th>
-                    <th className="px-1.5 py-2 w-20">HUID</th>
-                    <th className="px-2.5 py-2 w-24 text-right">Taxable ₹</th>
-                    <th className="px-1.5 py-2 w-8"></th>
+                    <th className="px-2 py-1.5">* Item / Ornament</th>
+                    <th className="px-1.5 py-1.5">Category</th>
+                    <th className="px-1 py-1.5 w-12 text-right">Qty</th>
+                    <th className="px-1 py-1.5 w-18 text-right">* Gross(g)</th>
+                    <th className="px-1 py-1.5 w-14 text-right">Less(g)</th>
+                    <th className="px-1.5 py-1.5 w-16 text-right">Net(g)</th>
+                    <th className="px-1 py-1.5 w-14 text-right">Wast%</th>
+                    <th className="px-1.5 py-1.5 w-16 text-right">Fine(g)</th>
+                    <th className="px-1 py-1.5 w-18 text-right">Rate/g</th>
+                    <th className="px-1 py-1.5 w-18">HUID</th>
+                    <th className="px-2 py-1.5 w-22 text-right">Taxable ₹</th>
+                    <th className="px-1 py-1.5 w-7"></th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-500/15">
@@ -1129,10 +1202,10 @@ export const PurchaseInvoiceView: React.FC<PurchaseInvoiceViewProps> = ({
                             );
                           }}
                           placeholder="e.g. 22K Kasu Mala / search..."
-                          className={`w-full min-w-[165px] rounded border px-2 py-1 text-xs outline-none ${inputCls}`}
+                          className={`w-full min-w-[138px] rounded border px-1.5 py-1 text-xs outline-none ${inputCls}`}
                         />
                       </td>
-                      <td className="px-1.5 py-1.5">
+                      <td className="px-1 py-1">
                         <select
                           data-cell={`purchase:${idx}:preset`}
                           value={
@@ -1141,7 +1214,7 @@ export const PurchaseInvoiceView: React.FC<PurchaseInvoiceViewProps> = ({
                             )?.label || '22K Gold (916)'
                           }
                           onChange={(e) => handlePresetChange(idx, e.target.value)}
-                          className={`rounded border px-1.5 py-1 text-[11px] outline-none ${inputCls}`}
+                          className={`rounded border px-1 py-1 text-[11px] outline-none ${inputCls}`}
                         >
                           {METAL_PRESETS.map((m) => (
                             <option key={m.label} value={m.label}>
@@ -1150,7 +1223,7 @@ export const PurchaseInvoiceView: React.FC<PurchaseInvoiceViewProps> = ({
                           ))}
                         </select>
                       </td>
-                      <td className="px-1.5 py-1.5 w-14">
+                      <td className="px-1 py-1 w-12">
                         <input
                           type="number"
                           min={1}
@@ -1159,10 +1232,10 @@ export const PurchaseInvoiceView: React.FC<PurchaseInvoiceViewProps> = ({
                           onChange={(e) =>
                             handleRowChange(idx, 'qty', Math.max(1, parseInt(e.target.value) || 1))
                           }
-                          className={`w-full rounded border px-1.5 py-1 text-xs text-right outline-none ${inputCls}`}
+                          className={`w-full rounded border px-1 py-1 text-xs text-right outline-none ${inputCls}`}
                         />
                       </td>
-                      <td className="px-1.5 py-1.5 w-20">
+                      <td className="px-1 py-1 w-[68px]">
                         <input
                           type="number"
                           step="0.001"
@@ -1172,10 +1245,10 @@ export const PurchaseInvoiceView: React.FC<PurchaseInvoiceViewProps> = ({
                             handleRowChange(idx, 'gross_wt', parseFloat(e.target.value) || 0)
                           }
                           placeholder="0.000"
-                          className={`w-full rounded border px-1.5 py-1 text-xs text-right font-semibold outline-none ${inputCls}`}
+                          className={`w-full rounded border px-1 py-1 text-xs text-right font-semibold outline-none ${inputCls}`}
                         />
                       </td>
-                      <td className="px-1.5 py-1.5 w-16">
+                      <td className="px-1 py-1 w-14">
                         <input
                           type="number"
                           step="0.001"
@@ -1185,13 +1258,13 @@ export const PurchaseInvoiceView: React.FC<PurchaseInvoiceViewProps> = ({
                             handleRowChange(idx, 'stone_wt', parseFloat(e.target.value) || 0)
                           }
                           placeholder="0"
-                          className={`w-full rounded border px-1.5 py-1 text-xs text-right outline-none ${inputCls}`}
+                          className={`w-full rounded border px-1 py-1 text-xs text-right outline-none ${inputCls}`}
                         />
                       </td>
-                      <td className="px-2 py-1.5 w-18 text-right font-semibold tabular-nums">
+                      <td className="px-1.5 py-1 w-16 text-right font-semibold tabular-nums">
                         {row.net_wt.toFixed(3)}
                       </td>
-                      <td className="px-1.5 py-1.5 w-16">
+                      <td className="px-1 py-1 w-12">
                         <input
                           type="number"
                           step="0.1"
@@ -1203,10 +1276,10 @@ export const PurchaseInvoiceView: React.FC<PurchaseInvoiceViewProps> = ({
                           className={`w-full rounded border px-1 py-1 text-xs text-right outline-none ${inputCls}`}
                         />
                       </td>
-                      <td className="px-2 py-1.5 w-18 text-right text-amber-500 font-semibold tabular-nums">
+                      <td className="px-1.5 py-1 w-16 text-right text-amber-500 font-semibold tabular-nums">
                         {row.fin_plus_wastage.toFixed(3)}
                       </td>
-                      <td className="px-1.5 py-1.5 w-20">
+                      <td className="px-1 py-1 w-[78px]">
                         <input
                           type="number"
                           data-cell={`purchase:${idx}:rate`}
@@ -1214,10 +1287,10 @@ export const PurchaseInvoiceView: React.FC<PurchaseInvoiceViewProps> = ({
                           onChange={(e) =>
                             handleRowChange(idx, 'rate', parseFloat(e.target.value) || 0)
                           }
-                          className={`w-full rounded border px-1.5 py-1 text-xs text-right outline-none ${inputCls}`}
+                          className={`w-full min-w-[72px] rounded border px-1.5 py-1 text-xs text-right font-semibold outline-none ${inputCls}`}
                         />
                       </td>
-                      <td className="px-1.5 py-1.5 w-20">
+                      <td className="px-1 py-1 w-16">
                         <input
                           type="text"
                           maxLength={8}
@@ -1226,10 +1299,10 @@ export const PurchaseInvoiceView: React.FC<PurchaseInvoiceViewProps> = ({
                           value={row.huid || ''}
                           onChange={(e) => handleRowChange(idx, 'huid', e.target.value.toUpperCase())}
                           placeholder="HUID"
-                          className={`w-full rounded border px-1.5 py-1 text-xs uppercase outline-none ${inputCls}`}
+                          className={`w-full rounded border px-1 py-1 text-xs uppercase outline-none ${inputCls}`}
                         />
                       </td>
-                      <td className="px-2.5 py-1.5 w-24 text-right font-bold tabular-nums whitespace-nowrap">
+                      <td className="px-2 py-1 w-22 text-right font-bold tabular-nums whitespace-nowrap">
                         {formatCurrency(row.total_amt)}
                       </td>
                       <td className="px-1.5 py-1.5 text-center">
@@ -1249,19 +1322,19 @@ export const PurchaseInvoiceView: React.FC<PurchaseInvoiceViewProps> = ({
             </div>
           </div>
 
-          {/* Inline GST ITC & Payment Settlement */}
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-3.5">
-            <div className={`lg:col-span-6 p-3.5 rounded-xl border space-y-2 ${subSurface}`}>
+          {/* Compact Inline GST ITC + Vendor Ledger & Cash/Metal Settlement */}
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-2.5">
+            <div className={`lg:col-span-5 p-2.5 rounded-xl border space-y-1.5 ${subSurface}`}>
               <div className="flex items-center justify-between font-bold">
-                <span className="flex items-center gap-1.5">
-                  <ShieldCheck className="w-4 h-4 text-emerald-500" />
-                  Input GST ITC &amp; Weight Audit
+                <span className="flex items-center gap-1.5 text-[11.5px]">
+                  <ShieldCheck className="w-3.5 h-3.5 text-emerald-500" />
+                  Input GST ITC &amp; Vendor Balance Ledger
                 </span>
-                <span className="text-[11px] font-semibold text-amber-500">
-                  Net: {formatWeight(totals.totalNet)} • Fine+W: {formatWeight(totals.totalFine)}
+                <span className="text-[10.5px] font-semibold text-amber-500">
+                  Net: {formatWeight(totals.totalNet)} • Fine: {formatWeight(totals.totalFine)}
                 </span>
               </div>
-              <div className="grid grid-cols-2 gap-y-1.5 pt-1 border-t border-slate-500/15">
+              <div className="grid grid-cols-2 gap-y-1 pt-1 border-t border-slate-500/15 text-[11px]">
                 <span className="opacity-75">Taxable Value:</span>
                 <span className="text-right font-semibold">{formatCurrency(totals.taxableValue)}</span>
 
@@ -1315,366 +1388,337 @@ export const PurchaseInvoiceView: React.FC<PurchaseInvoiceViewProps> = ({
                   </>
                 )}
 
-                <span className="font-bold text-sm pt-1 border-t border-slate-500/20">
-                  Net Payable Bill:
+                <span className="font-bold text-xs pt-1 border-t border-slate-500/20">
+                  Current Bill Payable:
                 </span>
-                <span className="text-right font-bold text-base text-[#d9467e] pt-1 border-t border-slate-500/20">
+                <span className="text-right font-bold text-sm text-[#d9467e] pt-1 border-t border-slate-500/20">
                   {formatCurrency(totals.netPayable)}
                 </span>
               </div>
+
+              {/* Previous + Current - Settled = Closing Vendor Ledger (Amount & Metal) */}
+              <div
+                data-testid="vendor-reconciliation-card"
+                className={`p-2 rounded-lg border text-[10.5px] space-y-1 ${
+                  isDark ? 'bg-[#0b1326] border-white/10' : 'bg-white border-slate-200'
+                }`}
+              >
+                <div className="flex justify-between">
+                  <span className="opacity-75">Prev Vendor Bal:</span>
+                  <span className="font-mono font-semibold">
+                    {formatCurrency(Math.abs(totals.prevSignedCash))} {totals.prevSignedCash >= 0 ? 'Cr' : 'Dr'} •{' '}
+                    {totals.prevGoldFine.toFixed(3)}g Au
+                    {totals.prevSilverFine !== 0 ? ` • ${totals.prevSilverFine.toFixed(3)}g Ag` : ''}
+                  </span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="opacity-75">+ Current Purchase:</span>
+                  <span className="font-mono font-semibold text-rose-500">
+                    +{formatCurrency(totals.netPayable)} • +{totals.totalFine.toFixed(3)}g
+                  </span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="opacity-75">- Cash &amp; Metal Paid:</span>
+                  <span className="font-mono font-semibold text-emerald-500">
+                    -{formatCurrency(totals.totalSettled)}
+                    {totals.mFineWt > 0 ? ` • -${totals.mFineWt.toFixed(3)}g metal` : ''}
+                  </span>
+                </div>
+                <div className="flex justify-between pt-1 border-t border-slate-500/20 font-bold text-[11px]">
+                  <span>Closing Vendor Bal:</span>
+                  <span
+                    className={`font-mono ${
+                      totals.closingCashSigned > 0 ? 'text-rose-500' : 'text-emerald-500'
+                    }`}
+                  >
+                    {formatCurrency(Math.abs(totals.closingCashSigned))}{' '}
+                    {totals.closingCashSigned >= 0 ? 'Cr' : 'Dr'} •{' '}
+                    {totals.closingGoldFine < 0
+                      ? `${Math.abs(totals.closingGoldFine).toFixed(3)}g Adv`
+                      : `${totals.closingGoldFine.toFixed(3)}g Au`}
+                    {totals.closingSilverFine !== 0 ? ` • ${totals.closingSilverFine.toFixed(3)}g Ag` : ''}
+                  </span>
+                </div>
+              </div>
             </div>
 
-            <div className={`lg:col-span-6 p-3.5 rounded-xl border space-y-2.5 ${subSurface}`}>
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <span className="font-bold">Settlement, Metal Provided &amp; Weight Balance</span>
-                <div className="flex flex-wrap items-center gap-1.5">
+            <div className={`lg:col-span-7 p-2.5 rounded-xl border space-y-2 ${subSurface}`}>
+              {/* Header Bar + Status Badge */}
+              <div className="flex flex-wrap items-center justify-between gap-1.5">
+                <span className="font-bold text-[11.5px] flex items-center gap-1.5">
+                  <Banknote className="w-3.5 h-3.5 text-emerald-500" />
+                  Settlement: Cash + Bank + Metal Provided
+                </span>
+                <div className="flex items-center gap-1.5">
                   <button
                     type="button"
-                    data-testid="purchase-toggle-paid"
                     onClick={() => {
-                      setShowPaidPanel((prev) => {
-                        const next = !prev;
-                        if (!next) {
-                          setByCash('0');
-                          setByCheque('0');
-                          setPaidWtInput('');
-                        }
-                        return next;
-                      });
+                      const rem = Math.max(0, totals.netPayable - totals.metalProvidedAmt);
+                      setByCheque(String(rem));
+                      setByCash('');
+                      setPaidWtInput(
+                        totals.effectiveBillRatePerNetGm > 0
+                          ? String(roundTo(rem / totals.effectiveBillRatePerNetGm, 3))
+                          : ''
+                      );
                     }}
-                    className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border flex items-center gap-1 cursor-pointer transition ${
-                      showPaidPanel
-                        ? 'bg-emerald-600 text-white border-emerald-600 shadow-xs'
-                        : isDark
-                          ? 'bg-white/5 border-white/15 text-slate-200 hover:bg-white/10'
-                          : 'bg-white border-slate-300 text-slate-700 hover:bg-slate-100'
-                    }`}
+                    className="text-[10.5px] font-semibold text-rose-500 hover:underline cursor-pointer"
                   >
-                    <Banknote className="w-3.5 h-3.5" />
-                    <span>Paid (Cash / Bank)</span>
+                    Fill Bill Rem
                   </button>
-
-                  <button
-                    type="button"
-                    data-testid="purchase-toggle-metal"
-                    onClick={() => {
-                      setEnableMetalProvided((prev) => {
-                        const next = !prev;
-                        if (next) {
-                          setMetalCategory(totals.billMetalCategory);
-                          if (!metalRatePerGm) {
-                            setMetalRatePerGm(String(roundTo(totals.defaultMetalRate, 2)));
-                          }
-                        } else {
-                          setMetalNetWt('');
-                          setMetalRatePerGm('');
-                          setSelectedMetalStockId('');
-                        }
-                        return next;
-                      });
-                    }}
-                    className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border flex items-center gap-1 cursor-pointer transition ${
-                      enableMetalProvided
-                        ? 'bg-amber-600 text-white border-amber-600 shadow-xs'
-                        : isDark
-                          ? 'bg-white/5 border-white/15 text-slate-200 hover:bg-white/10'
-                          : 'bg-white border-slate-300 text-slate-700 hover:bg-slate-100'
-                    }`}
-                  >
-                    <Coins className="w-3.5 h-3.5" />
-                    <span>Metal Provided</span>
-                  </button>
-
+                  {totals.prevSignedCash > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const totalToPay = Math.max(
+                          0,
+                          Math.round(totals.prevSignedCash + totals.netPayable - totals.metalProvidedAmt)
+                        );
+                        setByCheque(String(totalToPay));
+                        setByCash('');
+                        setPaidWtInput('');
+                      }}
+                      className="text-[10.5px] font-semibold text-emerald-500 hover:underline cursor-pointer"
+                    >
+                      Clear Prev+Bill
+                    </button>
+                  )}
                   <span
-                    className={`px-2 py-1 rounded-lg text-[11px] font-bold border ${
-                      totals.netBalance > 0.5
+                    className={`px-2 py-0.5 rounded-lg text-[10.5px] font-bold border ${
+                      totals.billBalanceDelta > 0.5
                         ? 'bg-rose-500/15 border-rose-500/30 text-rose-500'
-                        : 'bg-emerald-500/10 border-emerald-500/30 text-emerald-500'
+                        : totals.billBalanceDelta < -0.5
+                          ? 'bg-sky-500/15 border-sky-500/30 text-sky-500'
+                          : 'bg-emerald-500/10 border-emerald-500/30 text-emerald-500'
                     }`}
                   >
-                    Credit: {totals.creditWtNet.toFixed(3)}g ({formatCurrency(totals.netBalance)})
+                    {totals.billBalanceDelta < -0.5
+                      ? `Settling Prev Bal: ${formatCurrency(Math.abs(totals.billBalanceDelta))}`
+                      : `Credit: ${totals.creditWtNet.toFixed(3)}g (${formatCurrency(totals.curBillUnpaid)})`}
                   </span>
                 </div>
               </div>
 
-              {/* Cash / Bank options appear ONLY after clicking Paid */}
-              {showPaidPanel && (
-                <div
-                  className={`p-2.5 rounded-lg border space-y-2 ${
-                    isDark ? 'bg-[#0b1326] border-emerald-500/25' : 'bg-white border-emerald-200'
-                  }`}
-                >
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex items-center gap-1">
-                      {(['Cash', 'Bank', 'Cash+Bank'] as const).map((mode) => (
-                        <button
-                          key={mode}
-                          type="button"
-                          data-testid={`purchase-paid-${mode.toLowerCase().replace(/\+/g, '-')}`}
-                          onClick={() => {
-                            const prevAmt = Math.max(
-                              0,
-                              (Number(byCash) || 0) + (Number(byCheque) || 0)
-                            );
-                            setPaidSubMode(mode);
-                            if (mode === 'Cash') {
-                              setByCash(String(prevAmt));
-                              setByCheque('0');
-                            } else if (mode === 'Bank') {
-                              setByCheque(String(prevAmt));
-                              setByCash('0');
-                            }
-                          }}
-                          className={`px-2.5 py-1 rounded-md text-[11px] font-bold cursor-pointer flex items-center gap-1 ${
-                            paidSubMode === mode
-                              ? 'bg-[#871246] text-white'
-                              : isDark
-                                ? 'bg-white/5 text-slate-300 hover:bg-white/10'
-                                : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
-                          }`}
-                        >
-                          {mode === 'Cash' ? (
-                            <Banknote className="w-3 h-3" />
-                          ) : (
-                            <Landmark className="w-3 h-3" />
-                          )}
-                          <span>{mode}</span>
-                        </button>
-                      ))}
-                    </div>
-
-                    <div className="flex items-center gap-1.5">
-                      <span className="text-[10.5px] opacity-75">Settle Wt (g):</span>
-                      <input
-                        type="number"
-                        step="0.001"
-                        data-testid="purchase-paid-wt-input"
-                        value={paidWtInput}
-                        onChange={(e) => {
-                          const wtStr = e.target.value;
-                          setPaidWtInput(wtStr);
-                          const wt = Math.max(0, parseFloat(wtStr) || 0);
-                          const rupees = Math.round(wt * totals.effectiveBillRatePerNetGm);
-                          if (paidSubMode === 'Cash') {
-                            setByCash(String(rupees));
-                            setByCheque('0');
-                          } else {
-                            setByCheque(String(rupees));
-                            setByCash('0');
-                          }
-                        }}
-                        placeholder="e.g. 5"
-                        className={`w-20 rounded border px-1.5 py-0.5 text-[11px] text-right font-semibold outline-none ${inputCls}`}
-                      />
-                      <button
-                        type="button"
-                        onClick={() => {
-                          const rem = Math.max(0, totals.netPayable - totals.metalProvidedAmt);
-                          if (paidSubMode === 'Cash') {
-                            setByCash(String(rem));
-                            setByCheque('0');
-                          } else {
-                            setByCheque(String(rem));
-                            setByCash('0');
-                          }
-                          setPaidWtInput(
-                            totals.effectiveBillRatePerNetGm > 0
-                              ? String(roundTo(rem / totals.effectiveBillRatePerNetGm, 3))
-                              : ''
-                          );
-                        }}
-                        className="text-[11px] font-semibold text-rose-500 hover:underline cursor-pointer"
-                      >
-                        Pay Full Rem
-                      </button>
-                    </div>
-                  </div>
-
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                    {(paidSubMode === 'Cash' || paidSubMode === 'Cash+Bank') && (
-                      <div>
-                        <label className={`block mb-1 ${labelCls}`}>Cash Paid (₹)</label>
-                        <input
-                          type="number"
-                          data-testid="purchase-cash-input"
-                          value={byCash}
-                          onChange={(e) => {
-                            setByCash(e.target.value);
-                            setPaidWtInput('');
-                          }}
-                          className={`w-full rounded-lg border px-2.5 py-1.5 text-xs font-semibold outline-none ${inputCls}`}
-                        />
-                      </div>
-                    )}
-                    {(paidSubMode === 'Bank' || paidSubMode === 'Cash+Bank') && (
-                      <>
-                        <div>
-                          <label className={`block mb-1 ${labelCls}`}>Bank / NEFT (₹)</label>
-                          <input
-                            type="number"
-                            data-testid="purchase-bank-input"
-                            value={byCheque}
-                            onChange={(e) => {
-                              setByCheque(e.target.value);
-                              setPaidWtInput('');
-                            }}
-                            className={`w-full rounded-lg border px-2.5 py-1.5 text-xs font-semibold outline-none ${inputCls}`}
-                          />
-                        </div>
-                        <div>
-                          <label className={`block mb-1 ${labelCls}`}>Bank Account</label>
-                          <input
-                            type="text"
-                            value={bankName}
-                            onChange={(e) => setBankName(e.target.value)}
-                            className={`w-full rounded-lg border px-2.5 py-1.5 text-xs outline-none ${inputCls}`}
-                          />
-                        </div>
-                      </>
-                    )}
-                  </div>
+              {/* Direct Cash + Bank + Account + Settle Wt Row (Zero Toggle Clicks) */}
+              <div
+                className={`p-2 rounded-lg border grid grid-cols-2 sm:grid-cols-12 gap-1.5 ${
+                  isDark ? 'bg-[#0b1326] border-emerald-500/20' : 'bg-white border-slate-200'
+                }`}
+              >
+                <div className="sm:col-span-3">
+                  <label className="block mb-0.5 text-[10px] font-semibold uppercase opacity-75">
+                    Cash Paid (₹)
+                  </label>
+                  <input
+                    type="number"
+                    data-testid="purchase-cash-input"
+                    value={byCash}
+                    placeholder="0"
+                    onChange={(e) => {
+                      setByCash(e.target.value);
+                      setPaidWtInput('');
+                    }}
+                    className={`w-full rounded border px-2 py-1 text-xs text-right font-semibold outline-none ${inputCls}`}
+                  />
                 </div>
-              )}
+                <div className="sm:col-span-3">
+                  <label className="block mb-0.5 text-[10px] font-semibold uppercase opacity-75">
+                    Bank / NEFT (₹)
+                  </label>
+                  <input
+                    type="number"
+                    data-testid="purchase-bank-input"
+                    value={byCheque}
+                    placeholder="0"
+                    onChange={(e) => {
+                      setByCheque(e.target.value);
+                      setPaidWtInput('');
+                    }}
+                    className={`w-full rounded border px-2 py-1 text-xs text-right font-semibold outline-none ${inputCls}`}
+                  />
+                </div>
+                <div className="sm:col-span-4">
+                  <label className="block mb-0.5 text-[10px] font-semibold uppercase opacity-75">
+                    Bank Account
+                  </label>
+                  <input
+                    type="text"
+                    value={bankName}
+                    onChange={(e) => setBankName(e.target.value)}
+                    className={`w-full rounded border px-2 py-1 text-xs outline-none ${inputCls}`}
+                  />
+                </div>
+                <div className="sm:col-span-2">
+                  <label className="block mb-0.5 text-[10px] font-semibold uppercase opacity-75">
+                    Wt → ₹ (g)
+                  </label>
+                  <input
+                    type="number"
+                    step="0.001"
+                    data-testid="purchase-paid-wt-input"
+                    value={paidWtInput}
+                    onChange={(e) => {
+                      const wtStr = e.target.value;
+                      setPaidWtInput(wtStr);
+                      const wt = Math.max(0, parseFloat(wtStr) || 0);
+                      const rupees = wt > 0 ? String(Math.round(wt * totals.effectiveBillRatePerNetGm)) : '';
+                      if ((Number(byCash) || 0) > 0 && !(Number(byCheque) || 0)) {
+                        setByCash(rupees);
+                      } else {
+                        setByCheque(rupees);
+                      }
+                    }}
+                    placeholder="e.g. 5"
+                    className={`w-full rounded border px-1.5 py-1 text-xs text-right font-semibold outline-none ${inputCls}`}
+                  />
+                </div>
+              </div>
 
-              {/* Metal Provided Panel */}
-              {enableMetalProvided && (
-                <div
-                  className={`p-2.5 rounded-lg border space-y-2 ${
-                    isDark ? 'bg-[#0b1326] border-amber-500/25' : 'bg-white border-amber-200'
-                  }`}
-                >
-                  <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
-                    <span className="font-bold text-amber-500 flex items-center gap-1">
-                      <Scale className="w-3.5 h-3.5" /> Metal Given to Vendor (Barter / Outward)
-                    </span>
-                    <div className="flex items-center gap-2">
-                      <button
-                        type="button"
-                        onClick={() => setMetalRatePerGm(String(totals.effectiveBillRatePerNetGm))}
-                        className="text-[10.5px] font-semibold text-amber-500 hover:underline cursor-pointer"
-                      >
-                        Match Bill Rate (₹{totals.effectiveBillRatePerNetGm}/g)
-                      </button>
-                      <select
-                        value={selectedMetalStockId}
-                        onChange={(e) => {
-                          const sid = e.target.value;
-                          setSelectedMetalStockId(sid);
-                          const st = vaultMetalOptions.find((x) => x.id === sid);
-                          if (st) {
-                            const cat = st.category === 'Silver' ? 'Silver' : 'Gold';
-                            setMetalCategory(cat);
-                            setMetalItemName(st.item_name);
-                            setMetalPurity(String(st.purity || 91.6));
-                            setMetalNetWt(String(roundTo(st.net_wt, 3)));
-                            const defR =
-                              cat === 'Silver'
-                                ? roundTo(((silverRate || 135.5) * (st.purity || 99.9)) / 99.9, 2)
-                                : (st.purity || 91.6) >= 99
-                                  ? gold24kCalc
-                                  : roundTo((base22kRate / 91.6) * (st.purity || 91.6), 2);
-                            setMetalRatePerGm(String(defR));
-                          }
-                        }}
-                        className={`rounded border px-1.5 py-0.5 text-[10.5px] outline-none ${inputCls}`}
-                      >
-                        <option value="">-- Optional: Pick Vault Lot --</option>
-                        {vaultMetalOptions.map((st) => (
-                          <option key={st.id} value={st.id}>
-                            {st.tag_no || st.huid || st.id.slice(-5)} • {st.item_name} ({st.net_wt}g)
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-                  </div>
-
-                  <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
-                    <div>
-                      <label className={`block mb-1 ${labelCls}`}>Metal</label>
-                      <select
-                        value={metalCategory}
-                        onChange={(e) => {
-                          const cat = e.target.value as 'Gold' | 'Silver';
+              {/* Direct Metal Provided Block (Always Visible, Zero Toggle Clicks) */}
+              <div
+                className={`p-2 rounded-lg border space-y-1.5 ${
+                  isDark ? 'bg-[#0b1326] border-amber-500/25' : 'bg-white border-amber-200'
+                }`}
+              >
+                <div className="flex flex-wrap items-center justify-between gap-1.5 text-[10.5px]">
+                  <span className="font-bold text-amber-500 flex items-center gap-1">
+                    <Scale className="w-3 h-3" /> Metal Provided (Outward Barter)
+                  </span>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setMetalRatePerGm(String(totals.effectiveBillRatePerNetGm))}
+                      className="text-[10.5px] font-semibold text-amber-500 hover:underline cursor-pointer"
+                    >
+                      Match Bill Rate (₹{totals.effectiveBillRatePerNetGm}/g)
+                    </button>
+                    <select
+                      value={selectedMetalStockId}
+                      onChange={(e) => {
+                        const sid = e.target.value;
+                        setSelectedMetalStockId(sid);
+                        const st = vaultMetalOptions.find((x) => x.id === sid);
+                        if (st) {
+                          const cat = st.category === 'Silver' ? 'Silver' : 'Gold';
                           setMetalCategory(cat);
-                          setMetalRatePerGm('');
-                          if (cat === 'Silver' && metalItemName.includes('Gold')) {
-                            setMetalItemName('999 Silver Bar');
-                            setMetalPurity('99.9');
-                          } else if (cat === 'Gold' && metalItemName.includes('Silver')) {
-                            setMetalItemName('22K Raw Gold / Bar');
-                            setMetalPurity('91.6');
-                          }
-                        }}
-                        className={`w-full rounded border px-1.5 py-1 text-xs outline-none ${inputCls}`}
-                      >
-                        <option value="Gold">Gold</option>
-                        <option value="Silver">Silver</option>
-                      </select>
-                    </div>
-                    <div>
-                      <label className={`block mb-1 ${labelCls}`}>Description</label>
-                      <input
-                        type="text"
-                        value={metalItemName}
-                        onChange={(e) => setMetalItemName(e.target.value)}
-                        className={`w-full rounded border px-2 py-1 text-xs outline-none ${inputCls}`}
-                      />
-                    </div>
-                    <div>
-                      <label className={`block mb-1 ${labelCls}`}>Net Wt (g)</label>
-                      <input
-                        type="number"
-                        step="0.001"
-                        data-testid="purchase-metal-wt-input"
-                        value={metalNetWt}
-                        onChange={(e) => setMetalNetWt(e.target.value)}
-                        placeholder="e.g. 3.000"
-                        className={`w-full rounded border px-2 py-1 text-xs text-right font-semibold outline-none ${inputCls}`}
-                      />
-                    </div>
-                    <div>
-                      <label className={`block mb-1 ${labelCls}`}>Purity %</label>
-                      <input
-                        type="number"
-                        step="0.1"
-                        value={metalPurity}
-                        onChange={(e) => setMetalPurity(e.target.value)}
-                        className={`w-full rounded border px-2 py-1 text-xs text-right outline-none ${inputCls}`}
-                      />
-                    </div>
-                    <div>
-                      <label className={`block mb-1 ${labelCls}`}>Rate/g (₹)</label>
-                      <input
-                        type="number"
-                        step="1"
-                        data-testid="purchase-metal-rate-input"
-                        value={metalRatePerGm}
-                        placeholder={String(totals.defaultMetalRate)}
-                        onChange={(e) => setMetalRatePerGm(e.target.value)}
-                        className={`w-full rounded border px-2 py-1 text-xs text-right font-semibold outline-none ${inputCls}`}
-                      />
-                    </div>
-                  </div>
-                  <div className="flex flex-wrap items-center justify-between text-[11px] pt-1 border-t border-slate-500/15">
-                    <span className="opacity-75">
-                      Metal Fine Given: <strong>{formatWeight(totals.mFineWt)}</strong>
-                    </span>
-                    <span className="font-bold text-amber-500">
-                      Metal Settled Value: {formatCurrency(totals.metalProvidedAmt)}
-                    </span>
+                          setMetalItemName(st.item_name);
+                          setMetalPurity(String(st.purity || 91.6));
+                          setMetalNetWt(String(roundTo(st.net_wt, 3)));
+                          const defR =
+                            cat === 'Silver'
+                              ? roundTo(((silverRate || 135.5) * (st.purity || 99.9)) / 99.9, 2)
+                              : (st.purity || 91.6) >= 99
+                                ? gold24kCalc
+                                : roundTo((base22kRate / 91.6) * (st.purity || 91.6), 2);
+                          setMetalRatePerGm(String(defR));
+                        }
+                      }}
+                      className={`rounded border px-1.5 py-0.5 text-[10.5px] outline-none ${inputCls}`}
+                    >
+                      <option value="">-- Pick Vault Lot (Optional) --</option>
+                      {vaultMetalOptions.map((st) => (
+                        <option key={st.id} value={st.id}>
+                          {st.tag_no || st.huid || st.id.slice(-5)} • {st.item_name} ({st.net_wt}g)
+                        </option>
+                      ))}
+                    </select>
                   </div>
                 </div>
-              )}
 
-              {totals.overSettledAmt > 1 && (
-                <div className="px-2.5 py-1.5 rounded-lg bg-rose-500/15 border border-rose-500/30 text-rose-500 text-[11px] font-semibold">
-                  Settled amount exceeds Net Payable by {formatCurrency(totals.overSettledAmt)}. Adjust Paid or Metal Provided weight.
+                <div className="grid grid-cols-2 sm:grid-cols-5 gap-1.5">
+                  <div>
+                    <label className="block mb-0.5 text-[10px] font-semibold uppercase opacity-75">Metal</label>
+                    <select
+                      value={metalCategory}
+                      onChange={(e) => {
+                        const cat = e.target.value as 'Gold' | 'Silver';
+                        setMetalCategory(cat);
+                        setMetalRatePerGm('');
+                        if (cat === 'Silver' && metalItemName.includes('Gold')) {
+                          setMetalItemName('999 Silver Bar');
+                          setMetalPurity('99.9');
+                        } else if (cat === 'Gold' && metalItemName.includes('Silver')) {
+                          setMetalItemName('22K Raw Gold / Bar');
+                          setMetalPurity('91.6');
+                        }
+                      }}
+                      className={`w-full rounded border px-1.5 py-1 text-xs outline-none ${inputCls}`}
+                    >
+                      <option value="Gold">Gold</option>
+                      <option value="Silver">Silver</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block mb-0.5 text-[10px] font-semibold uppercase opacity-75">Description</label>
+                    <input
+                      type="text"
+                      value={metalItemName}
+                      onChange={(e) => setMetalItemName(e.target.value)}
+                      className={`w-full rounded border px-1.5 py-1 text-xs outline-none ${inputCls}`}
+                    />
+                  </div>
+                  <div>
+                    <label className="block mb-0.5 text-[10px] font-semibold uppercase opacity-75">Net Wt (g)</label>
+                    <input
+                      type="number"
+                      step="0.001"
+                      data-testid="purchase-metal-wt-input"
+                      value={metalNetWt}
+                      onChange={(e) => setMetalNetWt(e.target.value)}
+                      placeholder="0.000"
+                      className={`w-full rounded border px-1.5 py-1 text-xs text-right font-semibold outline-none ${inputCls}`}
+                    />
+                  </div>
+                  <div>
+                    <label className="block mb-0.5 text-[10px] font-semibold uppercase opacity-75">Purity %</label>
+                    <input
+                      type="number"
+                      step="0.1"
+                      value={metalPurity}
+                      onChange={(e) => setMetalPurity(e.target.value)}
+                      className={`w-full rounded border px-1.5 py-1 text-xs text-right outline-none ${inputCls}`}
+                    />
+                  </div>
+                  <div>
+                    <label className="block mb-0.5 text-[10px] font-semibold uppercase opacity-75">Rate/g (₹)</label>
+                    <input
+                      type="number"
+                      step="1"
+                      data-testid="purchase-metal-rate-input"
+                      value={metalRatePerGm}
+                      placeholder={String(totals.defaultMetalRate)}
+                      onChange={(e) => setMetalRatePerGm(e.target.value)}
+                      className={`w-full rounded border px-1.5 py-1 text-xs text-right font-semibold outline-none ${inputCls}`}
+                    />
+                  </div>
+                </div>
+                <div className="flex flex-wrap items-center justify-between text-[10.5px] pt-0.5">
+                  <span className="opacity-75">
+                    Metal Fine Given: <strong>{formatWeight(totals.mFineWt)}</strong>
+                  </span>
+                  <span className="font-bold text-amber-500">
+                    Metal Value: {formatCurrency(totals.metalProvidedAmt)}
+                  </span>
+                </div>
+              </div>
+
+              {totals.excessOverCurrentBill > 1 && (
+                <div
+                  className={`px-2.5 py-1 rounded-lg border text-[10.5px] font-semibold ${
+                    totals.closingCashSigned >= 0
+                      ? 'bg-emerald-500/10 border-emerald-500/25 text-emerald-600'
+                      : 'bg-sky-500/10 border-sky-500/25 text-sky-500'
+                  }`}
+                >
+                  {totals.closingCashSigned >= 0
+                    ? `Excess ₹${totals.excessOverCurrentBill.toLocaleString('en-IN')} settles previous vendor credit (Closing Payable: ${formatCurrency(totals.closingCashSigned)} Cr).`
+                    : `Over-settled by ${formatCurrency(Math.abs(totals.closingCashSigned))} — recorded cleanly as Vendor Advance (Dr).`}
                 </div>
               )}
 
               {/* Split & Weight Balance Summary + Action */}
               <div className="flex flex-wrap items-center justify-between gap-2 pt-1.5 border-t border-slate-500/15">
-                <div className="text-[11px] space-y-0.5">
+                <div className="text-[10.5px] space-y-0.5">
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="opacity-75">
                       Paid: <strong>{formatCurrency(totals.paidAmount)}</strong> ({totals.paidWtEq.toFixed(3)}g eq)
@@ -1687,8 +1731,8 @@ export const PurchaseInvoiceView: React.FC<PurchaseInvoiceViewProps> = ({
                   </div>
                   <div>
                     Balance Credit (Vendor Cr):{' '}
-                    <strong className={totals.netBalance > 0 ? 'text-rose-500' : 'text-emerald-500'}>
-                      {formatCurrency(totals.netBalance)}
+                    <strong className={totals.curBillUnpaid > 0 ? 'text-rose-500' : 'text-emerald-500'}>
+                      {formatCurrency(totals.curBillUnpaid)}
                     </strong>{' '}
                     • Weight Due:{' '}
                     <strong className={totals.creditWtFine > 0 ? 'text-amber-500' : 'text-emerald-500'}>
@@ -1712,7 +1756,8 @@ export const PurchaseInvoiceView: React.FC<PurchaseInvoiceViewProps> = ({
                   )}
                   <button
                     type="submit"
-                    className="px-4 py-2 rounded-lg bg-[#871246] hover:bg-[#6e0e39] text-white text-xs font-bold shadow flex items-center gap-1.5 cursor-pointer"
+                    data-testid="purchase-save-btn"
+                    className="px-4 py-1.5 rounded-lg bg-[#871246] hover:bg-[#6e0e39] text-white text-xs font-bold shadow flex items-center gap-1.5 cursor-pointer"
                   >
                     <PackageCheck className="w-4 h-4" />
                     Save Purchase &amp; Stock Inward

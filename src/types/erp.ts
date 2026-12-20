@@ -533,12 +533,14 @@ export interface RefineryCalculation {
   tcs_tax_pct: number;          // "TCS Tax %"
   tcs_tax_amt: number;          // "TCS Tax Amt"
   paid_amount: number;          // "Paid Amount"
-  net_balance: number;          // "Net Balance"
+  net_balance: number;          // "Net Balance" (positive = Vendor Cr, negative = settles prev Cr / Advance Dr)
   settlement_mode?: 'Paid' | 'Credit' | 'Metal' | 'Split';
   paid_submode?: 'Cash' | 'Bank' | 'Cash+Bank';
   paid_metal_wt_eq?: number;    // Grams settled via Cash / Bank
   credit_wt_fine?: number;      // Remaining fine metal weight kept on credit with vendor (g)
   credit_wt_net?: number;       // Remaining net weight equivalent kept on credit with vendor (g)
+  vendor_gold_wt_delta?: number;   // Signed Fine Gold weight delta applied to Vendor Ledger (+Cr / -settled)
+  vendor_silver_wt_delta?: number; // Signed Fine Silver weight delta applied to Vendor Ledger (+Cr / -settled)
   metal_provided?: {
     category: 'Gold' | 'Silver';
     item_name: string;
@@ -631,12 +633,14 @@ export interface PurchasePayment {
   tcs_tax_pct: number;          // "TCS Tax %"
   tcs_tax_amt: number;          // "TCS Tax Amt"
   paid_amount: number;          // "Paid Amount"
-  net_balance: number;          // "Net Balance"
+  net_balance: number;          // "Net Balance" (positive = Vendor Cr, negative = settles prev Cr / Advance Dr)
   settlement_mode?: 'Paid' | 'Credit' | 'Metal' | 'Split';
   paid_submode?: 'Cash' | 'Bank' | 'Cash+Bank';
   paid_metal_wt_eq?: number;    // Grams settled via Cash / Bank
   credit_wt_fine?: number;      // Remaining fine metal weight kept on credit with vendor (g)
   credit_wt_net?: number;       // Remaining net weight equivalent kept on credit with vendor (g)
+  vendor_gold_wt_delta?: number;   // Signed Fine Gold weight delta applied to Vendor Ledger (+Cr / -settled)
+  vendor_silver_wt_delta?: number; // Signed Fine Silver weight delta applied to Vendor Ledger (+Cr / -settled)
   metal_provided?: {
     category: 'Gold' | 'Silver';
     item_name: string;
