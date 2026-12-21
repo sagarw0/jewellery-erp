@@ -155,11 +155,9 @@ export const PurchaseInvoiceView: React.FC<PurchaseInvoiceViewProps> = ({
     gold22kProp && gold22kProp > 0
       ? gold22kProp
       : goldRate > 0
-        ? goldRate > 11200
-          ? Math.round(goldRate * 0.916)
-          : goldRate
+        ? Math.round(goldRate * 0.916)
         : 10736;
-  const gold24kCalc = goldRate > 11200 ? goldRate : Math.round(base22kRate / 0.916);
+  const gold24kCalc = goldRate > 0 ? goldRate : Math.round(base22kRate / 0.916);
 
   const effectiveTenantId = tenantId || resolveActiveTenantId();
   const effectiveBranchId =
@@ -321,7 +319,16 @@ export const PurchaseInvoiceView: React.FC<PurchaseInvoiceViewProps> = ({
     if (po.vendor_invoice_no) setManualNo(po.vendor_invoice_no);
 
     const dispatchGross = po.vendor_dispatched_wt || po.dispatched_net_wt || po.gross_wt || 0;
-    const rate = po.expected_rate || (po.purity >= 99 ? Math.round(base22kRate / 0.916) : base22kRate);
+    const isSilverPo = (po.category || '').toLowerCase().includes('silver') || po.item_name.toLowerCase().includes('silver');
+    const rate =
+      po.expected_rate ||
+      (isSilverPo
+        ? roundTo(((silverRate || 135.5) * (po.purity || 99.9)) / 99.9, 2)
+        : po.purity >= 99
+          ? gold24kCalc
+          : po.purity <= 76
+            ? Math.round(base22kRate * 0.82)
+            : base22kRate);
     setItems([
       recomputeRow({
         ...createEmptyRow(rate, 1),
@@ -351,8 +358,8 @@ export const PurchaseInvoiceView: React.FC<PurchaseInvoiceViewProps> = ({
 
   const vendorSearchOptions = useMemo(() => buildVendorOptions(vendors), [vendors]);
   const purchaseItemOptions = useMemo(
-    () => buildGlobalItemOptions(stockItems, base22kRate),
-    [stockItems, base22kRate]
+    () => buildGlobalItemOptions(stockItems, base22kRate, { silverRate, gold24kRate: gold24kCalc }),
+    [stockItems, base22kRate, silverRate, gold24kCalc]
   );
 
   const vaultMetalOptions = useMemo(
@@ -424,7 +431,7 @@ export const PurchaseInvoiceView: React.FC<PurchaseInvoiceViewProps> = ({
     if (!preset) return;
     const rate =
       preset.transType.includes('Bullion')
-        ? Math.round(base22kRate / 0.916)
+        ? gold24kCalc
         : preset.transType.includes('Silver')
           ? roundTo(silverRate || 135.5, 2)
           : preset.purity === 75

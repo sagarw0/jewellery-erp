@@ -18,9 +18,11 @@ import {
   formatCurrency,
   formatWeight,
   isInterStateSupply,
+  resolveMetalRate,
   roundTo,
   scaleLineWeightsOnQtyChange,
 } from '../../utils/calculations';
+import { inferMetalCategory } from '../../utils/accountingEngine';
 import { PrintVoucherModal } from '../common/PrintVoucherModal';
 import {
   BranchInfo,
@@ -153,8 +155,8 @@ export const SalesInvoiceView: React.FC<SalesInvoiceViewProps> = ({
 
   const customerSearchOptions = useMemo(() => buildCustomerOptions(customers), [customers]);
   const salesItemOptions = useMemo(
-    () => buildGlobalItemOptions(stockItems, goldRate, { onlyAvailableStock: true }),
-    [stockItems, goldRate]
+    () => buildGlobalItemOptions(stockItems, goldRate, { onlyAvailableStock: true, silverRate }),
+    [stockItems, goldRate, silverRate]
   );
   const [invoiceDate, setInvoiceDate] = useState(new Date().toISOString().split('T')[0]);
   const docTypeForMode: SequenceDocumentType = billMode === 'Estimate' ? 'ESTIMATE' : 'SALE_INV';
@@ -193,23 +195,41 @@ export const SalesInvoiceView: React.FC<SalesInvoiceViewProps> = ({
       : 0
   );
 
+  const buildOrderSaleLine = (
+    ord: NewOrderBookingRecord,
+    it: NewOrderBookingRecord['items'][number],
+    idx: number
+  ): SalesLineItem => {
+    const cat = inferMetalCategory(it.item_name, ord.header.n5);
+    const purity = it.purity || (cat === 'Silver' ? 99.9 : 91.6);
+    const unitRate = resolveMetalRate(goldRate, 0, silverRate, purity, `${cat} ${it.item_name}`);
+    const stoneAmt = Number(it.stone_amt) || 0;
+    const mkgAmt = it.mkg_amt || roundTo(it.net_wt * (it.mkg_per_gm || (cat === 'Silver' ? 60 : 400)), 2);
+    const hm = it.hallm_charges ?? 45;
+    return {
+      id: `ord-sale-${ord.id}-${idx}`,
+      stock_id: `stk-ord-${ord.id}`,
+      tag_no: `ORD-${ord.order_no.slice(-4)}`,
+      item_name: it.item_name,
+      category: cat,
+      qty: it.qty || 1,
+      gross_wt: it.gross_wt,
+      black_beats: it.black_beats || 0,
+      stone_wt: it.stone_wt || 0,
+      net_wt: it.net_wt,
+      purity,
+      rate: unitRate,
+      making_per_gm: it.mkg_per_gm || (cat === 'Silver' ? 60 : 400),
+      making_amt: mkgAmt,
+      stone_amt: stoneAmt,
+      hallmark_charges: hm,
+      total_amt: it.item_amt || roundTo(it.net_wt * unitRate + mkgAmt + stoneAmt + hm, 2),
+    };
+  };
+
   const [items, setItems] = useState<SalesLineItem[]>(() => {
     if (preselectedOrder && preselectedOrder.items.length > 0) {
-      return preselectedOrder.items.map((it, idx) => ({
-        id: `sale-ord-${idx}-${Date.now()}`,
-        item_name: it.item_name,
-        qty: it.qty || 1,
-        gross_wt: it.gross_wt,
-        black_beats: it.black_beats || 0,
-        stone_wt: it.stone_wt || 0,
-        net_wt: it.net_wt,
-        purity: it.purity || 91.6,
-        rate: goldRate,
-        making_per_gm: it.mkg_per_gm || 400,
-        making_amt: it.mkg_amt || roundTo(it.net_wt * (it.mkg_per_gm || 400), 2),
-        hallmark_charges: it.hallm_charges || 45,
-        total_amt: it.item_amt || roundTo(it.net_wt * goldRate + (it.mkg_amt || 0) + (it.hallm_charges || 45), 2),
-      }));
+      return preselectedOrder.items.map((it, idx) => buildOrderSaleLine(preselectedOrder, it, idx));
     }
     const firstStk = stockItems.find((s) => (s.qty || 0) > 0 && !s.is_urd);
     if (firstStk) {
@@ -260,8 +280,9 @@ export const SalesInvoiceView: React.FC<SalesInvoiceViewProps> = ({
 
   const [urdAmount, setUrdAmount] = useState(0);
   const [discount, setDiscount] = useState(0);
-  const [cashTendered, setCashTendered] = useState(25000);
+  const [cashTendered, setCashTendered] = useState(0);
   const [bankTendered, setBankTendered] = useState(0);
+  const [savedReceipt, setSavedReceipt] = useState<SalesInvoiceRecord | null>(null);
 
   const todayLocalIso = (() => {
     const d = new Date();
@@ -288,35 +309,26 @@ export const SalesInvoiceView: React.FC<SalesInvoiceViewProps> = ({
   const loadOrderIntoPos = (ord: NewOrderBookingRecord) => {
     setLinkedOrderId(ord.id);
     setLinkedOrderNo(ord.order_no);
-    setSelectedCustomerCode('ORDER_CUST');
-    setCustomerName(ord.header.customer_n || 'Customer Order');
-    setPhone(ord.header.ph_no || '');
-    setCustomerState(ord.header.state || 'Maharashtra (27)');
+    const matchedCust = customers.find(
+      (c) =>
+        c.customer_name.toLowerCase() === (ord.header.customer_n || '').trim().toLowerCase() ||
+        (ord.header.ph_no && c.phone === ord.header.ph_no)
+    );
+    setSelectedCustomerCode(matchedCust?.customer_code || 'ORDER_CUST');
+    setCustomerName(matchedCust?.customer_name || ord.header.customer_n || 'Customer Order');
+    setPhone(matchedCust?.phone || ord.header.ph_no || '');
+    setCustomerState(matchedCust?.state || ord.header.state || 'Maharashtra (27)');
+    setCustomerGstin(matchedCust?.gstin || '');
+    setCustomerPan(matchedCust?.pan_no || ord.header.pan_card || '');
     setSalesmanName(ord.header.salesman || 'Pooja Sharma (EMP-204)');
     setBillMode(ord.header.gst_not_required ? 'Estimate' : 'Tax Invoice');
     const adv = roundTo((ord.payment.advance_amt || 0) + (ord.payment.purchase_amt || 0), 2);
     setOrderAdvanceAdjusted(adv);
     setDiscount(ord.payment.bill_discount || 0);
     setUrdAmount(0);
-    setItems(
-      ord.items.map((it, idx) => ({
-        id: `ord-sale-${ord.id}-${idx}`,
-        tag_no: `ORD-${ord.order_no.slice(-3)}`,
-        item_name: it.item_name,
-        category: 'Gold',
-        qty: it.qty || 1,
-        gross_wt: it.gross_wt,
-        black_beats: it.black_beats || 0,
-        stone_wt: it.stone_wt || 0,
-        net_wt: it.net_wt,
-        purity: it.purity || 91.6,
-        rate: goldRate,
-        making_per_gm: it.mkg_per_gm || 400,
-        making_amt: it.mkg_amt || roundTo(it.net_wt * (it.mkg_per_gm || 400), 2),
-        hallmark_charges: it.hallm_charges || 45,
-        total_amt: it.item_amt || roundTo(it.net_wt * goldRate + (it.mkg_amt || 0) + (it.hallm_charges || 45), 2),
-      }))
-    );
+    setCashTendered(0);
+    setBankTendered(0);
+    setItems(ord.items.map((it, idx) => buildOrderSaleLine(ord, it, idx)));
   };
 
   const subtotal = roundTo(items.reduce((s, it) => s + (it.total_amt || 0), 0), 2);
@@ -328,6 +340,10 @@ export const SalesInvoiceView: React.FC<SalesInvoiceViewProps> = ({
   const netDue = Math.max(
     0,
     roundTo(totalBill - urdAmount - orderAdvanceAdjusted - cashTendered - bankTendered, 2)
+  );
+  const excessCreditHeld = Math.max(
+    0,
+    roundTo(urdAmount + orderAdvanceAdjusted + cashTendered + bankTendered - totalBill, 2)
   );
 
   const handleCustomerSelect = (code: string) => {
@@ -418,10 +434,16 @@ export const SalesInvoiceView: React.FC<SalesInvoiceViewProps> = ({
     setItems((prev) =>
       prev.map((row, rIdx) => {
         if (rIdx !== idx) return row;
-        const nWt = payload.netWt || payload.grossWt || row.net_wt;
+        const rowQty = Math.max(1, Number(row.qty) || 1);
+        const unitNetWt = payload.netWt || payload.grossWt || row.net_wt;
+        const unitGrossWt = payload.grossWt || row.gross_wt;
+        const unitBbWt = payload.blackBeats ?? row.black_beats;
+        const unitStWt = payload.stoneWt ?? row.stone_wt;
+        const nWt = roundTo(unitNetWt * rowQty, 3);
         const rt = payload.ratePerGm || row.rate;
         const mkgGm = payload.makingPerGm ?? row.making_per_gm;
         const mkgAmt = roundTo(nWt * mkgGm, 2);
+        const stAmt = Number(row.stone_amt) || 0;
         const hm = row.hallmark_charges ?? 45;
         return {
           ...row,
@@ -429,9 +451,9 @@ export const SalesInvoiceView: React.FC<SalesInvoiceViewProps> = ({
           tag_no: payload.tagNo || payload.stockItem?.tag_no || row.tag_no,
           item_name: payload.name,
           category: payload.category,
-          gross_wt: payload.grossWt || row.gross_wt,
-          black_beats: payload.blackBeats ?? row.black_beats,
-          stone_wt: payload.stoneWt ?? row.stone_wt,
+          gross_wt: roundTo(unitGrossWt * rowQty, 3),
+          black_beats: roundTo(unitBbWt * rowQty, 3),
+          stone_wt: roundTo(unitStWt * rowQty, 3),
           net_wt: nWt,
           purity: payload.purity || row.purity,
           rate: rt,
@@ -439,7 +461,7 @@ export const SalesInvoiceView: React.FC<SalesInvoiceViewProps> = ({
           making_amt: mkgAmt,
           hallmark_charges: hm,
           huid: payload.huid || row.huid,
-          total_amt: roundTo(nWt * rt + mkgAmt + hm, 2),
+          total_amt: roundTo(nWt * rt + mkgAmt + stAmt + hm, 2),
         };
       })
     );
@@ -515,7 +537,8 @@ export const SalesInvoiceView: React.FC<SalesInvoiceViewProps> = ({
       }
 
       const hm = Number(cur.hallmark_charges ?? 45) || 0;
-      cur.total_amt = roundTo(nWt * rt + (Number(cur.making_amt) || 0) + hm, 2);
+      const stAmt = Number(cur.stone_amt) || 0;
+      cur.total_amt = roundTo(nWt * rt + (Number(cur.making_amt) || 0) + stAmt + hm, 2);
       next[idx] = cur;
       return next;
     });
@@ -578,6 +601,7 @@ export const SalesInvoiceView: React.FC<SalesInvoiceViewProps> = ({
     if (onSaveSale) {
       onSaveSale(saleRecord);
     }
+    setSavedReceipt(saleRecord);
     setStatusMsg({
       type: 'success',
       text: `${billMode} ${finalInvoiceNo} saved — Stock deducted, GST (${formatCurrency(taxes.gstAmt)}) & DayBook/Ledgers updated!`,
@@ -592,6 +616,20 @@ export const SalesInvoiceView: React.FC<SalesInvoiceViewProps> = ({
     });
     setInvoiceNo(nextPreviewAfterSave);
     setLastAutoInvoiceNo(nextPreviewAfterSave);
+    setItems([]);
+    setCashTendered(0);
+    setBankTendered(0);
+    setUrdAmount(0);
+    setDiscount(0);
+    setOrderAdvanceAdjusted(0);
+    setLinkedOrderId('');
+    setLinkedOrderNo('');
+    setSelectedCustomerCode('WALKIN');
+    setCustomerName('Walk-in Customer');
+    setPhone('');
+    setCustomerGstin('');
+    setCustomerPan('');
+    setCustomHeaderValues({});
   };
 
   const handleQuickCustomerSaved = (rec: CustomerRecord) => {
@@ -616,7 +654,9 @@ export const SalesInvoiceView: React.FC<SalesInvoiceViewProps> = ({
     : 'bg-white border-slate-300 text-slate-900 font-medium';
   const labelCls = isDark ? 'text-slate-300' : 'text-slate-700';
 
-  const sellableOrders = readyOrders.filter((o) => o.status !== 'Completed (Invoiced)');
+  const sellableOrders = readyOrders.filter(
+    (o) => !['Completed (Invoiced)', 'Delivered', 'Cancelled'].includes(o.status)
+  );
 
   return (
     <div className="space-y-2.5 animate-in fade-in duration-150">
@@ -1237,7 +1277,31 @@ export const SalesInvoiceView: React.FC<SalesInvoiceViewProps> = ({
         </div>
 
         <div className={`p-3 rounded-xl border space-y-2 ${cardCls}`}>
-          <span className="font-bold font-sans block">Customer Payment Received</span>
+          <div className="flex items-center justify-between gap-2">
+            <span className="font-bold font-sans">Customer Payment Received</span>
+            <div className="flex items-center gap-1 font-sans">
+              <button
+                type="button"
+                onClick={() => {
+                  const rem = Math.max(0, roundTo(totalBill - urdAmount - orderAdvanceAdjusted - bankTendered, 2));
+                  setCashTendered(rem);
+                }}
+                className="px-2 py-0.5 rounded bg-emerald-600/15 text-emerald-700 hover:bg-emerald-600/25 text-[10px] font-bold cursor-pointer"
+              >
+                Fill Cash
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const rem = Math.max(0, roundTo(totalBill - urdAmount - orderAdvanceAdjusted - cashTendered, 2));
+                  setBankTendered(rem);
+                }}
+                className="px-2 py-0.5 rounded bg-blue-600/15 text-blue-700 hover:bg-blue-600/25 text-[10px] font-bold cursor-pointer"
+              >
+                Fill Bank
+              </button>
+            </div>
+          </div>
           <div className="grid grid-cols-2 gap-2">
             <div>
               <label className={`block text-[10px] mb-0.5 font-sans ${labelCls}`}>Cash Tendered (₹)</label>
@@ -1288,9 +1352,11 @@ export const SalesInvoiceView: React.FC<SalesInvoiceViewProps> = ({
             <span className="text-amber-300">{formatCurrency(totalBill)}</span>
           </div>
           <div className="flex justify-between text-[11px] pt-0.5 border-t border-white/20">
-            <span className="text-rose-100">Balance Due (Dr):</span>
+            <span className="text-rose-100">
+              {excessCreditHeld > 0 ? 'Excess Credit / Refund Due:' : 'Balance Due (Dr):'}
+            </span>
             <span className={`font-bold ${netDue > 0 ? 'text-amber-200' : 'text-emerald-300'}`}>
-              {formatCurrency(netDue)}
+              {excessCreditHeld > 0 ? formatCurrency(excessCreditHeld) : formatCurrency(netDue)}
             </span>
           </div>
         </div>
@@ -1352,19 +1418,39 @@ export const SalesInvoiceView: React.FC<SalesInvoiceViewProps> = ({
         isOpen={showPrint}
         onClose={() => setShowPrint(false)}
         voucherType="Sales Invoice"
-        voucherNo={invoiceNo}
-        date={invoiceDate}
-        partyName={customerName}
-        amount={totalBill}
+        voucherNo={items.length === 0 && savedReceipt ? savedReceipt.invoice_no : invoiceNo}
+        date={items.length === 0 && savedReceipt ? savedReceipt.invoice_date : invoiceDate}
+        partyName={items.length === 0 && savedReceipt ? savedReceipt.customer_name : customerName}
+        amount={items.length === 0 && savedReceipt ? savedReceipt.total_bill : totalBill}
         companyName={companyName}
         address={branches.find((b) => String(b.id) === String(effectiveBranchId))?.address || headquarters}
         gstin={branches.find((b) => String(b.id) === String(effectiveBranchId))?.gstin || gstin}
         huidLicense={branches.find((b) => String(b.id) === String(effectiveBranchId))?.license || huidLicense}
-        data={{
-          header: { invoice_no: invoiceNo, invoice_date: invoiceDate, customer_n: customerName, ph_no: phone, salesman: salesmanName },
-          items,
-          payment: { amount: taxableAmount, gst_amt: taxes.gstAmt, purchase_amt: urdAmount, advance_amt: orderAdvanceAdjusted, balance_amount: netDue },
-        }}
+        data={
+          items.length === 0 && savedReceipt
+            ? {
+                header: {
+                  invoice_no: savedReceipt.invoice_no,
+                  invoice_date: savedReceipt.invoice_date,
+                  customer_n: savedReceipt.customer_name,
+                  ph_no: savedReceipt.customer_phone,
+                  salesman: savedReceipt.salesman_name,
+                },
+                items: savedReceipt.items,
+                payment: {
+                  amount: savedReceipt.taxable_amount,
+                  gst_amt: savedReceipt.gst_amt,
+                  purchase_amt: savedReceipt.urd_amount,
+                  advance_amt: savedReceipt.order_advance_adjusted,
+                  balance_amount: savedReceipt.net_due,
+                },
+              }
+            : {
+                header: { invoice_no: invoiceNo, invoice_date: invoiceDate, customer_n: customerName, ph_no: phone, salesman: salesmanName },
+                items,
+                payment: { amount: taxableAmount, gst_amt: taxes.gstAmt, purchase_amt: urdAmount, advance_amt: orderAdvanceAdjusted, balance_amount: netDue },
+              }
+        }
       />
     </div>
   );

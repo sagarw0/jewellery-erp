@@ -35,6 +35,14 @@ interface GoldSchemeViewProps {
   customers?: CustomerRecord[];
   goldRate?: number;
   currentUserName?: string;
+  onInstallmentCollected?: (payload: {
+    memberName: string;
+    memberNo: string;
+    schemeName: string;
+    amount: number;
+    lateFee: number;
+    paymentMode: 'Cash' | 'UPI' | 'Bank' | 'Card';
+  }) => void;
 }
 
 const PLANS_STORAGE_KEY = 'erp_gold_scheme_plans';
@@ -44,6 +52,7 @@ export const GoldSchemeView: React.FC<GoldSchemeViewProps> = ({
   customers = [],
   goldRate = 10736,
   currentUserName = 'Owner',
+  onInstallmentCollected,
 }) => {
   const { isDark } = useTheme();
 
@@ -150,6 +159,14 @@ export const GoldSchemeView: React.FC<GoldSchemeViewProps> = ({
       paymentMode: collectForm.paymentMode,
     });
     persistMembers(updated);
+    onInstallmentCollected?.({
+      memberName: collectMember.name,
+      memberNo: collectMember.member_no,
+      schemeName: collectMember.scheme_name,
+      amount: collectForm.amount,
+      lateFee: collectForm.lateFee,
+      paymentMode: collectForm.paymentMode,
+    });
     setCollectMember(null);
     setFeedback(`Recorded installment receipt for ${collectMember.name} @ ₹${goldRate}/g.`);
     setTimeout(() => setFeedback(null), 3500);

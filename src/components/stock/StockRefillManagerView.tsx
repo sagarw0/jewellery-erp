@@ -64,8 +64,8 @@ export const StockRefillManagerView: React.FC<StockRefillManagerViewProps> = ({
   currentUser,
   vendors = [],
   karagirs = [],
-  gold24kRate = 7650,
-  gold22kRate = 7250,
+  gold24kRate = 11721,
+  gold22kRate = 10736,
 }) => {
   const { isDark, computedTokens } = useTheme();
 

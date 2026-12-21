@@ -55,7 +55,7 @@ const inferVendorPreset = (
     return { category: 'Bullion', purity: 99.9, rate: gold24kRate || 11721 };
   }
   if (vType === 'Silver Artisan') {
-    return { category: 'Silver', purity: 99.9, rate: silverRate || 138 };
+    return { category: 'Silver', purity: 99.9, rate: silverRate || 135.5 };
   }
   if (vType === 'Diamond Merchant') {
     return { category: 'Diamond', purity: 75.0, rate: Math.round((gold22kRate || 10736) * 0.82) };
@@ -69,7 +69,7 @@ export const RaiseVendorPoModal: React.FC<RaiseVendorPoModalProps> = ({
   vendors,
   gold24kRate,
   gold22kRate,
-  silverRate = 138,
+  silverRate = 135.5,
   existingPoCount = 1,
   existingPoNumbers = [],
   branches = INITIAL_BRANCHES,

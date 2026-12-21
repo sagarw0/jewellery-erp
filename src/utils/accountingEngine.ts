@@ -488,6 +488,10 @@ export function buildSaleAccountingEffects(
   if (bankRec > 0) accountPostings.push({ code: 'AC-BANK-01', name: 'HDFC Current Account (A/c 502000123456)', type: 'Assets', group: 'Bank Account', delta: bankRec, side: 'Dr' });
   if (sale.urd_amount > 0) accountPostings.push({ code: 'AC-URD-01', name: 'URD Old Gold Purchased', type: 'Assets', group: 'Stock-in-Hand', delta: roundTo(sale.urd_amount, 2), side: 'Dr' });
   if (sale.order_advance_adjusted > 0) accountPostings.push({ code: 'AC-ADV-01', name: 'Customer Order Advances', type: 'Liabilities', group: 'Current Liabilities', delta: roundTo(sale.order_advance_adjusted, 2), side: 'Dr' });
+  const excessCredit = roundTo(
+    Math.max(0, cashRec + bankRec + (sale.urd_amount || 0) + (sale.order_advance_adjusted || 0) - sale.total_bill),
+    2
+  );
   if (sale.net_due > 0) {
     accountPostings.push({
       code: sale.customer_code || `AC-DEBT-${sale.customer_name.slice(0, 6).toUpperCase().replace(/[^A-Z0-9]/g, '')}`,
@@ -496,6 +500,22 @@ export function buildSaleAccountingEffects(
       group: 'SUNDRY DEBTORS',
       delta: sale.net_due,
       side: 'Dr',
+    });
+  }
+  if (excessCredit > 0.01) {
+    creditEntries.push({
+      date: dt,
+      particulars: `By Excess Credit / URD Refundable (${sale.customer_name})`,
+      v_no: sale.invoice_no,
+      rs: excessCredit,
+    });
+    accountPostings.push({
+      code: sale.customer_code || `AC-DEBT-${sale.customer_name.slice(0, 6).toUpperCase().replace(/[^A-Z0-9]/g, '')}`,
+      name: sale.customer_name,
+      type: 'Liabilities',
+      group: 'SUNDRY DEBTORS',
+      delta: excessCredit,
+      side: 'Cr',
     });
   }
 
@@ -518,13 +538,14 @@ export function buildOrderAdvanceEffects(order: NewOrderBookingRecord): {
   bankDelta: number;
   debitEntries: DebitLedgerEntry[];
   creditEntries: CreditLedgerEntry[];
+  accountPostings: { code: string; name: string; type: string; group: string; delta: number; side: 'Dr' | 'Cr' }[];
 } {
   const cashRec = roundTo(order.payment.cash_received || 0, 2);
   const bankRec = roundTo(order.payment.bank_amt ?? Math.max(0, (order.payment.advance_amt || 0) - cashRec), 2);
   const urdAmt = roundTo(order.payment.purchase_amt || 0, 2);
   const totalAdv = roundTo(cashRec + bankRec + urdAmt, 2);
   if (totalAdv <= 0) {
-    return { dayBookEntry: null, cashDelta: 0, bankDelta: 0, debitEntries: [], creditEntries: [] };
+    return { dayBookEntry: null, cashDelta: 0, bankDelta: 0, debitEntries: [], creditEntries: [], accountPostings: [] };
   }
   const dt = order.header.bill_date || new Date().toISOString().slice(0, 10);
   const dayBookEntry: DayBookEntry = {
@@ -546,21 +567,33 @@ export function buildOrderAdvanceEffects(order: NewOrderBookingRecord): {
   const debitEntries: DebitLedgerEntry[] = [];
   if (cashRec > 0) debitEntries.push({ date: dt, particulars: `To Order Cash Advance (${order.header.customer_n})`, r_no: order.order_no, rs: cashRec });
   if (bankRec > 0) debitEntries.push({ date: dt, particulars: `To Order Bank/UPI Advance (${order.header.customer_n})`, r_no: order.order_no, rs: bankRec });
+  if (urdAmt > 0) debitEntries.push({ date: dt, particulars: `To Order URD Old Gold Advance (${order.header.customer_n})`, r_no: order.order_no, rs: urdAmt });
   const creditEntries: CreditLedgerEntry[] = [
     { date: dt, particulars: `By Advance from ${order.header.customer_n} (${order.order_no})`, v_no: order.order_no, rs: totalAdv },
   ];
-  return { dayBookEntry, cashDelta: cashRec, bankDelta: bankRec, debitEntries, creditEntries };
+  const accountPostings: { code: string; name: string; type: string; group: string; delta: number; side: 'Dr' | 'Cr' }[] = [
+    { code: 'AC-ADV-01', name: 'Customer Order Advances', type: 'Liabilities', group: 'Current Liabilities', delta: totalAdv, side: 'Cr' },
+  ];
+  if (cashRec > 0) accountPostings.push({ code: 'AC-CASH-01', name: 'Cash Account (Main Drawer)', type: 'Assets', group: 'Cash Account', delta: cashRec, side: 'Dr' });
+  if (bankRec > 0) accountPostings.push({ code: 'AC-BANK-01', name: 'HDFC Current Account (A/c 502000123456)', type: 'Assets', group: 'Bank Account', delta: bankRec, side: 'Dr' });
+  if (urdAmt > 0) accountPostings.push({ code: 'AC-URD-01', name: 'URD Old Gold Purchased', type: 'Assets', group: 'Stock-in-Hand', delta: urdAmt, side: 'Dr' });
+  return { dayBookEntry, cashDelta: cashRec, bankDelta: bankRec, debitEntries, creditEntries, accountPostings };
 }
 
 export function buildRefineryAccountingEffects(
   record: RefineryRecord,
-  gold24kRate: number
+  gold24kRate: number,
+  existingStock?: StockItem[]
 ): {
   recoveredBullionStock: StockItem;
+  updatedStock: StockItem[];
   dayBookEntry: DayBookEntry;
+  cashDelta: number;
+  bankDelta: number;
   gstEntry: GstTransactionEntry | null;
   debitEntries: DebitLedgerEntry[];
   creditEntries: CreditLedgerEntry[];
+  accountPostings: { code: string; name: string; type: string; group: string; delta: number; side: 'Dr' | 'Cr' }[];
 } {
   const dt = record.header.invoice_date || new Date().toISOString().slice(0, 10);
   const invNo = record.header.invoice_no;
@@ -572,6 +605,9 @@ export function buildRefineryAccountingEffects(
   const interState = isInterStateSupply(record.header.state);
   const taxable = roundTo(record.calculation.purchase_amt || record.items.reduce((s, i) => s + (i.total_amt || 0), 0), 2);
   const taxCalc = calculateTaxes(taxable, record.header.gst_not_required, 3.0, 0, 0, interState);
+  const grandTotal = roundTo(taxable + taxCalc.gstAmt, 2);
+  const cashPaid = roundTo(record.calculation.by_cash || 0, 2);
+  const bankPaid = roundTo(record.calculation.by_cheque || 0, 2);
 
   const recoveredBullionStock: StockItem = {
     id: `stk-ref-${record.id}`,
@@ -590,18 +626,27 @@ export function buildRefineryAccountingEffects(
     branch_id: record.branch_id,
   };
 
+  // Remove or deduct melted source URD stock lots so closing inventory does not double-count scrap + 999 bar
+  const consumedIds = new Set(
+    record.items
+      .map((it) => it.source_stock_id || (it.id.startsWith('ri-urd-') ? it.id.replace(/^ri-urd-/, '') : ''))
+      .filter(Boolean)
+  );
+  const remainingBaseStock = (existingStock || []).filter((s) => !consumedIds.has(s.id));
+  const updatedStock = [recoveredBullionStock, ...remainingBaseStock];
+
   const dayBookEntry: DayBookEntry = {
     id: `db-ref-${record.id}`,
     branch_id: record.branch_id,
     invoice_type: 'Refinery Inward',
     invoice_no: invNo,
-    total_amt: roundTo(taxable + taxCalc.gstAmt, 2),
+    total_amt: grandTotal,
     urd_amt: taxable,
-    net_amt: roundTo(taxable + taxCalc.gstAmt, 2),
+    net_amt: grandTotal,
     cash_received: 0,
-    cash_payment: roundTo(record.calculation.by_cash || 0, 2),
+    cash_payment: cashPaid,
     bank_received: 0,
-    bank_payment: roundTo(record.calculation.by_cheque || 0, 2),
+    bank_payment: bankPaid,
     date: dt,
     details: `${record.header.refinery_name} • Pure Yield ${fineRecovered.toFixed(3)}g`,
     total_amt_without_disc: taxable,
@@ -623,7 +668,7 @@ export function buildRefineryAccountingEffects(
           sgst_amt: taxCalc.sgstAmt,
           igst_amt: taxCalc.igstAmt,
           total_gst: taxCalc.gstAmt,
-          grand_total: roundTo(taxable + taxCalc.gstAmt, 2),
+          grand_total: grandTotal,
         }
       : null;
 
@@ -631,10 +676,44 @@ export function buildRefineryAccountingEffects(
     { date: dt, particulars: `To Refined Bullion A/c (${fineRecovered.toFixed(3)}g @ 999)`, r_no: invNo, rs: taxable },
   ];
   const creditEntries: CreditLedgerEntry[] = [
-    { date: dt, particulars: `By ${record.header.refinery_name} (Refinery Cr)`, v_no: invNo, rs: roundTo(taxable + taxCalc.gstAmt, 2) },
+    { date: dt, particulars: `By ${record.header.refinery_name} (Refinery Cr)`, v_no: invNo, rs: grandTotal },
   ];
 
-  return { recoveredBullionStock, dayBookEntry, gstEntry, debitEntries, creditEntries };
+  const accountPostings: { code: string; name: string; type: string; group: string; delta: number; side: 'Dr' | 'Cr' }[] = [
+    { code: 'AC-PUR-REF', name: 'Refinery Bullion Recovery A/c', type: 'Expenses', group: 'Purchase Account', delta: taxable, side: 'Dr' },
+  ];
+  if (taxCalc.gstAmt > 0) {
+    accountPostings.push({ code: 'AC-ITC-GST', name: 'Input GST ITC Receivable', type: 'Assets', group: 'Tax Account', delta: taxCalc.gstAmt, side: 'Dr' });
+  }
+  if (cashPaid > 0) {
+    accountPostings.push({ code: 'AC-CASH-01', name: 'Cash Account (Main Drawer)', type: 'Assets', group: 'Cash Account', delta: -cashPaid, side: 'Dr' });
+  }
+  if (bankPaid > 0) {
+    accountPostings.push({ code: 'AC-BANK-01', name: 'HDFC Current Account (A/c 502000123456)', type: 'Assets', group: 'Bank Account', delta: -bankPaid, side: 'Dr' });
+  }
+  const refUnpaid = roundTo(grandTotal - (cashPaid + bankPaid), 2);
+  if (refUnpaid > 0.01) {
+    accountPostings.push({
+      code: 'AC-REF-ASSAY',
+      name: record.header.refinery_name,
+      type: 'Liabilities',
+      group: 'SUNDRY CREDITORS',
+      delta: refUnpaid,
+      side: 'Cr',
+    });
+  }
+
+  return {
+    recoveredBullionStock,
+    updatedStock,
+    dayBookEntry,
+    cashDelta: -cashPaid,
+    bankDelta: -bankPaid,
+    gstEntry,
+    debitEntries,
+    creditEntries,
+    accountPostings,
+  };
 }
 
 export function summarizeGstLedger(entries: GstTransactionEntry[]) {
@@ -866,7 +945,12 @@ export function buildPurchaseReturnEffects(
       remainingWt = roundTo(Math.max(0, remainingWt - deductNet), 3);
       const nextQty = Math.max(0, (stk.qty || 0) - deductQty);
       const nextNet = Math.max(0, roundTo((stk.net_wt || 0) - deductNet, 3));
-      const nextGross = Math.max(0, roundTo((stk.gross_wt || 0) - (ret.gross_wt || deductNet), 3));
+      const proportionalGross =
+        ret.gross_wt && (ret.net_wt || 0) > 0
+          ? roundTo((deductNet / ret.net_wt) * ret.gross_wt, 3)
+          : deductNet;
+      const deductGross = Math.min(stk.gross_wt || 0, proportionalGross);
+      const nextGross = Math.max(0, roundTo((stk.gross_wt || 0) - deductGross, 3));
       const nextFine = roundTo((nextNet * (stk.purity || 91.6)) / 100, 3);
       return {
         ...stk,
@@ -1058,6 +1142,7 @@ export function computeFinancialStatements(input: {
       .filter(
         (a) =>
           a.account_type === 'Assets' &&
+          !a.account_code.startsWith('AC-DEBT') &&
           !a.account_group.toLowerCase().includes('cash') &&
           !a.account_group.toLowerCase().includes('bank') &&
           !a.account_group.toLowerCase().includes('debtor') &&
@@ -1190,4 +1275,151 @@ export function computeFinancialStatements(input: {
       balanced: Math.abs(totalAssets - totalLiabilities) < 0.05,
     },
   };
+}
+
+export function buildCustomerReceiptEffects(input: {
+  customerCode: string;
+  customerName: string;
+  cashReceived?: number;
+  bankReceived?: number;
+  branchId?: string;
+  date?: string;
+  voucherNo?: string;
+  note?: string;
+}) {
+  const dt = input.date || new Date().toISOString().slice(0, 10);
+  const cash = roundTo(Math.max(0, input.cashReceived || 0), 2);
+  const bank = roundTo(Math.max(0, input.bankReceived || 0), 2);
+  const total = roundTo(cash + bank, 2);
+  const vNo = input.voucherNo || `REC-${Date.now().toString().slice(-5)}`;
+  const dayBookEntry: DayBookEntry = {
+    id: `db-rec-${Date.now()}`,
+    branch_id: input.branchId,
+    invoice_type: 'Customer Receipt',
+    invoice_no: vNo,
+    total_amt: total,
+    urd_amt: 0,
+    net_amt: total,
+    cash_received: cash,
+    cash_payment: 0,
+    bank_received: bank,
+    bank_payment: 0,
+    date: dt,
+    details: `Receipt from ${input.customerName}${input.note ? ` (${input.note})` : ''}`,
+    total_amt_without_disc: total,
+  };
+  const debitEntries: DebitLedgerEntry[] = [];
+  if (cash > 0) debitEntries.push({ date: dt, particulars: `To Cash Received (${input.customerName})`, r_no: vNo, rs: cash });
+  if (bank > 0) debitEntries.push({ date: dt, particulars: `To Bank/UPI Received (${input.customerName})`, r_no: vNo, rs: bank });
+  const creditEntries: CreditLedgerEntry[] = [
+    { date: dt, particulars: `By ${input.customerName} Payment Settled`, v_no: vNo, rs: total },
+  ];
+  const accountPostings: { code: string; name: string; type: string; group: string; delta: number; side: 'Dr' | 'Cr' }[] = [
+    { code: input.customerCode || `AC-DEBT-${input.customerName.slice(0, 6).toUpperCase()}`, name: input.customerName, type: 'Assets', group: 'SUNDRY DEBTORS', delta: -total, side: 'Dr' },
+  ];
+  if (cash > 0) accountPostings.push({ code: 'AC-CASH-01', name: 'Cash Account (Main Drawer)', type: 'Assets', group: 'Cash Account', delta: cash, side: 'Dr' });
+  if (bank > 0) accountPostings.push({ code: 'AC-BANK-01', name: 'HDFC Current Account (A/c 502000123456)', type: 'Assets', group: 'Bank Account', delta: bank, side: 'Dr' });
+  return { voucherNo: vNo, totalReceived: total, cashDelta: cash, bankDelta: bank, dayBookEntry, debitEntries, creditEntries, accountPostings };
+}
+
+export function buildVendorPaymentEffects(input: {
+  vendorCode: string;
+  vendorName: string;
+  cashPaid?: number;
+  bankPaid?: number;
+  branchId?: string;
+  date?: string;
+  voucherNo?: string;
+  note?: string;
+}) {
+  const dt = input.date || new Date().toISOString().slice(0, 10);
+  const cash = roundTo(Math.max(0, input.cashPaid || 0), 2);
+  const bank = roundTo(Math.max(0, input.bankPaid || 0), 2);
+  const total = roundTo(cash + bank, 2);
+  const vNo = input.voucherNo || `PAY-${Date.now().toString().slice(-5)}`;
+  const dayBookEntry: DayBookEntry = {
+    id: `db-pay-${Date.now()}`,
+    branch_id: input.branchId,
+    invoice_type: 'Vendor Payment',
+    invoice_no: vNo,
+    total_amt: total,
+    urd_amt: 0,
+    net_amt: total,
+    cash_received: 0,
+    cash_payment: cash,
+    bank_received: 0,
+    bank_payment: bank,
+    date: dt,
+    details: `Payment to ${input.vendorName}${input.note ? ` (${input.note})` : ''}`,
+    total_amt_without_disc: total,
+  };
+  const debitEntries: DebitLedgerEntry[] = [
+    { date: dt, particulars: `To ${input.vendorName} (Payable Settled)`, r_no: vNo, rs: total },
+  ];
+  const creditEntries: CreditLedgerEntry[] = [];
+  if (cash > 0) creditEntries.push({ date: dt, particulars: `By Cash Paid (${input.vendorName})`, v_no: vNo, rs: cash });
+  if (bank > 0) creditEntries.push({ date: dt, particulars: `By Bank Paid (${input.vendorName})`, v_no: vNo, rs: bank });
+  const accountPostings: { code: string; name: string; type: string; group: string; delta: number; side: 'Dr' | 'Cr' }[] = [
+    { code: input.vendorCode || `AC-SUPP-${input.vendorName.slice(0, 6).toUpperCase()}`, name: input.vendorName, type: 'Liabilities', group: 'Sundry Creditors', delta: -total, side: 'Cr' },
+  ];
+  if (cash > 0) accountPostings.push({ code: 'AC-CASH-01', name: 'Cash Account (Main Drawer)', type: 'Assets', group: 'Cash Account', delta: -cash, side: 'Dr' });
+  if (bank > 0) accountPostings.push({ code: 'AC-BANK-01', name: 'HDFC Current Account (A/c 502000123456)', type: 'Assets', group: 'Bank Account', delta: -bank, side: 'Dr' });
+  return { voucherNo: vNo, totalPaid: total, cashDelta: -cash, bankDelta: -bank, dayBookEntry, debitEntries, creditEntries, accountPostings };
+}
+
+export function buildSchemeInstallmentEffects(input: {
+  memberName: string;
+  memberNo: string;
+  schemeName: string;
+  amount: number;
+  lateFee?: number;
+  paymentMode: 'Cash' | 'UPI' | 'Bank' | 'Card';
+  branchId?: string;
+  date?: string;
+}) {
+  const dt = input.date || new Date().toISOString().slice(0, 10);
+  const total = roundTo(Math.max(0, (input.amount || 0) + (input.lateFee || 0)), 2);
+  const isCash = input.paymentMode === 'Cash';
+  const cashRec = isCash ? total : 0;
+  const bankRec = isCash ? 0 : total;
+  const vNo = `BHISHI-${input.memberNo.replace(/[^A-Z0-9]/gi, '')}-${Date.now().toString().slice(-4)}`;
+  const dayBookEntry: DayBookEntry = {
+    id: `db-bhishi-${Date.now()}`,
+    branch_id: input.branchId,
+    invoice_type: 'Gold Scheme Installment',
+    invoice_no: vNo,
+    total_amt: total,
+    urd_amt: 0,
+    net_amt: total,
+    cash_received: cashRec,
+    cash_payment: 0,
+    bank_received: bankRec,
+    bank_payment: 0,
+    date: dt,
+    details: `${input.memberName} (${input.memberNo}) • ${input.schemeName}`,
+    total_amt_without_disc: total,
+  };
+  const debitEntries: DebitLedgerEntry[] = [
+    {
+      date: dt,
+      particulars: `To ${isCash ? 'Cash' : input.paymentMode} Bhishi Installment (${input.memberName})`,
+      r_no: vNo,
+      rs: total,
+    },
+  ];
+  const creditEntries: CreditLedgerEntry[] = [
+    {
+      date: dt,
+      particulars: `By ${input.schemeName} Deposit (${input.memberNo})`,
+      v_no: vNo,
+      rs: total,
+    },
+  ];
+  const accountPostings: { code: string; name: string; type: string; group: string; delta: number; side: 'Dr' | 'Cr' }[] = [
+    { code: 'AC-LIAB-BHISHI', name: 'Swarna Nidhi Bhishi Scheme Deposits', type: 'Liabilities', group: 'Current Liabilities', delta: total, side: 'Cr' },
+    isCash
+      ? { code: 'AC-CASH-01', name: 'Cash Account (Main Drawer)', type: 'Assets', group: 'Cash Account', delta: total, side: 'Dr' }
+      : { code: 'AC-BANK-01', name: 'HDFC Current Account (A/c 502000123456)', type: 'Assets', group: 'Bank Account', delta: total, side: 'Dr' },
+  ];
+  return { voucherNo: vNo, totalCollected: total, cashDelta: cashRec, bankDelta: bankRec, dayBookEntry, debitEntries, creditEntries, accountPostings };
 }

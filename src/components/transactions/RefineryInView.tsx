@@ -61,6 +61,7 @@ export const RefineryInView: React.FC<RefineryInViewProps> = ({
     gst_not_required: false,
   });
 
+  const effectiveGold24k = goldRate > 0 ? goldRate : 11721;
   const [items, setItems] = useState<RefineryMaterialInItem[]>([
     {
       id: 'ri-1',
@@ -72,20 +73,20 @@ export const RefineryInView: React.FC<RefineryInViewProps> = ({
       net_wt: 78.5,
       purity: 88.0,
       fin_wt: 69.08,
-      rate: goldRate || 7650,
-      amount: roundTo(69.08 * (goldRate || 7650), 2),
+      rate: effectiveGold24k,
+      amount: roundTo(69.08 * effectiveGold24k, 2),
       refinery_loss: 0.45,
       refinery_profit: 0,
       making_on_qty: 950,
-      total_amt: roundTo(69.08 * (goldRate || 7650) + 950, 2),
+      total_amt: roundTo(69.08 * effectiveGold24k + 950, 2),
     },
   ]);
 
   const [cashPaid, setCashPaid] = useState(0);
   const [bankPaid, setBankPaid] = useState(0);
   const refineryItemOptions = useMemo(
-    () => buildGlobalItemOptions(stockItems, goldRate || 7650, { includeUrd: true }),
-    [stockItems, goldRate]
+    () => buildGlobalItemOptions(stockItems, effectiveGold24k, { includeUrd: true, gold24kRate: effectiveGold24k }),
+    [stockItems, effectiveGold24k]
   );
 
   const totGross = roundTo(items.reduce((s, it) => s + (it.gross_wt || 0), 0), 3);
@@ -157,17 +158,19 @@ export const RefineryInView: React.FC<RefineryInViewProps> = ({
     }
     const pulled: RefineryMaterialInItem[] = urdItems.map((u, idx) => {
       const fin = calculateFineWeight(u.net_wt, u.purity || 88);
-      const amt = roundTo(fin * (goldRate || 7650), 2);
+      const amt = roundTo(fin * effectiveGold24k, 2);
       return {
         id: `ri-urd-${u.id}`,
+        source_stock_id: u.id,
         no: idx + 1,
         trans_type: 'URD Stock Melt',
         item_name: u.item_name,
+        qty: u.qty || 1,
         gross_wt: u.gross_wt,
         net_wt: u.net_wt,
         purity: u.purity || 88,
         fin_wt: fin,
-        rate: goldRate || 7650,
+        rate: effectiveGold24k,
         amount: amt,
         refinery_loss: roundTo(u.net_wt * 0.005, 3),
         refinery_profit: 0,
@@ -176,6 +179,13 @@ export const RefineryInView: React.FC<RefineryInViewProps> = ({
       };
     });
     setItems(pulled);
+    setStatusMsg({
+      type: 'success',
+      text: `Pulled ${pulled.length} URD scrap item(s) for melting (${roundTo(
+        pulled.reduce((s, r) => s + r.fin_wt, 0),
+        3
+      ).toFixed(3)}g est. fine).`,
+    });
   };
 
   const handleSave = () => {
@@ -191,8 +201,19 @@ export const RefineryInView: React.FC<RefineryInViewProps> = ({
     onSaveRefinery(record);
     setStatusMsg({
       type: 'success',
-      text: `Refinery batch ${header.invoice_no} saved — ${recoveredFineWt.toFixed(3)}g 999 Pure Gold added to Stock & GST ITC posted!`,
+      text: `Refinery batch ${header.invoice_no} saved — ${recoveredFineWt.toFixed(3)}g 999 Pure Gold added to Stock, URD Scrap consumed & GST ITC posted!`,
     });
+    setCashPaid(0);
+    setBankPaid(0);
+    setItems([]);
+    const nextNumMatch = header.invoice_no.match(/(\d+)$/);
+    if (nextNumMatch) {
+      const nextN = String(parseInt(nextNumMatch[1], 10) + 1).padStart(nextNumMatch[1].length, '0');
+      setHeader((prev) => ({
+        ...prev,
+        invoice_no: prev.invoice_no.replace(/\d+$/, nextN),
+      }));
+    }
   };
 
   const cardCls = isDark
@@ -296,12 +317,12 @@ export const RefineryInView: React.FC<RefineryInViewProps> = ({
                   net_wt: 24.5,
                   purity: 90,
                   fin_wt: 22.05,
-                  rate: goldRate || 7650,
-                  amount: roundTo(22.05 * (goldRate || 7650), 2),
+                  rate: effectiveGold24k,
+                  amount: roundTo(22.05 * effectiveGold24k, 2),
                   refinery_loss: 0.2,
                   refinery_profit: 0,
                   making_on_qty: 400,
-                  total_amt: roundTo(22.05 * (goldRate || 7650) + 400, 2),
+                  total_amt: roundTo(22.05 * effectiveGold24k + 400, 2),
                 },
               ])
             }
@@ -387,15 +408,6 @@ export const RefineryInView: React.FC<RefineryInViewProps> = ({
                   <td className="p-1.5">
                     <input
                       type="number"
-                      min={1}
-                      value={it.qty || 1}
-                      onChange={(e) => updateItem(idx, 'qty', Math.max(1, parseInt(e.target.value, 10) || 1))}
-                      className={`w-full px-1 py-1 border rounded text-center text-xs font-bold ${inputCls}`}
-                    />
-                  </td>
-                  <td className="p-1.5">
-                    <input
-                      type="number"
                       step={0.001}
                       value={it.net_wt}
                       onChange={(e) => updateItem(idx, 'net_wt', parseFloat(e.target.value) || 0)}
@@ -412,15 +424,6 @@ export const RefineryInView: React.FC<RefineryInViewProps> = ({
                     />
                   </td>
                   <td className="p-1.5 text-right font-bold text-amber-500">{formatWeight(it.fin_wt)}</td>
-                  <td className="p-1.5">
-                    <input
-                      type="number"
-                      min={1}
-                      value={it.qty || 1}
-                      onChange={(e) => updateItem(idx, 'qty', Math.max(1, parseInt(e.target.value, 10) || 1))}
-                      className={`w-full px-1 py-1 border rounded text-center text-xs font-bold ${inputCls}`}
-                    />
-                  </td>
                   <td className="p-1.5">
                     <input
                       type="number"

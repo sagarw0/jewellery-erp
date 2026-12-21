@@ -443,6 +443,7 @@ export interface KaragirAssignment {
 
 export interface NewOrderBookingRecord {
   id: string;
+  tenant_id?: string;
   order_no: string;
   branch_id?: string;
   header: NewOrderHeader;
@@ -482,6 +483,7 @@ export interface RefineryHeader {
 
 export interface RefineryMaterialInItem {
   id: string;
+  source_stock_id?: string;
   no: number;                   // "No"
   trans_type: string;           // "TransType"
   item_name: string;            // "Itemname"
@@ -1035,6 +1037,7 @@ export interface SalesLineItem {
   rate: number;
   making_per_gm: number;
   making_amt: number;
+  stone_amt?: number;
   hallmark_charges: number;
   total_amt: number;
   huid?: string;

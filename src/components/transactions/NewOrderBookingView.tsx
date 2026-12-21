@@ -36,6 +36,7 @@ import {
   formatCurrency,
   formatWeight,
   isInterStateSupply,
+  resolveMetalRate,
   roundTo,
 } from '../../utils/calculations';
 import {
@@ -66,6 +67,8 @@ export interface NewOrderBookingViewProps {
   onConvertOrderToSale?: (order: NewOrderBookingRecord) => void;
   onClose: () => void;
   goldRate: number;
+  gold24kRate?: number;
+  silverRate?: number;
   branches?: BranchInfo[];
   activeBranchId?: string;
   tenantId?: string;
@@ -103,6 +106,8 @@ export const NewOrderBookingView: React.FC<NewOrderBookingViewProps> = ({
   onReceiveFinishedOrder,
   onConvertOrderToSale,
   goldRate,
+  gold24kRate = 0,
+  silverRate = 135.5,
   branches = [],
   activeBranchId,
   tenantId,
@@ -116,10 +121,13 @@ export const NewOrderBookingView: React.FC<NewOrderBookingViewProps> = ({
       : branches[0]?.id
         ? String(branches[0].id)
         : 'mumbai';
-  const base22kRate = goldRate > 0 ? (goldRate > 11200 ? Math.round(goldRate * 0.916) : goldRate) : 10736;
+  const base22kRate = goldRate > 0 ? goldRate : 10736;
 
   const customerSearchOptions = useMemo(() => buildCustomerOptions(customers), [customers]);
-  const itemSearchOptions = useMemo(() => buildGlobalItemOptions(stockItems, base22kRate), [stockItems, base22kRate]);
+  const itemSearchOptions = useMemo(
+    () => buildGlobalItemOptions(stockItems, base22kRate, { gold24kRate, silverRate }),
+    [stockItems, base22kRate, gold24kRate, silverRate]
+  );
   const [customerSearchText, setCustomerSearchText] = useState(
     preselectedCustomer ? `${preselectedCustomer.customer_name} (${preselectedCustomer.phone})` : ''
   );
@@ -181,12 +189,17 @@ export const NewOrderBookingView: React.FC<NewOrderBookingViewProps> = ({
     [presetLabel]
   );
 
-  const activeRatePerGm = useMemo(() => {
-    if (activePreset.category === 'Silver') return 138;
-    if (activePreset.purity >= 99) return Math.round(base22kRate / 0.916);
-    if (activePreset.purity === 75) return Math.round(base22kRate * 0.82);
-    return base22kRate;
-  }, [activePreset, base22kRate]);
+  const activeRatePerGm = useMemo(
+    () =>
+      resolveMetalRate(
+        base22kRate,
+        gold24kRate,
+        silverRate,
+        activePreset.purity,
+        `${activePreset.category} ${activePreset.label}`
+      ),
+    [activePreset, base22kRate, gold24kRate, silverRate]
+  );
 
   const isInterState = useMemo(
     () => isInterStateSupply(supplyState, SHOWROOM_STATE),
@@ -280,6 +293,7 @@ export const NewOrderBookingView: React.FC<NewOrderBookingViewProps> = ({
 
     const order: NewOrderBookingRecord = {
       id: `ord-${Date.now()}`,
+      tenant_id: effectiveTenantId,
       order_no: allocatedOrder.formattedNo,
       branch_id: effectiveBranchId,
       header: {
@@ -512,7 +526,14 @@ export const NewOrderBookingView: React.FC<NewOrderBookingViewProps> = ({
             net_wt: netReceived,
             mkg_amt: receivedData.making_charges_paid || it.mkg_amt,
             item_amt: roundTo(
-              netReceived * activeRatePerGm +
+              netReceived *
+                resolveMetalRate(
+                  base22kRate,
+                  gold24kRate,
+                  silverRate,
+                  it.purity || 91.6,
+                  `${target.header.n5 || ''} ${it.item_name}`
+                ) +
                 (receivedData.making_charges_paid || it.mkg_amt) +
                 (it.stone_amt || 0) +
                 (it.hallm_charges || 45),

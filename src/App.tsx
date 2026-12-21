@@ -119,9 +119,12 @@ import {
   buildRefineryAccountingEffects,
   buildSalesReturnEffects,
   buildPurchaseReturnEffects,
+  buildCustomerReceiptEffects,
+  buildVendorPaymentEffects,
+  buildSchemeInstallmentEffects,
   inferMetalCategory,
 } from './utils/accountingEngine';
-import { roundTo } from './utils/calculations';
+import { resolveMetalRate, roundTo } from './utils/calculations';
 import { ItemCreationView } from './components/masters/ItemCreationView';
 import { BarcodeView } from './components/masters/BarcodeView';
 import { NewOrderBookingView } from './components/transactions/NewOrderBookingView';
@@ -1506,10 +1509,17 @@ export function App() {
           net_wt: payload.received_net_wt,
           mkg_amt: payload.making_charges_claimed || it.mkg_amt,
           item_amt: roundTo(
-            payload.received_net_wt * gold22kRate +
-            (payload.making_charges_claimed || it.mkg_amt) +
-            (it.stone_amt || 0) +
-            (it.hallm_charges || 45),
+            payload.received_net_wt *
+              resolveMetalRate(
+                gold22kRate,
+                gold24kRate,
+                silverRate,
+                it.purity || 91.6,
+                `${target.header.n5 || ''} ${it.item_name}`
+              ) +
+              (payload.making_charges_claimed || it.mkg_amt) +
+              (it.stone_amt || 0) +
+              (it.hallm_charges || 45),
             2
           ),
         }
@@ -1540,6 +1550,7 @@ export function App() {
   const handleSaveOrder = (order: NewOrderBookingRecord) => {
     const taggedOrder: NewOrderBookingRecord = {
       ...order,
+      tenant_id: order.tenant_id || activeTenant.id,
       branch_id: order.branch_id || activeWriteBranchId,
     };
     const isNewOrder = !orders.some((o) => o.id === taggedOrder.id);
@@ -1569,8 +1580,24 @@ export function App() {
       if (effects.creditEntries.length > 0) {
         setCreditEntries((prev) => [...effects.creditEntries, ...prev]);
       }
+      if (effects.accountPostings.length > 0) {
+        setAccounts((prev) => {
+          let next = prev;
+          effects.accountPostings.forEach((p) => {
+            next = upsertAccountBalance(next, {
+              code: p.code,
+              name: p.name,
+              type: p.type,
+              group: p.group,
+              delta: p.delta,
+              defaultSide: p.side,
+            });
+          });
+          return next;
+        });
+      }
 
-      // Ensure customer exists in Master & Debtors
+      // Ensure customer exists in Master without double-charging unbilled order balance onto Debtors
       const existingCust = customers.find(
         (c) =>
           c.customer_name.toLowerCase() === order.header.customer_n.trim().toLowerCase() ||
@@ -1579,12 +1606,13 @@ export function App() {
       if (!existingCust && order.header.customer_n.trim()) {
         const newCust: CustomerRecord = {
           id: `cust-${Date.now()}`,
+          tenant_id: activeTenant.id,
           customer_code: `CUST-${String(customers.length + 101).padStart(3, '0')}`,
           customer_name: order.header.customer_n.trim(),
           phone: order.header.ph_no || '',
           city: (order.header.state || 'Mumbai').split(' ')[0],
           state: order.header.state || 'Maharashtra (27)',
-          opening_balance: order.payment.balance_amount || 0,
+          opening_balance: 0,
           balance_type: 'Dr',
           pending_wt: 0,
           status: 'Active',
@@ -1603,25 +1631,34 @@ export function App() {
   ) => {
     if (addToStock && order.items.length > 0) {
       const primary = order.items[0];
+      const cat = inferMetalCategory(primary.item_name, order.header.n5);
+      const effPurity = primary.purity || (cat === 'Silver' ? 99.9 : 91.6);
+      const unitRate = resolveMetalRate(
+        gold22kRate,
+        gold24kRate,
+        silverRate,
+        effPurity,
+        `${cat} ${primary.item_name}`
+      );
       const tagNo = `ORD-${order.order_no.slice(-4)}`;
-      const finWt = roundTo((primary.net_wt * (primary.purity || 91.6)) / 100, 3);
-      const val = roundTo(primary.net_wt * gold22kRate + (primary.mkg_amt || 0), 2);
+      const finWt = roundTo((primary.net_wt * effPurity) / 100, 3);
+      const val = roundTo(primary.net_wt * unitRate + (primary.mkg_amt || 0) + (primary.stone_amt || 0), 2);
       const finishedStock: StockItem = {
         id: `stk-ord-${order.id}`,
         branch_id: order.branch_id || activeWriteBranchId,
         item_name: primary.item_name,
-        category: inferMetalCategory(primary.item_name, order.header.n5),
+        category: cat,
         qty: primary.qty || 1,
         gross_wt: primary.gross_wt,
         net_wt: primary.net_wt,
-        purity: primary.purity || 91.6,
+        purity: effPurity,
         fine_wt: finWt,
-        rate_per_gm: gold22kRate,
+        rate_per_gm: unitRate,
         total_value: val,
         is_urd: false,
         is_loose: false,
         tag_no: tagNo,
-        huid: 'BIS916',
+        huid: cat === 'Silver' ? 'BIS925' : effPurity <= 76 ? 'BIS750' : 'BIS916',
       };
       setStockItems((prev) => {
         const filtered = prev.filter((s) => s.id !== finishedStock.id);
@@ -1831,25 +1868,41 @@ export function App() {
       });
     }
 
-    // Update or insert linked customer receivable if credit due remains
-    if (sale.net_due > 0 && sale.customer_name && sale.customer_name !== 'Walk-in Customer') {
-      const settledOnInvoice = roundTo(
-        sale.cash_received + sale.bank_received + sale.urd_amount + sale.order_advance_adjusted,
+    // Keep Debtors & Customer Master synchronized across ALL non-walk-in sales (Credit, Paid, or URD Overpayment)
+    if (taggedSale.customer_name && taggedSale.customer_name !== 'Walk-in Customer') {
+      const rawSettled = roundTo(
+        taggedSale.cash_received +
+          taggedSale.bank_received +
+          taggedSale.urd_amount +
+          taggedSale.order_advance_adjusted,
         2
       );
+      const excessCredit = roundTo(Math.max(0, rawSettled - taggedSale.total_bill), 2);
+      const appliedTowardBill = roundTo(Math.min(rawSettled, taggedSale.total_bill), 2);
+      const targetName = taggedSale.customer_name.trim().toLowerCase();
+      const targetCode = taggedSale.customer_code;
+
+      let updatedBalanceAfterSale = roundTo(Math.max(0, taggedSale.net_due - excessCredit), 2);
       setDebtors((prev) => {
-        const exists = prev.some(
-          (d) => d.customer_name.toLowerCase() === sale.customer_name.trim().toLowerCase()
+        const idx = prev.findIndex(
+          (d) =>
+            (targetCode && d.code === targetCode) ||
+            d.customer_name.trim().toLowerCase() === targetName
         );
-        if (exists) {
-          return prev.map((d) =>
-            d.customer_name.toLowerCase() === sale.customer_name.trim().toLowerCase()
+        if (idx >= 0) {
+          const cur = prev[idx];
+          updatedBalanceAfterSale = Math.max(
+            0,
+            roundTo((cur.balance || 0) + (taggedSale.net_due || 0) - excessCredit, 2)
+          );
+          return prev.map((d, i) =>
+            i === idx
               ? {
-                ...d,
-                tot_amt_inc_opening: roundTo(d.tot_amt_inc_opening + sale.total_bill, 2),
-                received_amt: roundTo(d.received_amt + settledOnInvoice, 2),
-                balance: roundTo(d.balance + sale.net_due, 2),
-              }
+                  ...d,
+                  tot_amt_inc_opening: roundTo((d.tot_amt_inc_opening || 0) + taggedSale.total_bill, 2),
+                  received_amt: roundTo((d.received_amt || 0) + appliedTowardBill + excessCredit, 2),
+                  balance: updatedBalanceAfterSale,
+                }
               : d
           );
         }
@@ -1857,24 +1910,49 @@ export function App() {
           ...prev,
           {
             sr_no: prev.length + 1,
-            code: sale.customer_code || `CUST-${prev.length + 1}`,
-            customer_name: sale.customer_name.trim(),
+            code: targetCode || `CUST-${prev.length + 1}`,
+            customer_name: taggedSale.customer_name.trim(),
             opening_bal: 0,
-            tot_amt_inc_opening: roundTo(sale.total_bill, 2),
-            received_amt: settledOnInvoice,
-            balance: roundTo(sale.net_due, 2),
+            tot_amt_inc_opening: roundTo(taggedSale.total_bill, 2),
+            received_amt: roundTo(appliedTowardBill + excessCredit, 2),
+            balance: updatedBalanceAfterSale,
             pending_wt: 0,
-            phone: sale.customer_phone || '',
+            phone: taggedSale.customer_phone || '',
             branch_id: taggedSale.branch_id,
           },
         ];
       });
+
+      setCustomers((prev) =>
+        prev.map((c) => {
+          if (
+            !(
+              (targetCode && c.customer_code === targetCode) ||
+              c.customer_name.trim().toLowerCase() === targetName
+            )
+          ) {
+            return c;
+          }
+          const nextCustBal = Math.max(
+            0,
+            roundTo((c.opening_balance || 0) + (taggedSale.net_due || 0) - excessCredit, 2)
+          );
+          const nextCust = { ...c, opening_balance: nextCustBal };
+          cloudService.saveCustomer(nextCust);
+          return nextCust;
+        })
+      );
     }
 
     // Mark linked customer order as Delivered
-    if (sale.linked_order_id) {
+    if (taggedSale.linked_order_id) {
       setOrders((prev) =>
-        prev.map((o) => (o.id === sale.linked_order_id ? { ...o, status: 'Delivered' } : o))
+        prev.map((o) => {
+          if (o.id !== taggedSale.linked_order_id) return o;
+          const nextOrd = { ...o, status: 'Delivered' as const };
+          cloudService.saveOrder(nextOrd);
+          return nextOrd;
+        })
       );
     }
   };
@@ -1913,12 +1991,28 @@ export function App() {
       taggedRet.refund_mode === 'Ledger Adjustment' &&
       taggedRet.party_name
     ) {
+      const retName = taggedRet.party_name.trim().toLowerCase();
       setDebtors((prev) =>
         prev.map((d) =>
-          d.customer_name.toLowerCase() === taggedRet.party_name.trim().toLowerCase()
-            ? { ...d, balance: Math.max(0, roundTo(d.balance - taggedRet.total_amount, 2)) }
+          d.customer_name.trim().toLowerCase() === retName
+            ? {
+                ...d,
+                received_amt: roundTo((d.received_amt || 0) + taggedRet.total_amount, 2),
+                balance: Math.max(0, roundTo(d.balance - taggedRet.total_amount, 2)),
+              }
             : d
         )
+      );
+      setCustomers((prev) =>
+        prev.map((c) => {
+          if (c.customer_name.trim().toLowerCase() !== retName) return c;
+          const updatedC = {
+            ...c,
+            opening_balance: Math.max(0, roundTo((c.opening_balance || 0) - taggedRet.total_amount, 2)),
+          };
+          cloudService.saveCustomer(updatedC);
+          return updatedC;
+        })
       );
     } else if (
       taggedRet.return_type === 'Purchase Return' &&
@@ -1937,13 +2031,16 @@ export function App() {
       branch_id: record.branch_id || activeWriteBranchId,
     };
     setRefineries((prev) => [taggedRecord, ...prev]);
-    const effects = buildRefineryAccountingEffects(taggedRecord, gold24kRate);
-    if (effects.recoveredBullionStock) {
-      setStockItems((prev) => [effects.recoveredBullionStock!, ...prev]);
-      cloudService.saveStockItem(effects.recoveredBullionStock);
-    }
+    const effects = buildRefineryAccountingEffects(taggedRecord, gold24kRate, stockItems);
+    setStockItems(effects.updatedStock);
+    cloudService.saveStockItem(effects.recoveredBullionStock);
     if (effects.dayBookEntry) {
       setDaybook((prev) => [effects.dayBookEntry!, ...prev]);
+      setDaybookSummary((prev) => ({
+        ...prev,
+        total_cash_closing: roundTo(prev.total_cash_closing + effects.cashDelta, 2),
+        bank_closing: roundTo(prev.bank_closing + effects.bankDelta, 2),
+      }));
     }
     if (effects.gstEntry) {
       setGstLedger((prev) => [effects.gstEntry!, ...prev]);
@@ -1954,6 +2051,171 @@ export function App() {
     if (effects.creditEntries.length > 0) {
       setCreditEntries((prev) => [...effects.creditEntries, ...prev]);
     }
+    if (effects.accountPostings.length > 0) {
+      setAccounts((prev) => {
+        let next = prev;
+        effects.accountPostings.forEach((p) => {
+          next = upsertAccountBalance(next, {
+            code: p.code,
+            name: p.name,
+            type: p.type,
+            group: p.group,
+            delta: p.delta,
+            defaultSide: p.side,
+          });
+        });
+        return next;
+      });
+    }
+  };
+
+  const handleRecordDebtorReceipt = (payload: {
+    customerCode: string;
+    customerName: string;
+    cashReceived: number;
+    bankReceived: number;
+    branchId?: string;
+    note?: string;
+  }) => {
+    const fx = buildCustomerReceiptEffects({
+      ...payload,
+      branchId: payload.branchId || activeWriteBranchId,
+    });
+    if (fx.totalReceived <= 0) return;
+    setDaybook((prev) => [fx.dayBookEntry, ...prev]);
+    setDaybookSummary((prev) => ({
+      ...prev,
+      total_cash_closing: roundTo(prev.total_cash_closing + fx.cashDelta, 2),
+      bank_closing: roundTo(prev.bank_closing + fx.bankDelta, 2),
+    }));
+    setDebitEntries((prev) => [...fx.debitEntries, ...prev]);
+    setCreditEntries((prev) => [...fx.creditEntries, ...prev]);
+    setAccounts((prev) => {
+      let next = prev;
+      fx.accountPostings.forEach((p) => {
+        next = upsertAccountBalance(next, {
+          code: p.code,
+          name: p.name,
+          type: p.type,
+          group: p.group,
+          delta: p.delta,
+          defaultSide: p.side,
+        });
+      });
+      return next;
+    });
+    const normName = payload.customerName.trim().toLowerCase();
+    setDebtors((prev) =>
+      prev.map((d) =>
+        d.code === payload.customerCode || d.customer_name.trim().toLowerCase() === normName
+          ? {
+              ...d,
+              received_amt: roundTo((d.received_amt || 0) + fx.totalReceived, 2),
+              balance: Math.max(0, roundTo((d.balance || 0) - fx.totalReceived, 2)),
+            }
+          : d
+      )
+    );
+    setCustomers((prev) =>
+      prev.map((c) => {
+        if (c.customer_code !== payload.customerCode && c.customer_name.trim().toLowerCase() !== normName) {
+          return c;
+        }
+        const updatedC = {
+          ...c,
+          opening_balance: Math.max(0, roundTo((c.opening_balance || 0) - fx.totalReceived, 2)),
+        };
+        cloudService.saveCustomer(updatedC);
+        return updatedC;
+      })
+    );
+  };
+
+  const handleRecordVendorPayment = (payload: {
+    vendorCode: string;
+    vendorName: string;
+    cashPaid: number;
+    bankPaid: number;
+    goldFinePaidGm?: number;
+    silverFinePaidGm?: number;
+    branchId?: string;
+    note?: string;
+  }) => {
+    const fx = buildVendorPaymentEffects({
+      ...payload,
+      branchId: payload.branchId || activeWriteBranchId,
+    });
+    if (fx.totalPaid > 0) {
+      setDaybook((prev) => [fx.dayBookEntry, ...prev]);
+      setDaybookSummary((prev) => ({
+        ...prev,
+        total_cash_closing: roundTo(prev.total_cash_closing + fx.cashDelta, 2),
+        bank_closing: roundTo(prev.bank_closing + fx.bankDelta, 2),
+      }));
+      setDebitEntries((prev) => [...fx.debitEntries, ...prev]);
+      setCreditEntries((prev) => [...fx.creditEntries, ...prev]);
+      setAccounts((prev) => {
+        let next = prev;
+        fx.accountPostings.forEach((p) => {
+          next = upsertAccountBalance(next, {
+            code: p.code,
+            name: p.name,
+            type: p.type,
+            group: p.group,
+            delta: p.delta,
+            defaultSide: p.side,
+          });
+        });
+        return next;
+      });
+    }
+    const gPaid = roundTo(Math.max(0, payload.goldFinePaidGm || 0), 3);
+    const sPaid = roundTo(Math.max(0, payload.silverFinePaidGm || 0), 3);
+    setVendors((prev) =>
+      applyVendorBalanceDelta(
+        prev,
+        payload.vendorName,
+        -fx.totalPaid,
+        gPaid > 0 || sPaid > 0 ? { goldFineGm: -gPaid, silverFineGm: -sPaid } : undefined
+      )
+    );
+  };
+
+  const handleRecordSchemeInstallment = (payload: {
+    memberName: string;
+    memberNo: string;
+    schemeName: string;
+    amount: number;
+    lateFee: number;
+    paymentMode: 'Cash' | 'UPI' | 'Bank' | 'Card';
+  }) => {
+    const fx = buildSchemeInstallmentEffects({
+      ...payload,
+      branchId: activeWriteBranchId,
+    });
+    if (fx.totalCollected <= 0) return;
+    setDaybook((prev) => [fx.dayBookEntry, ...prev]);
+    setDaybookSummary((prev) => ({
+      ...prev,
+      total_cash_closing: roundTo(prev.total_cash_closing + fx.cashDelta, 2),
+      bank_closing: roundTo(prev.bank_closing + fx.bankDelta, 2),
+    }));
+    setDebitEntries((prev) => [...fx.debitEntries, ...prev]);
+    setCreditEntries((prev) => [...fx.creditEntries, ...prev]);
+    setAccounts((prev) => {
+      let next = prev;
+      fx.accountPostings.forEach((p) => {
+        next = upsertAccountBalance(next, {
+          code: p.code,
+          name: p.name,
+          type: p.type,
+          group: p.group,
+          delta: p.delta,
+          defaultSide: p.side,
+        });
+      });
+      return next;
+    });
   };
 
   const handleAddItemToStock = (item: StockItem) => {
@@ -2816,6 +3078,8 @@ export function App() {
                   onDeleteOrder={handleDeleteOrder}
                   onClose={() => setTransSubView(null)}
                   goldRate={gold22kRate}
+                  gold24kRate={gold24kRate}
+                  silverRate={silverRate}
                   karagirs={karagirs}
                   onSaveKaragir={handleSaveKaragir}
                   vendors={vendors}
@@ -2964,6 +3228,8 @@ export function App() {
                 debitEntries={debitEntries}
                 creditEntries={creditEntries}
                 onSaveReturn={handleSaveReturn}
+                onRecordDebtorReceipt={handleRecordDebtorReceipt}
+                onRecordVendorPayment={handleRecordVendorPayment}
                 initialBookType={bookDisplayFilter?.bookType as any}
                 branchFilterIds={bookDisplayFilter?.branchIds}
                 branchFilterLabel={bookDisplayFilter?.branchLabel}
@@ -3108,6 +3374,7 @@ export function App() {
             customers={customers}
             goldRate={gold22kRate}
             currentUserName={currentUser?.name || 'Owner'}
+            onInstallmentCollected={handleRecordSchemeInstallment}
           />
         )}
 

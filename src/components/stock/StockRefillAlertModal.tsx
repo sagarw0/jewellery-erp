@@ -41,8 +41,8 @@ export const StockRefillAlertModal: React.FC<StockRefillAlertModalProps> = ({
   onUpdateRefillItem,
   onOpenDetailedManager,
   currentUser,
-  gold24kRate = 7650,
-  gold22kRate = 7250,
+  gold24kRate = 11721,
+  gold22kRate = 10736,
 }) => {
   const { isDark, computedTokens } = useTheme();
   const [copiedId, setCopiedId] = useState<string | null>(null);

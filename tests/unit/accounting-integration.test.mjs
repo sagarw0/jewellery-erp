@@ -121,6 +121,13 @@ try {
     platform: 'node',
     format: 'esm',
   });
+  await esbuild.build({
+    entryPoints: [path.join(rootDir, 'src/utils/autocompleteHelpers.ts')],
+    outfile: path.join(outDir, 'autocompleteHelpers.mjs'),
+    bundle: true,
+    platform: 'node',
+    format: 'esm',
+  });
 
   const engine = await import(pathToFileURL(path.join(outDir, 'accountingEngine.mjs')).href);
   const links = await import(pathToFileURL(path.join(outDir, 'partnerLinks.mjs')).href);
@@ -138,6 +145,7 @@ try {
   const seqEng = await import(pathToFileURL(path.join(outDir, 'sequenceEngine.mjs')).href);
   const calcEng = await import(pathToFileURL(path.join(outDir, 'calculations.mjs')).href);
   const chatEng = await import(pathToFileURL(path.join(outDir, 'partnerChatEngine.mjs')).href);
+  const autoEng = await import(pathToFileURL(path.join(outDir, 'autocompleteHelpers.mjs')).href);
 
   console.log('1. Testing Intra-State Purchase -> Loose Stock + Input GST ITC + Vendor Balance:');
   const purRecord = {
@@ -1647,6 +1655,257 @@ try {
   assert.equal(mmtcAfterClear[0].opening_balance_cash, 643533.6);
   assert.equal(mmtcAfterClear[0].opening_balance_gold_fine_gm, 80.176);
   console.log('  ✓ Opening Stock auto-calc/loss, partial barcode lot deduction, All India Bullion Copilot, 5g+3g+2g Split, Prev Bal Settlement (Cash+Metal) & >50L 1% TDS verified\n');
+
+  console.log('20. Testing End-to-End Flow Bug Fixes (Rate Resolution, Order Advance->Sale Settlement, URD Overpay Dr===Cr, Refinery URD Melt Consumption, Multi-Lot Return, Debtor Receipt, Vendor Pay, Bhishi Accounting):');
+  // 20a. Dynamic resolveMetalRate (Silver, 18K, 22K, 24K) & Autocomplete Silver Rate (no hardcoded 92)
+  assert.equal(calcEng.resolveMetalRate(10736, 11721, 135.5, 99.9, 'Silver Payal'), 135.5);
+  assert.equal(calcEng.resolveMetalRate(10736, 11721, 135.5, 99.9, 'Bullion 24K Bar'), 11721);
+  assert.equal(calcEng.resolveMetalRate(10736, 11721, 135.5, 75.0, '18K Diamond Ring'), Math.round(10736 * (75 / 91.6)));
+  assert.equal(calcEng.resolveMetalRate(11500, 12554, 145, 91.6, 'Gold Necklace'), 11500, '22K rate > 11200 must never be misclassified as 24K');
+  const itemOpts = autoEng.buildGlobalItemOptions([], 11500, { silverRate: 148, gold24kRate: 12554 });
+  const silverPresetOpt = itemOpts.find((o) => o.data.category === 'Silver');
+  assert.ok(silverPresetOpt && silverPresetOpt.data.ratePerGm === 137.04, `925 Sterling Silver preset must compute 92.5% of ₹148/g (₹137.04), got ${silverPresetOpt?.data.ratePerGm}`);
+
+  // 20b. Custom Order Advance (Cash + Bank) -> COA AC-ADV-01 -> Convert Order to Sale (AC-ADV-01 clears)
+  const customOrd = {
+    id: 'ord-flow-20',
+    tenant_id: 'ten-akshay',
+    order_no: 'ORD-26-020',
+    branch_id: 'mumbai',
+    header: {
+      customer_n: 'Riya Deshmukh',
+      address: 'Dadar',
+      ph_no: '9820554433',
+      remark: '18K Diamond Ring Order',
+      area: '',
+      aadhar_no: '',
+      pan_card: '',
+      bill_type: 'Order',
+      n5: 'Diamond',
+      bill_date: '2026-12-20',
+      delivery_date: '2026-12-30',
+      manual_no: '',
+      state: 'Maharashtra (27)',
+      salesman: 'Owner',
+      gst_not_required: false,
+      close_order: false,
+    },
+    items: [
+      {
+        id: 'oi-20',
+        trans_type: 'Custom Order',
+        item_name: '18K Solitaire Ring',
+        qty: 1,
+        gross_wt: 5.2,
+        black_beats: 0,
+        stone_wt: 0.4,
+        stone_amt: 25000,
+        net_wt: 4.8,
+        purity: 75.0,
+        mkg_per_gm: 600,
+        mkg_amt: 2880,
+        hallm_charges: 45,
+        making_pct: 0,
+        item_amt: 70085,
+      },
+    ],
+    payment: {
+      left_payment_type: 'Cash',
+      left_amount: 20000,
+      cash_received: 12000,
+      bank_amt: 8000,
+      total_amount: 72188,
+      discount: 0,
+      balance_due: 52188,
+      gst_pct: 1.5,
+      hgst_pct: 1.5,
+      mgst_pct: 0,
+      gst_amt: 1051.28,
+      hgst_amt: 1051.28,
+      mgst_amt: 0,
+      advance_amt: 20000,
+      other_amt: 0,
+      amount: 70085,
+      bill_discount: 0,
+      purchase_amt: 0,
+      balance_amount: 52188,
+    },
+    status: 'Ready',
+    created_at: '2026-12-20T10:00:00Z',
+  };
+  const ordAdvFx = engine.buildOrderAdvanceEffects(customOrd);
+  assert.equal(ordAdvFx.cashDelta, 12000);
+  assert.equal(ordAdvFx.bankDelta, 8000);
+  const ordAdvCr = ordAdvFx.accountPostings.find((p) => p.code === 'AC-ADV-01');
+  assert.ok(ordAdvCr && ordAdvCr.side === 'Cr' && ordAdvCr.delta === 20000, 'Order advance must credit AC-ADV-01 Customer Order Advances');
+  const ordDrSum = ordAdvFx.accountPostings.filter((p) => p.side === 'Dr').reduce((s, p) => s + p.delta, 0);
+  const ordCrSum = ordAdvFx.accountPostings.filter((p) => p.side === 'Cr').reduce((s, p) => s + p.delta, 0);
+  assert.equal(ordDrSum, ordCrSum, 'Order Advance Dr must equal Cr');
+
+  // 20c. Overpayment / High URD Sale must stay balanced (Dr === Cr via excessCredit)
+  const overUrdSale = {
+    ...complexSale,
+    id: 'sale-overurd-20',
+    invoice_no: 'INV-26-820',
+    subtotal: 50000,
+    discount: 0,
+    taxable_amount: 50000,
+    cgst_amt: 750,
+    sgst_amt: 750,
+    igst_amt: 0,
+    gst_amt: 1500,
+    total_bill: 51500,
+    urd_amount: 60000,
+    order_advance_adjusted: 0,
+    cash_received: 0,
+    bank_received: 0,
+    net_due: 0,
+  };
+  const overUrdFx = engine.buildSaleAccountingEffects(overUrdSale, [], []);
+  const overDr = Number(overUrdFx.accountPostings.filter((p) => p.side === 'Dr').reduce((s, p) => s + p.delta, 0).toFixed(2));
+  const overCr = Number(overUrdFx.accountPostings.filter((p) => p.side === 'Cr').reduce((s, p) => s + p.delta, 0).toFixed(2));
+  assert.equal(overDr, overCr, `High URD sale overpayment must keep Dr (${overDr}) === Cr (${overCr})`);
+  assert.ok(overUrdFx.updatedStock.some((s) => s.is_urd && s.total_value === 60000), 'High URD must add URD stock lot');
+
+  // 20d. Refinery Melt consumes source URD stock lot, adds 999 Bar, & emits Cash/Bank deltas
+  const urdStockLot = overUrdFx.updatedStock.find((s) => s.is_urd);
+  const refineryBatch = {
+    id: 'ref-20',
+    branch_id: 'mumbai',
+    header: {
+      refinery_name: 'Kundan Refinery',
+      invoice_date: '2026-12-20',
+      invoice_no: 'REF-20',
+      state: 'Maharashtra (27)',
+      gst_not_required: true,
+    },
+    items: [
+      {
+        id: `ri-urd-${urdStockLot.id}`,
+        source_stock_id: urdStockLot.id,
+        no: 1,
+        trans_type: 'URD Stock Melt',
+        item_name: urdStockLot.item_name,
+        qty: 1,
+        gross_wt: urdStockLot.gross_wt,
+        net_wt: urdStockLot.net_wt,
+        purity: 88,
+        fin_wt: Number((urdStockLot.net_wt * 0.88).toFixed(3)),
+        rate: 11721,
+        amount: 60000,
+        refinery_loss: 0.05,
+        refinery_profit: 0,
+        making_on_qty: 500,
+        total_amt: 60500,
+      },
+    ],
+    weight_summary: {
+      balance_wgt_grswt: urdStockLot.gross_wt,
+      net_wgt: urdStockLot.net_wt,
+      fin_wgt: Number((urdStockLot.net_wt * 0.88 - 0.05).toFixed(3)),
+    },
+    calculation: {
+      against_refout_bill_no: 'REF-20',
+      by_cash: 500,
+      by_cheque: 1000,
+      purchase_amt: 60500,
+      bill_amount: 60500,
+      paid_amount: 1500,
+      net_balance: 59000,
+    },
+    created_at: '2026-12-20T11:00:00Z',
+  };
+  const refFx = engine.buildRefineryAccountingEffects(refineryBatch, 11721, overUrdFx.updatedStock);
+  assert.ok(!refFx.updatedStock.some((s) => s.id === urdStockLot.id), 'Melted URD scrap lot must be removed from vault stock');
+  assert.ok(refFx.updatedStock.some((s) => s.id === 'stk-ref-ref-20' && s.purity === 99.9), 'Refined 999 Bar must enter vault stock');
+  assert.equal(refFx.cashDelta, -500, 'Refinery cash payment must deduct closing cash');
+  assert.equal(refFx.bankDelta, -1000, 'Refinery bank payment must deduct closing bank');
+
+  // 20e. Proportional Multi-Lot Purchase Return does not over-deduct gross_wt across lots
+  const multiLots = [
+    { id: 'ml-1', item_name: '22K Bangles', category: 'Gold', qty: 1, gross_wt: 10, net_wt: 9.5, purity: 91.6, fine_wt: 8.702, rate_per_gm: 10736, total_value: 101992, is_urd: false },
+    { id: 'ml-2', item_name: '22K Bangles', category: 'Gold', qty: 1, gross_wt: 15, net_wt: 14.5, purity: 91.6, fine_wt: 13.282, rate_per_gm: 10736, total_value: 155672, is_urd: false },
+  ];
+  const multiRetFx = engine.buildPurchaseReturnEffects(
+    {
+      id: 'ret-multi-20',
+      return_no: 'DN-20',
+      return_type: 'Purchase Return',
+      date: '2026-12-20',
+      party_name: 'Supplier X',
+      item_name: '22K Bangles',
+      category: 'Gold',
+      qty: 1,
+      gross_wt: 12,
+      net_wt: 11.5,
+      purity: 91.6,
+      taxable_amount: 120000,
+      gst_amt: 3600,
+      total_amount: 123600,
+      refund_mode: 'Ledger Adjustment',
+      created_at: '2026-12-20T12:00:00Z',
+    },
+    multiLots
+  );
+  const remLot2 = multiRetFx.updatedStock.find((s) => s.id === 'ml-2');
+  assert.ok(remLot2, 'Second lot must remain with partial balance');
+  assert.equal(remLot2.net_wt, 12.5, 'Remaining net weight on lot 2 must be 14.5 - 2 = 12.5g');
+  assert.ok(remLot2.gross_wt > 12.8 && remLot2.gross_wt < 13.0, `Proportional gross deduction on lot 2 must leave ~12.913g (got ${remLot2.gross_wt})`);
+
+  // 20f. Debtor Receipt, Vendor Payment & Bhishi Installment Accounting Effects + Balance Sheet check
+  const recFx = engine.buildCustomerReceiptEffects({
+    customerCode: 'CUST-101',
+    customerName: 'Riya Deshmukh',
+    cashReceived: 5000,
+    bankReceived: 10000,
+    branchId: 'mumbai',
+  });
+  assert.equal(recFx.cashDelta, 5000);
+  assert.equal(recFx.bankDelta, 10000);
+  assert.equal(recFx.accountPostings.find((p) => p.code === 'CUST-101')?.delta, -15000);
+
+  const vPayFx = engine.buildVendorPaymentEffects({
+    vendorCode: 'SUP-101',
+    vendorName: 'MMTC-PAMP India Bullion Ltd',
+    cashPaid: 10000,
+    bankPaid: 40000,
+  });
+  assert.equal(vPayFx.cashDelta, -10000);
+  assert.equal(vPayFx.bankDelta, -40000);
+  assert.equal(vPayFx.accountPostings.find((p) => p.code === 'SUP-101')?.delta, -50000);
+
+  const bhishiFx = engine.buildSchemeInstallmentEffects({
+    memberName: 'Sunita Patil',
+    memberNo: 'SN-1001',
+    schemeName: 'Swarna Nidhi Monthly',
+    amount: 5000,
+    lateFee: 100,
+    paymentMode: 'UPI',
+  });
+  assert.equal(bhishiFx.bankDelta, 5100);
+  assert.equal(bhishiFx.cashDelta, 0);
+  assert.equal(bhishiFx.accountPostings.find((p) => p.code === 'AC-LIAB-BHISHI')?.delta, 5100);
+
+  // 20g. Compute Financial Statements does not double count AC-DEBT-* ('Assets Account') as Fixed Assets
+  const fsClean = engine.computeFinancialStatements({
+    accounts: [
+      { account_code: 'AC-DEBT-01', account_name: 'Rajesh Sharma', account_type: 'Assets', account_group: 'Assets Account', opening_balance: 50000, balance_type: 'Dr', card_charges: { card_charges: false, for_customer_pct: 0, for_us_pct: 0 } },
+    ],
+    stockItems: refFx.updatedStock,
+    daybook: [],
+    gstLedger: [purFx.gstEntry, saleFx.gstEntry],
+    purchases: [purRecord],
+    salesInvoices: [saleRecord],
+    returns: [],
+    debtors: [{ sr_no: 1, code: 'AC-DEBT-01', customer_name: 'Rajesh Sharma', opening_bal: 50000, tot_amt_inc_opening: 50000, received_amt: 0, balance: 50000, pending_wt: 0, phone: '9820012345' }],
+    vendors: [],
+    daybookClosingCash: 100000,
+    daybookClosingBank: 500000,
+  });
+  assert.equal(fsClean.balanceSheet.assets.some((a) => a.label === 'Fixed Assets & Showroom Safe'), false, 'AC-DEBT-* must never double count in Fixed Assets');
+  assert.equal(fsClean.trialBalanced, true);
+  assert.equal(fsClean.balanceSheet.balanced, true);
+  console.log('  ✓ End-to-End Rate Resolution, Order Advance->Sale Settlement, High-URD Overpay, Refinery URD Melt Consumption, Multi-Lot Return, Debtor Receipt, Vendor Pay, Bhishi Accounting & BS check verified\n');
 
   console.log('ALL E2E ACCOUNTING & MODULE ASSERTIONS PASSED!');
 } finally {

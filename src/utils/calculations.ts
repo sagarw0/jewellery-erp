@@ -225,6 +225,7 @@ export interface QtyScalableLine {
   black_beats?: number;
   black_b?: number;
   making_amt?: number;
+  stone_amt?: number;
   hallmark_charges?: number;
   making_on_qty?: number;
   refinery_loss?: number;
@@ -261,6 +262,9 @@ export function scaleLineWeightsOnQtyChange<T extends QtyScalableLine>(
       : {}),
     ...(line.making_amt !== undefined
       ? { making_amt: roundTo((Number(line.making_amt) || 0) * ratio, 2) }
+      : {}),
+    ...(line.stone_amt !== undefined
+      ? { stone_amt: roundTo((Number(line.stone_amt) || 0) * ratio, 2) }
       : {}),
     ...(line.hallmark_charges !== undefined
       ? { hallmark_charges: roundTo((Number(line.hallmark_charges) || 0) * ratio, 2) }
@@ -393,4 +397,28 @@ export const TDS_PURCHASE_RATE_PCT = 1.0;
 
 export function shouldAutoApplyPurchaseTds(taxableAmount: number): boolean {
   return (Number(taxableAmount) || 0) > TDS_PURCHASE_THRESHOLD;
+}
+
+/**
+ * Resolves live metal rate per gram based on category/item name and purity without
+ * falling back to stale hardcoded figures or fragile >11200 rate heuristics.
+ */
+export function resolveMetalRate(
+  gold22kRate: number,
+  gold24kRate: number = 0,
+  silverRate: number = 135.5,
+  purity: number = 91.6,
+  categoryOrName?: string
+): number {
+  const txt = (categoryOrName || '').toLowerCase();
+  const safe22k = gold22kRate > 0 ? gold22kRate : 10736;
+  const safe24k = gold24kRate > 0 ? gold24kRate : Math.round(safe22k / 0.916);
+  const safeSilver = silverRate > 0 ? silverRate : 135.5;
+
+  if (txt.includes('silver') || txt.includes('payal') || txt.includes('sterling')) {
+    return purity > 0 && purity < 99 ? roundTo((safeSilver * purity) / 99.9, 2) : safeSilver;
+  }
+  if (purity >= 99) return safe24k;
+  if (purity > 0 && purity <= 76) return Math.round(safe22k * (purity / 91.6));
+  return safe22k;
 }

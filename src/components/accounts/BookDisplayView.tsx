@@ -48,6 +48,24 @@ interface BookDisplayViewProps {
   debitEntries?: DebitLedgerEntry[];
   creditEntries?: CreditLedgerEntry[];
   onSaveReturn?: (ret: ReturnRecord) => void;
+  onRecordDebtorReceipt?: (payload: {
+    customerCode: string;
+    customerName: string;
+    cashReceived: number;
+    bankReceived: number;
+    branchId?: string;
+    note?: string;
+  }) => void;
+  onRecordVendorPayment?: (payload: {
+    vendorCode: string;
+    vendorName: string;
+    cashPaid: number;
+    bankPaid: number;
+    goldFinePaidGm?: number;
+    silverFinePaidGm?: number;
+    branchId?: string;
+    note?: string;
+  }) => void;
   orders?: NewOrderBookingRecord[];
   initialBookType?: BookType;
   branchFilterIds?: string[];
@@ -77,6 +95,8 @@ export const BookDisplayView: React.FC<BookDisplayViewProps> = ({
   debitEntries = [],
   creditEntries = [],
   onSaveReturn,
+  onRecordDebtorReceipt,
+  onRecordVendorPayment,
   orders = [],
   initialBookType,
   branchFilterIds,
@@ -132,6 +152,85 @@ export const BookDisplayView: React.FC<BookDisplayViewProps> = ({
     reason: 'Size exchange / design return',
   });
   const [returnFeedback, setReturnFeedback] = useState<string | null>(null);
+  const [settleModal, setSettleModal] = useState<
+    | { kind: 'debtor'; code: string; name: string; currentDue: number; branchId?: string }
+    | { kind: 'vendor'; code: string; name: string; currentDue: number; currentGoldFine: number; currentSilverFine: number }
+    | null
+  >(null);
+  const [settleCash, setSettleCash] = useState<string>('');
+  const [settleBank, setSettleBank] = useState<string>('');
+  const [settleGoldGm, setSettleGoldGm] = useState<string>('');
+  const [settleSilverGm, setSettleSilverGm] = useState<string>('');
+  const [settleNote, setSettleNote] = useState<string>('');
+
+  const handleOpenSettleDebtor = (row: SundryDebtorRow & { resolvedBranch?: string }) => {
+    setSettleCash('');
+    setSettleBank(String(Math.max(0, roundTo(row.balance || 0, 2))));
+    setSettleGoldGm('');
+    setSettleSilverGm('');
+    setSettleNote('Against Pending Dues');
+    setSettleModal({
+      kind: 'debtor',
+      code: row.code,
+      name: row.customer_name,
+      currentDue: Math.max(0, Number(row.balance) || 0),
+      branchId: row.resolvedBranch,
+    });
+  };
+
+  const handleOpenSettleVendor = (v: Vendor) => {
+    setSettleCash('');
+    setSettleBank(String(Math.max(0, roundTo(v.opening_balance_cash || 0, 2))));
+    setSettleGoldGm('');
+    setSettleSilverGm('');
+    setSettleNote('Vendor Ledger Payment');
+    setSettleModal({
+      kind: 'vendor',
+      code: v.vendor_code,
+      name: v.vendor_name,
+      currentDue: Math.max(0, Number(v.opening_balance_cash) || 0),
+      currentGoldFine: Math.max(0, Number(v.opening_balance_gold_fine_gm) || 0),
+      currentSilverFine: Math.max(0, Number(v.opening_balance_silver_fine_gm) || 0),
+    });
+  };
+
+  const handleSubmitSettle = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!settleModal) return;
+    const cashVal = Math.max(0, parseFloat(settleCash) || 0);
+    const bankVal = Math.max(0, parseFloat(settleBank) || 0);
+    const gVal = Math.max(0, parseFloat(settleGoldGm) || 0);
+    const sVal = Math.max(0, parseFloat(settleSilverGm) || 0);
+    if (cashVal + bankVal <= 0 && gVal + sVal <= 0) return;
+    if (settleModal.kind === 'debtor') {
+      onRecordDebtorReceipt?.({
+        customerCode: settleModal.code,
+        customerName: settleModal.name,
+        cashReceived: cashVal,
+        bankReceived: bankVal,
+        branchId: settleModal.branchId,
+        note: settleNote,
+      });
+      setReturnFeedback(
+        `Receipt ${formatCurrency(cashVal + bankVal)} recorded for ${settleModal.name} — Debtor balance, Customer Master & Cash/Bank updated.`
+      );
+    } else {
+      onRecordVendorPayment?.({
+        vendorCode: settleModal.code,
+        vendorName: settleModal.name,
+        cashPaid: cashVal,
+        bankPaid: bankVal,
+        goldFinePaidGm: gVal,
+        silverFinePaidGm: sVal,
+        note: settleNote,
+      });
+      setReturnFeedback(
+        `Payment ${formatCurrency(cashVal + bankVal)} paid to ${settleModal.name} — Vendor balance & Cash/Bank updated.`
+      );
+    }
+    setSettleModal(null);
+    setTimeout(() => setReturnFeedback(null), 4000);
+  };
 
   const inDateRange = (dateStr?: string) => {
     if (showAllDates || !dateStr) return true;
@@ -727,13 +826,25 @@ export const BookDisplayView: React.FC<BookDisplayViewProps> = ({
                       <td className="p-3.5 text-right font-bold text-amber-600">{formatWeight(row.pending_wt)}</td>
                       <td className="p-3.5 text-center font-mono text-[11px]">{row.derivedDueDate || '—'}</td>
                       <td className="p-3.5 text-right pr-4">
-                        <button
-                          onClick={() => handleSendWhatsAppReminder(row)}
-                          className="px-3 py-1.5 rounded-xl bg-gradient-to-r from-emerald-600 to-green-600 hover:from-emerald-500 hover:to-green-500 text-white font-semibold text-xs shadow-xs inline-flex items-center space-x-1.5 cursor-pointer"
-                        >
-                          <Send className="w-3 h-3" />
-                          <span>Send WhatsApp</span>
-                        </button>
+                        <div className="inline-flex items-center gap-1.5">
+                          {onRecordDebtorReceipt && (row.balance || 0) > 0 && (
+                            <button
+                              type="button"
+                              onClick={() => handleOpenSettleDebtor(row)}
+                              className="px-2.5 py-1.5 rounded-xl bg-[#97144d] hover:bg-[#800f40] text-white font-semibold text-xs shadow-xs inline-flex items-center space-x-1 cursor-pointer"
+                            >
+                              <span>+ Receive</span>
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => handleSendWhatsAppReminder(row)}
+                            className="px-3 py-1.5 rounded-xl bg-gradient-to-r from-emerald-600 to-green-600 hover:from-emerald-500 hover:to-green-500 text-white font-semibold text-xs shadow-xs inline-flex items-center space-x-1.5 cursor-pointer"
+                          >
+                            <Send className="w-3 h-3" />
+                            <span>WhatsApp</span>
+                          </button>
+                        </div>
                       </td>
                     </tr>
                   ))
@@ -764,7 +875,8 @@ export const BookDisplayView: React.FC<BookDisplayViewProps> = ({
                   <th className="p-3.5 text-right">Cash Payable (₹)</th>
                   <th className="p-3.5 text-right">Fine Gold Due</th>
                   <th className="p-3.5 text-right">Fine Silver Due</th>
-                  <th className="p-3.5 pr-4">Phone</th>
+                  <th className="p-3.5">Phone</th>
+                  <th className="p-3.5 text-right pr-4">Action</th>
                 </tr>
               </thead>
               <tbody className={`divide-y ${isDark ? 'divide-white/10' : 'divide-slate-200'} font-mono text-[11px]`}>
@@ -778,7 +890,21 @@ export const BookDisplayView: React.FC<BookDisplayViewProps> = ({
                     </td>
                     <td className="p-3.5 text-right font-semibold text-amber-500">{formatWeight(v.opening_balance_gold_fine_gm || 0)}</td>
                     <td className="p-3.5 text-right font-semibold text-slate-500">{formatWeight(v.opening_balance_silver_fine_gm || 0)}</td>
-                    <td className="p-3.5 pr-4">{v.phone}</td>
+                    <td className="p-3.5">{v.phone}</td>
+                    <td className="p-3.5 text-right pr-4 font-sans">
+                      {onRecordVendorPayment &&
+                        ((v.opening_balance_cash || 0) > 0 ||
+                          (v.opening_balance_gold_fine_gm || 0) > 0 ||
+                          (v.opening_balance_silver_fine_gm || 0) > 0) && (
+                          <button
+                            type="button"
+                            onClick={() => handleOpenSettleVendor(v)}
+                            className="px-2.5 py-1 rounded-xl bg-[#97144d] hover:bg-[#800f40] text-white font-bold text-xs cursor-pointer"
+                          >
+                            + Pay Vendor
+                          </button>
+                        )}
+                    </td>
                   </tr>
                 ))}
               </tbody>
@@ -1195,6 +1321,134 @@ export const BookDisplayView: React.FC<BookDisplayViewProps> = ({
                       Save Return Voucher
                     </button>
                   </div>
+                </div>
+              </form>
+            </div>
+          </div>,
+          document.body
+        )}
+
+      {/* Debtor Receipt / Vendor Payment Modal */}
+      {settleModal &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            className="fixed inset-0 z-[95] bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4"
+            onMouseDown={(e) => {
+              if (e.target === e.currentTarget) setSettleModal(null);
+            }}
+          >
+            <div
+              className={`w-full max-w-md rounded-2xl border shadow-2xl overflow-hidden ${
+                isDark ? 'bg-[#0b1324] border-white/15 text-white' : 'bg-white border-slate-300 text-slate-900'
+              }`}
+            >
+              <div className="px-5 py-3.5 bg-gradient-to-r from-[#97144d] to-[#6a0a34] text-white flex items-center justify-between">
+                <h3 className="font-bold text-sm">
+                  {settleModal.kind === 'debtor'
+                    ? `Receive Payment • ${settleModal.name}`
+                    : `Pay Vendor • ${settleModal.name}`}
+                </h3>
+                <button type="button" onClick={() => setSettleModal(null)} className="cursor-pointer">
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+              <form onSubmit={handleSubmitSettle} className="p-4 space-y-3 text-xs">
+                <div className={`p-2.5 rounded-xl border text-[11px] font-mono ${isDark ? 'bg-white/5 border-white/10' : 'bg-slate-50 border-slate-200'}`}>
+                  Current Outstanding: <strong>{formatCurrency(settleModal.currentDue)}</strong>
+                  {settleModal.kind === 'vendor' && (settleModal.currentGoldFine > 0 || settleModal.currentSilverFine > 0) && (
+                    <span className="ml-2 text-amber-600">
+                      • Au: {formatWeight(settleModal.currentGoldFine)} • Ag: {formatWeight(settleModal.currentSilverFine)}
+                    </span>
+                  )}
+                </div>
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="block font-bold mb-1">Cash Amount (₹)</label>
+                    <input
+                      type="number"
+                      min={0}
+                      step="0.01"
+                      value={settleCash}
+                      onChange={(e) => setSettleCash(e.target.value)}
+                      placeholder="0"
+                      className={`w-full px-2.5 py-1.5 rounded-lg border font-mono ${
+                        isDark ? 'bg-slate-900 border-white/20 text-white' : 'bg-white border-slate-300'
+                      }`}
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-bold mb-1">Bank / UPI (₹)</label>
+                    <input
+                      type="number"
+                      min={0}
+                      step="0.01"
+                      value={settleBank}
+                      onChange={(e) => setSettleBank(e.target.value)}
+                      placeholder="0"
+                      className={`w-full px-2.5 py-1.5 rounded-lg border font-mono ${
+                        isDark ? 'bg-slate-900 border-white/20 text-white' : 'bg-white border-slate-300'
+                      }`}
+                    />
+                  </div>
+                </div>
+                {settleModal.kind === 'vendor' && (
+                  <div className="grid grid-cols-2 gap-3">
+                    <div>
+                      <label className="block font-bold mb-1">Fine Gold Given (g)</label>
+                      <input
+                        type="number"
+                        min={0}
+                        step="0.001"
+                        value={settleGoldGm}
+                        onChange={(e) => setSettleGoldGm(e.target.value)}
+                        placeholder="0.000"
+                        className={`w-full px-2.5 py-1.5 rounded-lg border font-mono ${
+                          isDark ? 'bg-slate-900 border-white/20 text-white' : 'bg-white border-slate-300'
+                        }`}
+                      />
+                    </div>
+                    <div>
+                      <label className="block font-bold mb-1">Fine Silver Given (g)</label>
+                      <input
+                        type="number"
+                        min={0}
+                        step="0.001"
+                        value={settleSilverGm}
+                        onChange={(e) => setSettleSilverGm(e.target.value)}
+                        placeholder="0.000"
+                        className={`w-full px-2.5 py-1.5 rounded-lg border font-mono ${
+                          isDark ? 'bg-slate-900 border-white/20 text-white' : 'bg-white border-slate-300'
+                        }`}
+                      />
+                    </div>
+                  </div>
+                )}
+                <div>
+                  <label className="block font-bold mb-1">Narration / Note</label>
+                  <input
+                    type="text"
+                    value={settleNote}
+                    onChange={(e) => setSettleNote(e.target.value)}
+                    className={`w-full px-2.5 py-1.5 rounded-lg border ${
+                      isDark ? 'bg-slate-900 border-white/20 text-white' : 'bg-white border-slate-300'
+                    }`}
+                  />
+                </div>
+                <div className="flex justify-end gap-2 pt-2 border-t border-black/10">
+                  <button
+                    type="button"
+                    onClick={() => setSettleModal(null)}
+                    className="px-3 py-1.5 rounded-xl border font-bold cursor-pointer"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    className="px-4 py-1.5 rounded-xl bg-[#97144d] hover:bg-[#800f40] text-white font-bold cursor-pointer"
+                  >
+                    {settleModal.kind === 'debtor' ? 'Save Receipt' : 'Save Vendor Payment'}
+                  </button>
                 </div>
               </form>
             </div>

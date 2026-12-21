@@ -1,5 +1,6 @@
 import { AutocompleteOption } from '../components/common/SmartAutocompleteInput';
 import { CustomerRecord, StockItem, Vendor } from '../types/erp';
+import { resolveMetalRate } from './calculations';
 
 export interface CatalogItemTemplate {
   name: string;
@@ -80,10 +81,12 @@ export interface UnifiedItemPayload {
 export function buildGlobalItemOptions(
   stockItems: StockItem[],
   goldRate: number,
-  options?: { onlyAvailableStock?: boolean; includeUrd?: boolean }
+  options?: { onlyAvailableStock?: boolean; includeUrd?: boolean; silverRate?: number; gold24kRate?: number }
 ): AutocompleteOption<UnifiedItemPayload>[] {
   const onlyAvail = options?.onlyAvailableStock ?? false;
   const includeUrd = options?.includeUrd ?? false;
+  const liveSilverRate = options?.silverRate ?? 135.5;
+  const liveGold24kRate = options?.gold24kRate ?? (goldRate > 0 ? Math.round(goldRate / 0.916) : 11721);
 
   const stkOpts: AutocompleteOption<UnifiedItemPayload>[] = stockItems
     .filter((s) => {
@@ -92,7 +95,9 @@ export function buildGlobalItemOptions(
       return true;
     })
     .map((s) => {
-      const rate = s.rate_per_gm || (s.category === 'Silver' ? 92 : goldRate);
+      const rate =
+        s.rate_per_gm ||
+        resolveMetalRate(goldRate, liveGold24kRate, liveSilverRate, s.purity || 91.6, `${s.category} ${s.item_name}`);
       return {
         id: `stk-${s.id}`,
         label: s.item_name,
@@ -124,7 +129,7 @@ export function buildGlobalItemOptions(
 
   const presetOpts: AutocompleteOption<UnifiedItemPayload>[] = GLOBAL_CATALOG_PRESETS.map((p, idx) => {
     const netWt = Number(Math.max(0, p.grossWt - p.blackBeats - p.stoneWt).toFixed(3));
-    const rate = p.category === 'Silver' ? 92 : p.purity >= 99 ? Math.round(goldRate / 0.916) : goldRate;
+    const rate = resolveMetalRate(goldRate, liveGold24kRate, liveSilverRate, p.purity, `${p.category} ${p.name}`);
     return {
       id: `preset-${idx}`,
       label: p.name,
