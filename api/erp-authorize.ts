@@ -1,12 +1,11 @@
 /**
  * Vercel Node.js Function: /api/erp-authorize
  * Enforces backend RBAC against PostgreSQL RPC `public.verify_staff_permission`
- * (and returns 403 Forbidden if an inactive user or unauthorized role attempts an action).
+ * and returns 403 Forbidden if an inactive user or unauthorized role attempts an action.
  */
 
 const DEFAULT_SUPABASE_URL = 'https://fbmbvnvnfypkkrpslnag.supabase.co';
-const DEFAULT_SUPABASE_KEY =
-  'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImZibWJ2bnZuZnlwa2tycHNsbmFnIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzQ2ODE3NjYsImV4cCI6MjA5MDI1Nzc2Nn0.M8qK64u_J7c7i-6qD38-i5jW7J850yN8iW_M57_J1G0';
+const DEFAULT_SUPABASE_KEY = 'sb_publishable_ciV3Ijfe0jlyaqZRZlRebQ_igT0K8EK';
 
 export async function POST(req: Request): Promise<Response> {
   try {
@@ -30,13 +29,17 @@ export async function POST(req: Request): Promise<Response> {
       process.env.VITE_SUPABASE_ANON_KEY ||
       DEFAULT_SUPABASE_KEY;
 
+    const headers: Record<string, string> = {
+      'Content-Type': 'application/json',
+      apikey: sbKey,
+    };
+    if (sbKey.startsWith('eyJ')) {
+      headers.Authorization = `Bearer ${sbKey}`;
+    }
+
     const rpcRes = await fetch(`${sbUrl}/rest/v1/rpc/verify_staff_permission`, {
       method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        apikey: sbKey,
-        Authorization: `Bearer ${sbKey}`,
-      },
+      headers,
       body: JSON.stringify({
         p_tenant_id: tenantId,
         p_emp_code: employeeCode,
