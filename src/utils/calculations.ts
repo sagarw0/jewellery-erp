@@ -19,12 +19,72 @@ export function formatWeight(val: number, decimals: number = 3): string {
 }
 
 /**
- * 1. Net Weight Calculation
- * NetWt = GrossWt - Black.Beats - StoneWt
+ * 1. Standardized Net Weight Calculation across Opening Stock, Loose Stock, Barcode & Sales
+ * Prevents double deduction by accepting structured non-metal components once:
+ * NetWt = max(0, GrossWt - BlackBeats - StoneWt - DiamondGrams - AttachOrBagWt)
  */
-export function calculateNetWeight(grossWt: number, blackBeats: number = 0, stoneWt: number = 0): number {
-  const net = (grossWt || 0) - (blackBeats || 0) - (stoneWt || 0);
-  return roundTo(Math.max(0, net), 3);
+export function calculateStandardNetWeight(input: {
+  grossWt: number;
+  blackBeats?: number;
+  stoneWt?: number;
+  diamondCt?: number;
+  diamondGrams?: number;
+  attachOrBagWt?: number;
+  lessWt?: number;
+}): number {
+  const gross = Math.max(0, Number(input.grossWt) || 0);
+  const bb = Math.max(0, Number(input.blackBeats) || 0);
+  const stone = Math.max(0, Number(input.stoneWt) || 0);
+  const diaG =
+    input.diamondGrams !== undefined
+      ? Math.max(0, Number(input.diamondGrams) || 0)
+      : roundTo(Math.max(0, Number(input.diamondCt) || 0) * 0.2, 3);
+  const bagOrAttach = Math.max(0, Number(input.attachOrBagWt) || 0);
+  const extraLess = Math.max(0, Number(input.lessWt) || 0);
+  return roundTo(Math.max(0, gross - (bb + stone + diaG + bagOrAttach + extraLess)), 3);
+}
+
+/**
+ * Exact 3-decimal integer-milligram safe weight arithmetic to avoid floating-point drift
+ */
+export function subtractWeightSafe(totalWt: number, deductWt: number, decimals = 3): number {
+  const scale = Math.pow(10, decimals);
+  const a = Math.round((Number(totalWt) || 0) * scale);
+  const b = Math.round((Number(deductWt) || 0) * scale);
+  return Math.max(0, (a - b) / scale);
+}
+
+export function addWeightSafe(aWt: number, bWt: number, decimals = 3): number {
+  const scale = Math.pow(10, decimals);
+  const a = Math.round((Number(aWt) || 0) * scale);
+  const b = Math.round((Number(bWt) || 0) * scale);
+  return (a + b) / scale;
+}
+
+export function calculateNetWeight(grossWt: number, blackBeats: number = 0, stoneWt: number = 0, attachOrBagWt: number = 0): number {
+  return calculateStandardNetWeight({ grossWt, blackBeats, stoneWt, attachOrBagWt });
+}
+
+export function calculateMakingByMode(input: {
+  mode?: 'per_gm' | 'per_piece' | 'pct';
+  netWt: number;
+  qty?: number;
+  rate?: number;
+  makingPerGm?: number;
+  makingPct?: number;
+  makingFixedPerPiece?: number;
+}): number {
+  const mode = input.mode || 'per_gm';
+  const qty = Math.max(1, Math.round(Number(input.qty) || 1));
+  const netWt = Math.max(0, Number(input.netWt) || 0);
+  const rate = Math.max(0, Number(input.rate) || 0);
+  if (mode === 'per_piece') {
+    return roundTo(Math.max(0, Number(input.makingFixedPerPiece) || 0) * qty, 2);
+  }
+  if (mode === 'pct') {
+    return roundTo((netWt * rate * Math.max(0, Number(input.makingPct) || 0)) / 100, 2);
+  }
+  return roundTo(netWt * Math.max(0, Number(input.makingPerGm) || 0), 2);
 }
 
 /**
@@ -411,6 +471,9 @@ export function resolveMetalRate(
   categoryOrName?: string
 ): number {
   const txt = (categoryOrName || '').toLowerCase();
+  if (txt === 'non' || txt.startsWith('non ') || txt.includes('imitation')) {
+    return 0;
+  }
   const safe22k = gold22kRate > 0 ? gold22kRate : 10736;
   const safe24k = gold24kRate > 0 ? gold24kRate : Math.round(safe22k / 0.916);
   const safeSilver = silverRate > 0 ? silverRate : 135.5;
@@ -419,6 +482,8 @@ export function resolveMetalRate(
     return purity > 0 && purity < 99 ? roundTo((safeSilver * purity) / 99.9, 2) : safeSilver;
   }
   if (purity >= 99) return safe24k;
-  if (purity > 0 && purity <= 76) return Math.round(safe22k * (purity / 91.6));
+  if (purity > 0 && purity <= 88 && Math.abs(purity - 91.6) > 2) {
+    return Math.round(safe22k * (purity / 91.6));
+  }
   return safe22k;
 }

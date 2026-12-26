@@ -84,9 +84,11 @@ const INDIAN_STATES = [
 
 const METAL_PRESETS = [
   { label: '22K Gold (916)', transType: 'Gold Purchase', purity: 91.6 },
+  { label: '20K Gold (833)', transType: 'Gold Purchase', purity: 83.3 },
   { label: '24K Bullion (999)', transType: 'Bullion Purchase', purity: 99.9 },
   { label: '18K Gold (750)', transType: 'Gold Purchase', purity: 75.0 },
   { label: '999 Fine Silver', transType: 'Silver Purchase', purity: 99.9 },
+  { label: '925 Sterling Silver', transType: 'Silver Purchase', purity: 92.5 },
   { label: 'Diamond Studded', transType: 'Diamond Purchase', purity: 75.0 },
 ];
 
@@ -358,8 +360,8 @@ export const PurchaseInvoiceView: React.FC<PurchaseInvoiceViewProps> = ({
 
   const vendorSearchOptions = useMemo(() => buildVendorOptions(vendors), [vendors]);
   const purchaseItemOptions = useMemo(
-    () => buildGlobalItemOptions(stockItems, base22kRate, { silverRate, gold24kRate: gold24kCalc }),
-    [stockItems, base22kRate, silverRate, gold24kCalc]
+    () => buildGlobalItemOptions(stockItems, base22kRate, { silverRate, gold24kRate: gold24kCalc, tenantId: effectiveTenantId }),
+    [stockItems, base22kRate, silverRate, gold24kCalc, effectiveTenantId]
   );
 
   const vaultMetalOptions = useMemo(
@@ -434,9 +436,11 @@ export const PurchaseInvoiceView: React.FC<PurchaseInvoiceViewProps> = ({
         ? gold24kCalc
         : preset.transType.includes('Silver')
           ? roundTo(silverRate || 135.5, 2)
-          : preset.purity === 75
-            ? Math.round(base22kRate * 0.82)
-            : base22kRate;
+          : preset.purity === 83.3
+            ? Math.round((base22kRate * 83.3) / 91.6)
+            : preset.purity === 75
+              ? Math.round(base22kRate * 0.82)
+              : base22kRate;
     setItems((prev) =>
       prev.map((row, i) =>
         i === idx
@@ -1190,22 +1194,22 @@ export const PurchaseInvoiceView: React.FC<PurchaseInvoiceViewProps> = ({
                                 ? 'Bullion Purchase'
                                 : 'Gold Purchase';
                             setItems((prev) =>
-                              prev.map((r, i) =>
-                                i === idx
-                                  ? recomputeRow({
-                                      ...r,
-                                      trans_type: transType,
-                                      item_name: p.name,
-                                      gross_wt: p.grossWt || r.gross_wt,
-                                      black_b: p.blackBeats ?? r.black_b,
-                                      stone_wt: p.stoneWt ?? r.stone_wt,
-                                      purity: p.purity || r.purity,
-                                      rate: p.ratePerGm || r.rate,
-                                      wastage_pct: p.wastagePct ?? r.wastage_pct,
-                                      huid: p.huid || r.huid,
-                                    })
-                                  : r
-                              )
+                              prev.map((r, i) => {
+                                if (i !== idx) return r;
+                                const rowQty = Math.max(1, Number(r.qty) || 1);
+                                return recomputeRow({
+                                  ...r,
+                                  trans_type: transType,
+                                  item_name: p.name,
+                                  gross_wt: roundTo((p.grossWt || r.gross_wt) * rowQty, 3),
+                                  black_b: roundTo((p.blackBeats ?? r.black_b) * rowQty, 3),
+                                  stone_wt: roundTo((p.stoneWt ?? r.stone_wt) * rowQty, 3),
+                                  purity: p.purity ?? r.purity,
+                                  rate: p.ratePerGm ?? r.rate,
+                                  wastage_pct: p.wastagePct ?? r.wastage_pct,
+                                  huid: p.huid || r.huid,
+                                });
+                              })
                             );
                           }}
                           placeholder="e.g. 22K Kasu Mala / search..."
@@ -1216,9 +1220,13 @@ export const PurchaseInvoiceView: React.FC<PurchaseInvoiceViewProps> = ({
                         <select
                           data-cell={`purchase:${idx}:preset`}
                           value={
-                            METAL_PRESETS.find(
-                              (m) => m.transType === row.trans_type && m.purity === row.purity
-                            )?.label || '22K Gold (916)'
+                            (
+                              METAL_PRESETS.find(
+                                (m) => m.transType === row.trans_type && Math.abs(m.purity - row.purity) < 0.5
+                              ) ||
+                              METAL_PRESETS.find((m) => m.transType === row.trans_type) ||
+                              METAL_PRESETS[0]
+                            ).label
                           }
                           onChange={(e) => handlePresetChange(idx, e.target.value)}
                           className={`rounded border px-1 py-1 text-[11px] outline-none ${inputCls}`}

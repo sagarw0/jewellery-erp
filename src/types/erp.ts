@@ -33,11 +33,132 @@ export type ThemeId =
 
 export type UserRole =
   | 'Owner'
+  | 'Super Admin'
+  | 'Admin'
   | 'Manager'
   | 'Cashier'
+  | 'Sales Executive'
+  | 'Inventory Manager'
+  | 'Barcode Operator'
   | 'Accountant'
   | 'Karagir'
-  | 'Vendor';
+  | 'Vendor'
+  | (string & {});
+
+export type RolePermissionAction =
+  | 'view'
+  | 'add'
+  | 'edit'
+  | 'delete'
+  | 'print'
+  | 'download'
+  | 'approve'
+  | 'configure';
+
+export type RbacModuleKey =
+  | 'dashboard'
+  | 'branches'
+  | 'item_creation'
+  | 'opening_stock'
+  | 'barcode'
+  | 'stock_transfer'
+  | 'grid_settings'
+  | 'sales'
+  | 'order_booking'
+  | 'purchase'
+  | 'refinery'
+  | 'customer_master'
+  | 'vendor_master'
+  | 'karagir_master'
+  | 'account_master'
+  | 'accounts'
+  | 'stock'
+  | 'reports'
+  | 'bullion_rates'
+  | 'catalogue'
+  | 'gold_scheme'
+  | 'messenger'
+  | 'backup'
+  | 'employee_access'
+  | 'settings';
+
+export type RbacModulePermissionMap = Partial<
+  Record<RbacModuleKey, Partial<Record<RolePermissionAction, boolean>>>
+>;
+
+export interface DynamicRoleDefinition {
+  id: string;
+  tenant_id: string;
+  role_name: string;
+  description: string;
+  is_system?: boolean;
+  is_active: boolean;
+  permissions: RbacModulePermissionMap;
+  updated_at?: string;
+}
+
+export interface AuditLogEntry {
+  id: string;
+  tenant_id: string;
+  actor_code: string;
+  actor_name: string;
+  action: string;
+  module: string;
+  target_id?: string;
+  details?: Record<string, unknown>;
+  created_at: string;
+}
+
+export interface BullionRateHistoryRecord {
+  id: string;
+  tenant_id: string;
+  provider: string;
+  gold_24k: number;
+  gold_22k: number;
+  gold_20k: number;
+  gold_18k: number;
+  gold_14k: number;
+  silver_999: number;
+  silver_925: number;
+  usd_inr?: number;
+  spot_xau_usd?: number;
+  is_live: boolean;
+  is_manual: boolean;
+  formula_meta?: Record<string, unknown>;
+  fetched_at: string;
+  created_by?: string;
+}
+
+export interface StockMovementRecord {
+  id: string;
+  tenant_id: string;
+  branch_id?: BranchId;
+  movement_type:
+    | 'opening_stock'
+    | 'barcode_created'
+    | 'transfer_loose_to_barcode'
+    | 'transfer_barcode_to_loose'
+    | 'sale_deducted'
+    | 'return_restored'
+    | 'purchase_inward'
+    | 'refinery_melt'
+    | 'item_modified'
+    | 'item_deleted';
+  voucher_no?: string;
+  manual_no?: string;
+  source_stock_id?: string;
+  item_name: string;
+  before_qty: number;
+  after_qty: number;
+  delta_qty: number;
+  before_net_wt: number;
+  after_net_wt: number;
+  delta_net_wt: number;
+  tags_affected?: string[];
+  notes?: string;
+  actor_code?: string;
+  created_at: string;
+}
 
 export type BranchId = 'all' | 'mumbai' | 'pune' | 'thane' | (string & {});
 
@@ -109,6 +230,10 @@ export interface AuthUser {
   code: string;
   name: string;
   role: UserRole;
+  roles?: string[];
+  module_permissions?: RbacModulePermissionMap;
+  isOwner?: boolean;
+  status?: 'Active' | 'Inactive' | 'Suspended';
   branch: string;
   branchId: BranchId;
   tenantId?: string;
@@ -747,16 +872,21 @@ export interface StockFilter {
 export interface StockItem {
   id: string;
   item_name: string;            // "Item Name"
+  item_code?: string;
+  item_group?: string;
   qty: number;                  // "Qty"
   gross_wt: number;             // "Gross Wt."
   net_wt: number;               // "Net Wt."
   fine_wt: number;              // "Fine Wt."
   purity: number;
-  category: string;             // Gold, Silver, Imitation, URD Gold, URD Silver, etc.
+  category: string;             // Gold, Silver, Imitation, URD Gold, URD Silver, Non, Diamond, Platinum
   tag_no?: string;
   huid?: string;
   is_urd: boolean;
   is_loose?: boolean;
+  is_printed?: boolean;
+  printed_at?: string;
+  print_count?: number;
   rate_per_gm: number;
   total_value: number;
   image_url?: string;
@@ -769,6 +899,54 @@ export interface StockItem {
   catalogue_description?: string;
   catalogue_price_override?: number;
   catalogue_featured?: boolean;
+  // Extended Jewellery & Barcode Studio Attributes
+  black_b?: number;
+  stone_wt?: number;
+  stone_rate?: number;
+  stone_amt?: number;
+  diamond_wt?: number;
+  diamond_rate?: number;
+  diamond_amt?: number;
+  bag_wt?: number;
+  total_bag_wt?: number;
+  add_wt?: number;
+  less_wt?: number;
+  final_wt?: number;
+  wastage_pct?: number;
+  wastage_per_gm?: number;
+  loss_wt?: number;
+  making_per_gm?: number;
+  making_pct?: number;
+  making_fixed?: number;
+  making_amt?: number;
+  fix_rate?: number;
+  making_in_kg?: number;
+  making_on_qty?: number;
+  making_type?: 'per_gm' | 'per_piece' | 'pct';
+  vat_pct?: number;
+  reorder_val?: number;
+  salesman?: string;
+  location?: string;
+  shelf_tray?: string;
+  size?: string;
+  manual_tag?: string;
+  hsn_code?: string;
+  description?: string;
+  description2?: string;
+  code1?: string;
+  pur_rate?: number;
+  pur_wastage_pct?: number;
+  pur_wastage_per_gm?: number;
+  pur_making_per_gm?: number;
+  pur_making_pct?: number;
+  pur_making_qty?: number;
+  shape?: string;
+  colour?: string;
+  clarity?: string;
+  barcode_weight?: number;
+  grs_wt1?: number;
+  hallmark_charges?: number;
+  extra_fields?: Record<string, string | number | boolean | undefined>;
 }
 
 export interface StockRefillItem {
@@ -852,6 +1030,83 @@ export interface BarcodeTagItem {
   is_loose: boolean;
   image_url?: string;
   created_at?: string;
+}
+
+export interface GridColumnConfig {
+  key: string;
+  label: string;
+  systemField?: string;
+  dbField?: string;
+  width: number;
+  visible: boolean;
+  align: 'left' | 'right' | 'center';
+  isNumeric?: boolean;
+}
+
+export interface BarcodeGridRow {
+  id: string;
+  tag: string;
+  item_name?: string;
+  item_group?: string;
+  qty: string | number;
+  gross_wt: string | number;
+  net_wt: string | number;
+  purity: string | number;
+  bag_wt?: string | number;
+  total_bag_wt?: string | number;
+  black_b: string | number;
+  stone_wt: string | number;
+  stone_rate?: string | number;
+  stone_amt?: string | number;
+  diamond_wt: string | number;
+  diamond_rate?: string | number;
+  diamond_amt?: string | number;
+  wastage_pct?: string | number;
+  wastage_per_gm?: string | number;
+  final_wt?: string | number;
+  mkg_gm: string | number;
+  making_fixed?: string | number;
+  fix_rate?: string | number;
+  making_in_kg?: string | number;
+  reorder_val?: string | number;
+  making_pct: string | number;
+  vat_pct?: string | number;
+  salesman?: string;
+  making_on_qty?: string | number;
+  new_item_code?: string;
+  hsn_code?: string;
+  add_wt?: string | number;
+  less_wt?: string | number;
+  description?: string;
+  purchase_rate?: string | number;
+  description2?: string;
+  code1?: string;
+  hallmark_charges: string | number;
+  huid: string;
+  supplier_name?: string;
+  entry_date?: string;
+  pur_wastage_pct?: string | number;
+  pur_wastage_per_gm?: string | number;
+  pur_making_per_gm?: string | number;
+  pur_making_pct?: string | number;
+  pur_making_qty?: string | number;
+  shape?: string;
+  colour?: string;
+  clarity?: string;
+  barcode_weight?: string | number;
+  grs_wt1?: string | number;
+  manual_tag: string;
+  image_url?: string;
+  source_lot_id?: string;
+  source_stock_id?: string;
+  source_invoice_no?: string;
+  location?: string;
+  shelf_tray?: string;
+  size: string;
+  category?: string;
+  is_printed?: boolean;
+  printed_at?: string;
+  print_count?: number;
 }
 
 // ----------------------------------------------------
@@ -1035,6 +1290,7 @@ export interface SalesLineItem {
   net_wt: number;
   purity: number;
   rate: number;
+  making_type?: 'per_gm' | 'per_piece' | 'pct';
   making_per_gm: number;
   making_amt: number;
   stone_amt?: number;

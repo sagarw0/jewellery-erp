@@ -125,8 +125,8 @@ export const NewOrderBookingView: React.FC<NewOrderBookingViewProps> = ({
 
   const customerSearchOptions = useMemo(() => buildCustomerOptions(customers), [customers]);
   const itemSearchOptions = useMemo(
-    () => buildGlobalItemOptions(stockItems, base22kRate, { gold24kRate, silverRate }),
-    [stockItems, base22kRate, gold24kRate, silverRate]
+    () => buildGlobalItemOptions(stockItems, base22kRate, { gold24kRate, silverRate, tenantId: effectiveTenantId }),
+    [stockItems, base22kRate, gold24kRate, silverRate, effectiveTenantId]
   );
   const [customerSearchText, setCustomerSearchText] = useState(
     preselectedCustomer ? `${preselectedCustomer.customer_name} (${preselectedCustomer.phone})` : ''

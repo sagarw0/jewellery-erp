@@ -1,16 +1,23 @@
 import { createClient } from '@supabase/supabase-js';
 import {
   AccountMaster,
+  AuditLogEntry,
   BranchInfo,
+  BullionRateHistoryRecord,
   CustomerRecord,
   DayBookEntry,
   DocumentSequenceConfig,
+  DynamicRoleDefinition,
   Karagir,
   NewOrderBookingRecord,
   PartnerChatMessage,
   PurchaseRecord,
+  RbacModulePermissionMap,
+  RefineryRecord,
+  SalesInvoiceRecord,
   SequenceDocumentType,
   StockItem,
+  StockMovementRecord,
   TenantConfig,
   UserRole,
   Vendor,
@@ -702,7 +709,7 @@ export const cloudService = {
     }
   },
 
-  // Stock
+  // Stock (preserves full extended Jewellery & Barcode attributes via columns + extra_fields JSONB)
   async getStock(tenantId: string = resolveActiveTenantId()): Promise<StockItem[] | null> {
     try {
       const { data, error } = await supabase
@@ -711,17 +718,30 @@ export const cloudService = {
         .eq('tenant_id', tenantId);
       if (error || !data || data.length === 0) return null;
       return data.map((d: any) => ({
+        ...(d.extra_fields && typeof d.extra_fields === 'object' ? d.extra_fields : {}),
         id: d.id,
         branch_id: d.branch_id,
         item_name: d.item_name,
+        item_group: d.item_group || d.extra_fields?.item_group,
+        item_code: d.item_code || d.extra_fields?.item_code,
         qty: Number(d.qty),
         gross_wt: Number(d.gross_wt),
         net_wt: Number(d.net_wt),
         fine_wt: Number(d.fine_wt),
         purity: Number(d.purity),
         category: d.category,
-        tag_no: d.tag_no,
+        tag_no: d.tag_no || undefined,
+        huid: d.huid || d.extra_fields?.huid || undefined,
         is_urd: Boolean(d.is_urd),
+        is_loose: d.is_loose !== null && d.is_loose !== undefined ? Boolean(d.is_loose) : Boolean(d.extra_fields?.is_loose),
+        is_printed: Boolean(d.is_printed ?? d.extra_fields?.is_printed),
+        printed_at: d.printed_at || d.extra_fields?.printed_at,
+        print_count: Number(d.print_count ?? d.extra_fields?.print_count ?? 0),
+        image_url: d.image_url || d.extra_fields?.image_url,
+        source_invoice_no: d.source_invoice_no || d.extra_fields?.source_invoice_no,
+        supplier_name: d.supplier_name || d.extra_fields?.supplier_name,
+        inward_date: d.inward_date || d.extra_fields?.inward_date,
+        barcode_weight: Number(d.barcode_weight ?? d.extra_fields?.barcode_weight ?? 0),
         rate_per_gm: Number(d.rate_per_gm),
         total_value: Number(d.total_value),
       }));
@@ -732,11 +752,65 @@ export const cloudService = {
 
   async saveStockItem(item: StockItem, tenantId: string = resolveActiveTenantId()): Promise<boolean> {
     try {
+      const packedExtras = {
+        ...(item.extra_fields || {}),
+        black_b: item.black_b,
+        stone_wt: item.stone_wt,
+        stone_rate: item.stone_rate,
+        stone_amt: item.stone_amt,
+        diamond_wt: item.diamond_wt,
+        diamond_rate: item.diamond_rate,
+        diamond_amt: item.diamond_amt,
+        bag_wt: item.bag_wt,
+        total_bag_wt: item.total_bag_wt,
+        add_wt: item.add_wt,
+        less_wt: item.less_wt,
+        final_wt: item.final_wt,
+        wastage_pct: item.wastage_pct,
+        wastage_per_gm: item.wastage_per_gm,
+        loss_wt: item.loss_wt,
+        making_per_gm: item.making_per_gm,
+        making_pct: item.making_pct,
+        making_fixed: item.making_fixed,
+        fix_rate: item.fix_rate,
+        making_in_kg: item.making_in_kg,
+        making_on_qty: item.making_on_qty,
+        making_type: item.making_type,
+        vat_pct: item.vat_pct,
+        reorder_val: item.reorder_val,
+        salesman: item.salesman,
+        location: item.location,
+        shelf_tray: item.shelf_tray,
+        size: item.size,
+        manual_tag: item.manual_tag,
+        hsn_code: item.hsn_code,
+        description: item.description,
+        description2: item.description2,
+        code1: item.code1,
+        pur_rate: item.pur_rate,
+        pur_wastage_pct: item.pur_wastage_pct,
+        pur_wastage_per_gm: item.pur_wastage_per_gm,
+        pur_making_per_gm: item.pur_making_per_gm,
+        pur_making_pct: item.pur_making_pct,
+        pur_making_qty: item.pur_making_qty,
+        shape: item.shape,
+        colour: item.colour,
+        clarity: item.clarity,
+        grs_wt1: item.grs_wt1,
+        hallmark_charges: item.hallmark_charges,
+        catalogue_published: item.catalogue_published,
+        shop_id: item.shop_id,
+        catalogue_description: item.catalogue_description,
+        catalogue_price_override: item.catalogue_price_override,
+        catalogue_featured: item.catalogue_featured,
+      };
       const { error } = await supabase.from('erp_stock').upsert({
         id: item.id,
         tenant_id: tenantId,
         branch_id: item.branch_id || 'mumbai',
         item_name: item.item_name,
+        item_group: item.item_group || '',
+        item_code: item.item_code || '',
         qty: item.qty,
         gross_wt: item.gross_wt,
         net_wt: item.net_wt,
@@ -744,10 +818,35 @@ export const cloudService = {
         purity: item.purity,
         category: item.category,
         tag_no: item.tag_no || '',
+        huid: item.huid || '',
         is_urd: item.is_urd,
+        is_loose: Boolean(item.is_loose),
+        is_printed: Boolean(item.is_printed),
+        printed_at: item.printed_at || null,
+        print_count: Number(item.print_count || 0),
+        image_url: item.image_url || null,
+        source_invoice_no: item.source_invoice_no || null,
+        supplier_name: item.supplier_name || null,
+        inward_date: item.inward_date || null,
+        barcode_weight: Number(item.barcode_weight || 0),
         rate_per_gm: item.rate_per_gm,
         total_value: item.total_value,
+        extra_fields: packedExtras,
+        updated_at: new Date().toISOString(),
       }, { onConflict: 'id' });
+      return !error;
+    } catch {
+      return false;
+    }
+  },
+
+  async deleteStockItem(id: string, tenantId: string = resolveActiveTenantId()): Promise<boolean> {
+    try {
+      const { error } = await supabase
+        .from('erp_stock')
+        .delete()
+        .eq('id', id)
+        .eq('tenant_id', tenantId);
       return !error;
     } catch {
       return false;
@@ -911,12 +1010,15 @@ export const cloudService = {
     code: string;
     name: string;
     role: UserRole;
+    roles?: string[];
+    module_permissions?: RbacModulePermissionMap;
     branch: string;
     branchId: string;
     password?: string;
     email?: string;
     phone?: string;
     status: 'Active' | 'Suspended';
+    lastActive?: string;
     isOwner?: boolean;
     tenant_id: string;
   }> | null> {
@@ -930,12 +1032,15 @@ export const cloudService = {
         code: d.employee_code,
         name: d.name,
         role: (d.role || 'Cashier') as UserRole,
-        branch: d.assigned_branch_id || 'Showroom Branch',
+        roles: Array.isArray(d.roles) && d.roles.length > 0 ? d.roles : [d.role || 'Cashier'],
+        module_permissions: (d.module_permissions || {}) as RbacModulePermissionMap,
+        branch: d.branch_label || d.assigned_branch_id || 'Showroom Branch',
         branchId: d.assigned_branch_id || 'all',
         password: d.password || (d.is_owner ? 'admin123' : 'demo123'),
         email: d.email || '',
         phone: d.phone || '',
         status: d.status === 'Suspended' ? 'Suspended' : 'Active',
+        lastActive: d.last_active || d.created_at,
         isOwner: Boolean(d.is_owner),
         tenant_id: d.tenant_id || tenantId,
       }));
@@ -949,6 +1054,9 @@ export const cloudService = {
       code: string;
       name: string;
       role: UserRole;
+      roles?: string[];
+      module_permissions?: RbacModulePermissionMap;
+      branch?: string;
       branchId: string;
       password?: string;
       email?: string;
@@ -968,12 +1076,16 @@ export const cloudService = {
           employee_code: user.code,
           name: user.name,
           role: user.role,
+          roles: user.roles && user.roles.length > 0 ? user.roles : [user.role],
+          module_permissions: user.module_permissions || {},
           assigned_branch_id: String(user.branchId || 'all'),
+          branch_label: user.branch || String(user.branchId || 'All Branches'),
           password: user.password || '',
           email: user.email || '',
           phone: user.phone || '',
           status: user.status || 'Active',
           is_owner: Boolean(user.isOwner),
+          last_active: new Date().toISOString(),
         },
         { onConflict: 'tenant_id,employee_code' }
       );
@@ -989,6 +1101,9 @@ export const cloudService = {
       code: string;
       name: string;
       role: UserRole;
+      roles?: string[];
+      module_permissions?: RbacModulePermissionMap;
+      branch?: string;
       branchId: string;
       password?: string;
       email?: string;
@@ -1001,6 +1116,20 @@ export const cloudService = {
   ): Promise<boolean> {
     const res = await this.saveStaffUserWithResult(user, tenantId);
     return res.ok;
+  },
+
+  async deleteStaffUser(employeeCode: string, tenantId: string = resolveActiveTenantId()): Promise<boolean> {
+    try {
+      const { error } = await supabase
+        .from('erp_staff_users')
+        .delete()
+        .eq('tenant_id', tenantId)
+        .eq('employee_code', employeeCode)
+        .eq('is_owner', false);
+      return !error;
+    } catch {
+      return false;
+    }
   },
 
   // Microsoft Teams-Style Collaboration Chat (Shop <-> Vendor <-> Karagir)
@@ -1033,6 +1162,341 @@ export const cloudService = {
       return !error;
     } catch {
       return false;
+    }
+  },
+
+  // Sales Invoices & Refineries Cloud Sync
+  async saveSalesInvoice(inv: SalesInvoiceRecord, tenantId: string = resolveActiveTenantId()): Promise<boolean> {
+    try {
+      const { error } = await supabase.from('erp_sales_invoices').upsert(
+        {
+          id: inv.id,
+          tenant_id: inv.tenant_id || tenantId,
+          branch_id: inv.branch_id || 'mumbai',
+          invoice_no: inv.invoice_no,
+          invoice_date: inv.invoice_date,
+          customer_code: inv.customer_code || null,
+          customer_name: inv.customer_name,
+          customer_phone: inv.customer_phone || null,
+          total_bill: inv.total_bill,
+          cash_received: inv.cash_received,
+          bank_received: inv.bank_received,
+          urd_amount: inv.urd_amount,
+          net_due: inv.net_due,
+          payload: inv,
+        },
+        { onConflict: 'id' }
+      );
+      return !error;
+    } catch {
+      return false;
+    }
+  },
+
+  async saveRefineryRecord(rec: RefineryRecord, tenantId: string = resolveActiveTenantId()): Promise<boolean> {
+    try {
+      const { error } = await supabase.from('erp_refineries').upsert(
+        {
+          id: rec.id,
+          tenant_id: tenantId,
+          branch_id: rec.branch_id || 'mumbai',
+          voucher_no: rec.header.invoice_no,
+          refinery_name: rec.header.refinery_name,
+          payload: rec,
+        },
+        { onConflict: 'id' }
+      );
+      return !error;
+    } catch {
+      return false;
+    }
+  },
+
+  // Master Items & Opening Stock Pool
+  async getMasterItems(tenantId: string = resolveActiveTenantId()): Promise<any[] | null> {
+    try {
+      const { data, error } = await supabase.from('erp_master_items').select('*').eq('tenant_id', tenantId);
+      if (error || !data) return null;
+      return data;
+    } catch {
+      return null;
+    }
+  },
+
+  async saveMasterItem(row: any, tenantId: string = resolveActiveTenantId()): Promise<boolean> {
+    try {
+      const { error } = await supabase.from('erp_master_items').upsert(
+        {
+          id: row.id || `mi-${row.code}`,
+          tenant_id: tenantId,
+          branch_id: row.branch_id || 'mumbai',
+          item_code: row.code,
+          item_name: row.name,
+          item_group: row.group || '22K Gold',
+          item_category: row.category || 'Gold',
+          item_type: row.itemType || 'Ornament',
+          purity: Number(row.purity) || 0,
+          default_gross_wt: Number(row.defaultWt) || 0,
+          black_beads_wt: Number(row.blackB) || 0,
+          stone_wt: Number(row.stoneWt) || 0,
+          diamond_wt: Number(row.diamondWt) || 0,
+          bag_wt: Number(row.bagWt) || 0,
+          loss_wt: Number(row.lossWt) || 0,
+          loss_pct: Number(row.lossPct) || 0,
+          sales_wastage_pct: Number(row.salesWastagePct) || 0,
+          making_type: row.makingType || 'Making Gram',
+          making_rate: Number(row.mkgGm) || 0,
+          making_discount_pct: Number(row.discPct) || 0,
+          stone_rate: Number(row.stoneRate) || 0,
+          diamond_rate: Number(row.diamondRate) || 0,
+          fix_rate: Number(row.fixRate) || 0,
+          pur_rate: Number(row.purRate) || 0,
+          pur_wastage_pct: Number(row.purWast) || 0,
+          pur_making_gm: Number(row.purMkg) || 0,
+          reorder_val: Number(row.reorderVal) || 0,
+          huid: row.huid || '',
+          hallmark_charges: Number(row.hallChg) || 45,
+          hsn_code: row.hsn || '71131910',
+          uom: row.uom || 'GRAM',
+          salesman: row.salesman || '',
+          location: row.location || '',
+          shelf_tray: row.shelfTray || '',
+          size: row.size || '',
+          description: row.description || '',
+          image_url: row.imageUrl || null,
+          extra_fields: row.extra_fields || {},
+          total_stock_wt: Number(row.total_stock_wt || 0),
+          remaining_stock_wt: Number(row.remaining_stock_wt || 0),
+          total_stock_qty: Math.round(Number(row.total_stock_qty || 0)),
+          remaining_stock_qty: Math.round(Number(row.remaining_stock_qty || 0)),
+          updated_at: new Date().toISOString(),
+        },
+        { onConflict: 'tenant_id,item_code' }
+      );
+      return !error;
+    } catch {
+      return false;
+    }
+  },
+
+  async deleteMasterItem(itemCode: string, tenantId: string = resolveActiveTenantId()): Promise<boolean> {
+    try {
+      const { error } = await supabase
+        .from('erp_master_items')
+        .delete()
+        .eq('tenant_id', tenantId)
+        .eq('item_code', itemCode);
+      return !error;
+    } catch {
+      return false;
+    }
+  },
+
+  // Stock Movement Logs (Transfer Loose <-> Barcode Audit Trail)
+  async getStockMovements(tenantId: string = resolveActiveTenantId()): Promise<StockMovementRecord[] | null> {
+    try {
+      const { data, error } = await supabase
+        .from('erp_stock_movements')
+        .select('*')
+        .eq('tenant_id', tenantId)
+        .order('created_at', { ascending: false })
+        .limit(200);
+      if (error || !data) return null;
+      return data as StockMovementRecord[];
+    } catch {
+      return null;
+    }
+  },
+
+  async saveStockMovement(mv: StockMovementRecord, tenantId: string = resolveActiveTenantId()): Promise<boolean> {
+    try {
+      const { error } = await supabase.from('erp_stock_movements').upsert(
+        {
+          ...mv,
+          tenant_id: mv.tenant_id || tenantId,
+        },
+        { onConflict: 'id' }
+      );
+      return !error;
+    } catch {
+      return false;
+    }
+  },
+
+  // Organization-Scoped Grid Configuration
+  async getGridConfig(screenKey: string, tenantId: string = resolveActiveTenantId()): Promise<any | null> {
+    try {
+      const { data, error } = await supabase
+        .from('erp_grid_configs')
+        .select('*')
+        .eq('tenant_id', tenantId)
+        .eq('screen_key', screenKey)
+        .maybeSingle();
+      if (error || !data) return null;
+      return data.config;
+    } catch {
+      return null;
+    }
+  },
+
+  async saveGridConfig(
+    screenKey: string,
+    config: unknown,
+    updatedBy?: string,
+    tenantId: string = resolveActiveTenantId()
+  ): Promise<boolean> {
+    try {
+      const { error } = await supabase.from('erp_grid_configs').upsert(
+        {
+          id: `${tenantId}::${screenKey}`,
+          tenant_id: tenantId,
+          screen_key: screenKey,
+          config,
+          updated_by: updatedBy || 'OWNER',
+          updated_at: new Date().toISOString(),
+        },
+        { onConflict: 'tenant_id,screen_key' }
+      );
+      return !error;
+    } catch {
+      return false;
+    }
+  },
+
+  // Live Bullion Rate History
+  async getBullionRateHistory(tenantId: string = resolveActiveTenantId()): Promise<BullionRateHistoryRecord[] | null> {
+    try {
+      const { data, error } = await supabase
+        .from('erp_bullion_rate_history')
+        .select('*')
+        .eq('tenant_id', tenantId)
+        .order('fetched_at', { ascending: false })
+        .limit(50);
+      if (error || !data) return null;
+      return data as BullionRateHistoryRecord[];
+    } catch {
+      return null;
+    }
+  },
+
+  async saveBullionRateSnapshot(
+    snap: BullionRateHistoryRecord,
+    tenantId: string = resolveActiveTenantId()
+  ): Promise<boolean> {
+    try {
+      const { error } = await supabase.from('erp_bullion_rate_history').upsert(
+        {
+          ...snap,
+          tenant_id: snap.tenant_id || tenantId,
+        },
+        { onConflict: 'id' }
+      );
+      return !error;
+    } catch {
+      return false;
+    }
+  },
+
+  // Dynamic RBAC Roles & Permissions + Audit Logs + Server RPC
+  async getRolesPermissions(tenantId: string = resolveActiveTenantId()): Promise<DynamicRoleDefinition[] | null> {
+    try {
+      const { data, error } = await supabase
+        .from('erp_roles_permissions')
+        .select('*')
+        .eq('tenant_id', tenantId);
+      if (error || !data) return null;
+      return data as DynamicRoleDefinition[];
+    } catch {
+      return null;
+    }
+  },
+
+  async saveRolePermission(
+    role: DynamicRoleDefinition,
+    tenantId: string = resolveActiveTenantId()
+  ): Promise<boolean> {
+    try {
+      const tId = role.tenant_id || tenantId;
+      const { error } = await supabase.from('erp_roles_permissions').upsert(
+        {
+          id: role.id || `${tId}::${role.role_name}`,
+          tenant_id: tId,
+          role_name: role.role_name,
+          description: role.description,
+          is_system: Boolean(role.is_system),
+          is_active: role.is_active !== false,
+          permissions: role.permissions || {},
+          updated_at: new Date().toISOString(),
+        },
+        { onConflict: 'tenant_id,role_name' }
+      );
+      return !error;
+    } catch {
+      return false;
+    }
+  },
+
+  async deleteRolePermission(roleName: string, tenantId: string = resolveActiveTenantId()): Promise<boolean> {
+    try {
+      const { error } = await supabase
+        .from('erp_roles_permissions')
+        .delete()
+        .eq('tenant_id', tenantId)
+        .eq('role_name', roleName)
+        .eq('is_system', false);
+      return !error;
+    } catch {
+      return false;
+    }
+  },
+
+  async getAuditLogs(tenantId: string = resolveActiveTenantId()): Promise<AuditLogEntry[] | null> {
+    try {
+      const { data, error } = await supabase
+        .from('erp_audit_logs')
+        .select('*')
+        .eq('tenant_id', tenantId)
+        .order('created_at', { ascending: false })
+        .limit(200);
+      if (error || !data) return null;
+      return data as AuditLogEntry[];
+    } catch {
+      return null;
+    }
+  },
+
+  async saveAuditLog(entry: AuditLogEntry, tenantId: string = resolveActiveTenantId()): Promise<boolean> {
+    try {
+      const { error } = await supabase.from('erp_audit_logs').upsert(
+        {
+          ...entry,
+          tenant_id: entry.tenant_id || tenantId,
+        },
+        { onConflict: 'id' }
+      );
+      return !error;
+    } catch {
+      return false;
+    }
+  },
+
+  async verifyStaffPermissionRpc(
+    empCode: string,
+    moduleKey: string,
+    actionKey: string,
+    tenantId: string = resolveActiveTenantId()
+  ): Promise<boolean | null> {
+    try {
+      const { data, error } = await supabase.rpc('verify_staff_permission', {
+        p_tenant_id: tenantId,
+        p_emp_code: empCode,
+        p_module: moduleKey,
+        p_action: actionKey,
+      });
+      if (error || typeof data !== 'boolean') return null;
+      return data;
+    } catch {
+      return null;
     }
   },
 };

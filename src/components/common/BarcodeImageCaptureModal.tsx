@@ -139,11 +139,14 @@ export const BarcodeImageCaptureModal: React.FC<BarcodeImageCaptureModalProps> =
 
   return createPortal(
     <div
+      data-modal-layer="true"
       style={{ top: 0, left: 0, right: 0, bottom: 0, margin: 0 }}
       className="fixed inset-0 z-[120] flex items-center justify-center p-3 bg-slate-950/75 backdrop-blur-[2px]"
-      onClick={() => {
-        stopCamera();
-        onClose();
+      onMouseDown={(e) => {
+        if (e.target === e.currentTarget) {
+          stopCamera();
+          onClose();
+        }
       }}
     >
       <div

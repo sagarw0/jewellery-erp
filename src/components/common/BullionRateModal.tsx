@@ -10,16 +10,19 @@ import {
   Sliders,
   Share2,
   Check,
-  Building,
   Sparkles,
-  Info,
   X,
-  Printer,
   Edit3,
   Flame,
-  Scale
+  Scale,
+  AlertTriangle,
+  History,
+  Settings,
 } from 'lucide-react';
-import { BullionRateData, bullionRatesService, calculateAllKaratRates } from '../../services/bullionRatesService';
+import {
+  BullionRateData,
+  bullionRatesService,
+} from '../../services/bullionRatesService';
 import { formatCurrency } from '../../utils/calculations';
 import { useTheme } from '../../context/ThemeContext';
 import { WhatsAppShareModal } from './WhatsAppShareModal';
@@ -31,6 +34,7 @@ interface BullionRateModalProps {
   onApplyRates: (gold24k: number, gold22k: number, silver: number) => void;
   companyName?: string;
   addressLine?: string;
+  canConfigureProvider?: boolean;
 }
 
 export const BullionRateModal: React.FC<BullionRateModalProps> = ({
@@ -39,17 +43,26 @@ export const BullionRateModal: React.FC<BullionRateModalProps> = ({
   onApplyRates,
   companyName,
   addressLine,
+  canConfigureProvider = true,
 }) => {
   const { currentTheme, isDark } = useTheme();
   const [rates, setRates] = useState<BullionRateData>(bullionRatesService.getRates());
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [isManualEdit, setIsManualEdit] = useState(false);
+  const [showProviderPanel, setShowProviderPanel] = useState(false);
+  const [showHistoryPanel, setShowHistoryPanel] = useState(false);
+  const [rateHistory, setRateHistory] = useState(() => bullionRatesService.getRateHistory());
 
-  // Editable fields for manual override
+  // Editable fields for manual override & provider configuration
   const [manual24k, setManual24k] = useState(rates.gold24k);
   const [manualSilver, setManualSilver] = useState(rates.silver999);
   const [markupGold, setMarkupGold] = useState(rates.showroomMarkupGold || 0);
   const [markupSilver, setMarkupSilver] = useState(rates.showroomMarkupSilver || 0);
+  const [importDutyPct, setImportDutyPct] = useState(rates.providerConfig?.importDutyPct ?? 6.5);
+  const [providerMode, setProviderMode] = useState(rates.providerConfig?.provider || 'gold_api_fx');
+  const [customUrl, setCustomUrl] = useState(rates.providerConfig?.customEndpointUrl || '');
+  const [newPurityName, setNewPurityName] = useState('');
+  const [newPurityPct, setNewPurityPct] = useState(83.3);
   const [applySuccess, setApplySuccess] = useState(false);
 
   // WhatsApp share modal state
@@ -63,20 +76,49 @@ export const BullionRateModal: React.FC<BullionRateModalProps> = ({
       setManualSilver(updated.silver999);
       setMarkupGold(updated.showroomMarkupGold);
       setMarkupSilver(updated.showroomMarkupSilver);
+      setImportDutyPct(updated.providerConfig?.importDutyPct ?? 6.5);
+      setProviderMode(updated.providerConfig?.provider || 'gold_api_fx');
+      setCustomUrl(updated.providerConfig?.customEndpointUrl || '');
+      setRateHistory(bullionRatesService.getRateHistory());
     });
     return () => unsubscribe();
   }, []);
 
   if (!isOpen) return null;
 
-  // Handle manual refresh
+  // Manual refresh passes allowOverwriteManual=true only when explicitly invoked
   const handleRefresh = async () => {
     setIsRefreshing(true);
     try {
-      await bullionRatesService.fetchLiveRates(true);
+      await bullionRatesService.fetchLiveRates(true, true);
     } finally {
-      setTimeout(() => setIsRefreshing(false), 600);
+      setTimeout(() => setIsRefreshing(false), 450);
     }
+  };
+
+  const handleSaveProviderConfig = () => {
+    if (!canConfigureProvider) return;
+    bullionRatesService.updateProviderConfig({
+      provider: providerMode,
+      customEndpointUrl: customUrl,
+      importDutyPct,
+    });
+    setShowProviderPanel(false);
+    handleRefresh();
+  };
+
+  const handleAddCustomPurity = () => {
+    if (!canConfigureProvider || !newPurityName.trim() || newPurityPct <= 0) return;
+    const next = [
+      ...(rates.customPurities || []),
+      {
+        name: newPurityName.trim(),
+        purityPct: Number(newPurityPct),
+        ratePerGm: Math.round((rates.gold24k * Number(newPurityPct)) / 100),
+      },
+    ];
+    bullionRatesService.setCustomPurities(next);
+    setNewPurityName('');
   };
 
   // Handle toggling rate lock
@@ -114,52 +156,104 @@ export const BullionRateModal: React.FC<BullionRateModalProps> = ({
   const tenantProfile = resolveActiveTenantProfile();
   const displayCompany = (companyName || tenantProfile.company_name || 'Swarna ERP').toUpperCase();
   const displayLocation = addressLine || tenantProfile.headquarters || 'Main Showroom';
-  const rateCardMessage = `✨ *${displayCompany} & BULLION* ✨\n📅 *Daily Bullion Rate Card • ${todayDate}*\n━━━━━━━━━━━━━━━━━━━━\n🥇 *GOLD RATES:*\n• 24K Pure (999): ₹${rates.gold24k.toLocaleString('en-IN')}/gm (₹${rates.gold24kTola.toLocaleString('en-IN')}/10g)\n• 22K Hallmark (916): ₹${rates.gold22k.toLocaleString('en-IN')}/gm (₹${rates.gold22kTola.toLocaleString('en-IN')}/10g)\n• 18K Diamond (750): ₹${rates.gold18k.toLocaleString('en-IN')}/gm\n• 14K Studded (585): ₹${rates.gold14k.toLocaleString('en-IN')}/gm\n\n🥈 *SILVER RATES:*\n• Fine Silver (999): ₹${rates.silver999.toLocaleString('en-IN')}/gm (₹${rates.silverKg.toLocaleString('en-IN')}/Kg)\n• Sterling Silver (925): ₹${rates.silver925.toLocaleString('en-IN')}/gm\n━━━━━━━━━━━━━━━━━━━━\n📌 _Rates subject to market fluctuation. Hallmark 100% Guaranteed._\n📍 ${displayLocation}`;
+  const rateCardMessage = `✨ *${displayCompany} & BULLION* ✨\n📅 *Daily Bullion Rate Card • ${todayDate}*\n━━━━━━━━━━━━━━━━━━━━\n🥇 *GOLD RATES:*\n• 24K Pure (999): ₹${rates.gold24k.toLocaleString('en-IN')}/gm (₹${rates.gold24kTola.toLocaleString('en-IN')}/10g)\n• 22K Hallmark (916): ₹${rates.gold22k.toLocaleString('en-IN')}/gm (₹${rates.gold22kTola.toLocaleString('en-IN')}/10g)\n• 20K Hallmark (833): ₹${rates.gold20k.toLocaleString('en-IN')}/gm\n• 18K Diamond (750): ₹${rates.gold18k.toLocaleString('en-IN')}/gm\n• 14K Studded (585): ₹${rates.gold14k.toLocaleString('en-IN')}/gm\n\n🥈 *SILVER RATES:*\n• Fine Silver (999): ₹${rates.silver999.toLocaleString('en-IN')}/gm (₹${rates.silverKg.toLocaleString('en-IN')}/Kg)\n• Sterling Silver (925): ₹${rates.silver925.toLocaleString('en-IN')}/gm\n━━━━━━━━━━━━━━━━━━━━\n📌 _Source: ${rates.source} • Updated ${rates.lastUpdated}._\n📍 ${displayLocation}`;
 
   const modalContent = (
-    <div className="fixed inset-0 z-[100] flex items-center justify-center p-3 sm:p-4 bg-black/70 backdrop-blur-md animate-in fade-in duration-200">
+    <div
+      data-modal-layer="true"
+      className="fixed inset-0 z-[100] flex items-center justify-center p-3 sm:p-4 bg-black/70 backdrop-blur-md animate-in fade-in duration-200"
+      onMouseDown={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+    >
       <div
-        className={`w-full max-w-4xl rounded-3xl border shadow-lg overflow-hidden flex flex-col max-h-[92vh] transition-all ${
+        className={`w-full max-w-5xl rounded-3xl border shadow-lg overflow-hidden flex flex-col max-h-[92vh] transition-all ${
           isDark
             ? 'bg-[#181C20] border-[#23282D] text-[#F8FAFC]'
             : 'bg-white border-slate-200 text-slate-900'
         }`}
       >
         {/* Modal Header */}
-        <div className={`px-6 py-4 border-b flex items-center justify-between ${currentTheme.headerBg}`}>
+        <div className={`px-6 py-4 border-b flex items-center justify-between gap-2 ${currentTheme.headerBg}`}>
           <div className="flex items-center space-x-3">
             <div className="p-2.5 rounded-2xl bg-gradient-to-tr from-amber-500 via-amber-400 to-yellow-600 text-slate-950 shadow-xs flex items-center justify-center">
               <Coins className="w-5 h-5 text-inherit" />
             </div>
             <div>
-              <div className="flex items-center space-x-2">
+              <div className="flex flex-wrap items-center gap-2">
                 <h2 className="text-base font-semibold tracking-tight font-sans">
                   All India Bullion Rate Center (IBJA / MCX Spot)
                 </h2>
                 <span
-                  className={`text-[10px] px-2.5 py-0.5 rounded-full font-medium border flex items-center space-x-1.5 ${
+                  data-testid="bullion-live-status-badge"
+                  className={`text-[10px] px-2.5 py-0.5 rounded-full font-bold border flex items-center space-x-1.5 ${
                     rates.isLocked
                       ? 'bg-amber-500/20 text-amber-300 border-amber-400/40'
-                      : 'bg-emerald-500/20 text-emerald-300 border-emerald-400/40'
+                      : rates.isManualOverride
+                        ? 'bg-sky-500/20 text-sky-300 border-sky-400/40'
+                        : rates.isStale || !rates.isLive
+                          ? 'bg-rose-500/20 text-rose-300 border-rose-400/40'
+                          : 'bg-emerald-500/20 text-emerald-300 border-emerald-400/40'
                   }`}
                 >
                   <span
                     className={`w-1.5 h-1.5 rounded-full ${
-                      rates.isLocked ? 'bg-amber-400' : 'bg-emerald-400'
+                      rates.isLocked
+                        ? 'bg-amber-400'
+                        : rates.isManualOverride
+                          ? 'bg-sky-400'
+                          : rates.isStale || !rates.isLive
+                            ? 'bg-rose-400'
+                            : 'bg-emerald-400'
                     }`}
                   />
-                  <span>{rates.isLocked ? 'Showroom Locked' : '● Live Feed Active'}</span>
+                  <span>
+                    {rates.isLocked
+                      ? 'Showroom Locked'
+                      : rates.isManualOverride
+                        ? 'Manual Override Protected'
+                        : rates.isStale || !rates.isLive
+                          ? 'Stale Data (Provider Offline)'
+                          : 'Live Feed Active'}
+                  </span>
                 </span>
               </div>
-              <p className={`text-xs ${isDark ? 'text-slate-300' : 'text-slate-500'}`}>
-                Source: <span className="font-semibold">{rates.source}</span> • Last Synced: <span className="font-mono font-medium">{rates.lastUpdated}</span>
+              <p className={`text-xs ${isDark ? 'text-slate-300' : 'text-slate-600'}`}>
+                Provider: <span className="font-semibold">{rates.providerName || rates.source}</span> • Updated:{' '}
+                <span className="font-mono font-medium">{rates.lastUpdated}</span>
+                {rates.spotXauUsd ? ` • XAU $${rates.spotXauUsd}/oz • ₹${rates.usdInrRate}/$` : ''}
               </p>
             </div>
           </div>
 
-          <div className="flex items-center space-x-2">
-            {/* Instant Refresh Button */}
+          <div className="flex items-center gap-1.5 shrink-0">
+            {canConfigureProvider && (
+              <button
+                type="button"
+                onClick={() => setShowProviderPanel((p) => !p)}
+                className={`px-2.5 py-1.5 rounded-xl border text-xs font-semibold flex items-center space-x-1 cursor-pointer ${
+                  isDark ? 'bg-white/10 border-white/20 text-white' : 'bg-slate-100 border-slate-300 text-slate-700'
+                }`}
+              >
+                <Settings className="w-3.5 h-3.5" />
+                <span className="hidden md:inline">Provider</span>
+              </button>
+            )}
             <button
+              type="button"
+              onClick={() => {
+                setRateHistory(bullionRatesService.getRateHistory());
+                setShowHistoryPanel((h) => !h);
+              }}
+              className={`px-2.5 py-1.5 rounded-xl border text-xs font-semibold flex items-center space-x-1 cursor-pointer ${
+                isDark ? 'bg-white/10 border-white/20 text-white' : 'bg-slate-100 border-slate-300 text-slate-700'
+              }`}
+            >
+              <History className="w-3.5 h-3.5" />
+              <span className="hidden md:inline">History ({rateHistory.length})</span>
+            </button>
+            <button
+              type="button"
               onClick={handleRefresh}
               disabled={isRefreshing || rates.isLocked}
               className={`px-3 py-1.5 rounded-xl border text-xs font-semibold flex items-center space-x-1.5 transition-all cursor-pointer ${
@@ -169,10 +263,10 @@ export const BullionRateModal: React.FC<BullionRateModalProps> = ({
                   ? 'bg-white/10 hover:bg-white/20 border-white/20 text-white'
                   : 'bg-slate-100 hover:bg-slate-200 border-slate-300 text-slate-700'
               }`}
-              title="Fetch latest market rates"
+              title="Manual live rate refresh"
             >
               <RefreshCw className={`w-3.5 h-3.5 ${isRefreshing ? 'animate-spin text-amber-400' : ''}`} />
-              <span className="hidden sm:inline">{isRefreshing ? 'Syncing...' : 'Refresh'}</span>
+              <span className="hidden sm:inline">{isRefreshing ? 'Syncing...' : 'Refresh Live'}</span>
             </button>
 
             {/* Lock / Freeze Rate Button */}
@@ -204,8 +298,199 @@ export const BullionRateModal: React.FC<BullionRateModalProps> = ({
         </div>
 
         {/* Modal Body */}
-        <div className="p-6 space-y-6 overflow-y-auto flex-1">
-          {/* 1. Six Metallic Rate Cards Grid */}
+        <div className="p-6 space-y-5 overflow-y-auto flex-1">
+          {/* Stale / Offline / Manual Override Banner */}
+          {(rates.isStale || rates.error) && (
+            <div
+              data-testid="bullion-stale-banner"
+              className="px-4 py-2.5 rounded-xl border border-amber-500/40 bg-amber-500/15 text-amber-500 text-xs font-semibold flex flex-wrap items-center justify-between gap-2"
+            >
+              <div className="flex items-center space-x-2">
+                <AlertTriangle className="w-4 h-4 shrink-0" />
+                <span>
+                  <strong>Stale Rate Alert:</strong>{' '}
+                  {rates.error || 'Provider offline — showing last retrieved real bullion rates.'}{' '}
+                  (Last valid sync: {rates.lastUpdatedIso?.slice(0, 19).replace('T', ' ')})
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={handleRefresh}
+                className="px-2.5 py-1 rounded-lg bg-amber-500 text-slate-950 font-bold text-[11px] cursor-pointer"
+              >
+                Retry Live Sync
+              </button>
+            </div>
+          )}
+
+          {rates.isManualOverride && (
+            <div className="px-4 py-2 rounded-xl border border-sky-500/40 bg-sky-500/10 text-sky-400 text-xs font-semibold flex flex-wrap items-center justify-between gap-2">
+              <span>
+                Manual Showroom Board override active. Background polling will NOT overwrite your rates until resumed.
+              </span>
+              <button
+                type="button"
+                onClick={() => bullionRatesService.resumeLiveFeed()}
+                className="px-2.5 py-1 rounded-lg bg-sky-600 text-white font-bold text-[11px] cursor-pointer"
+              >
+                Resume Live Auto-Feed
+              </button>
+            </div>
+          )}
+
+          {/* Transparent Formula Bar */}
+          {rates.conversionFormula && (
+            <div
+              className={`px-3.5 py-2 rounded-xl border text-[11px] font-mono flex flex-wrap items-center justify-between gap-2 ${
+                isDark ? 'bg-white/[0.03] border-white/10 text-slate-300' : 'bg-slate-50 border-slate-200 text-slate-700'
+              }`}
+            >
+              <span>Formula: <strong>{rates.conversionFormula}</strong></span>
+              <span>Duty &amp; Basis: <strong>{rates.providerConfig?.importDutyPct ?? 6.5}%</strong></span>
+            </div>
+          )}
+
+          {/* Provider Configuration Drawer */}
+          {showProviderPanel && canConfigureProvider && (
+            <div
+              className={`p-4 rounded-2xl border space-y-3 ${
+                isDark ? 'bg-slate-900/80 border-amber-500/30' : 'bg-amber-50/40 border-amber-200'
+              }`}
+            >
+              <div className="flex items-center justify-between">
+                <h4 className="text-xs font-bold uppercase tracking-wider">Bullion Feed Provider &amp; Purity Config</h4>
+                <button
+                  type="button"
+                  onClick={() => setShowProviderPanel(false)}
+                  className="text-xs opacity-70 cursor-pointer"
+                >
+                  Close
+                </button>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 text-xs">
+                <div>
+                  <label className="block text-[10.5px] font-semibold mb-1">Authorized Data Source</label>
+                  <select
+                    value={providerMode}
+                    onChange={(e) => setProviderMode(e.target.value as any)}
+                    className={`w-full px-2.5 py-1.5 rounded-lg border ${
+                      isDark ? 'bg-slate-800 border-white/20 text-white' : 'bg-white border-slate-300'
+                    }`}
+                  >
+                    <option value="gold_api_fx">Live Spot XAU/XAG + Open ER-API FX</option>
+                    <option value="custom_json_endpoint">Authorized Custom JSON Endpoint</option>
+                    <option value="manual_board">Manual Association Board Only</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-[10.5px] font-semibold mb-1">Customs Duty &amp; Local Basis (%)</label>
+                  <input
+                    type="number"
+                    step={0.1}
+                    value={importDutyPct}
+                    onChange={(e) => setImportDutyPct(parseFloat(e.target.value) || 0)}
+                    className={`w-full px-2.5 py-1.5 rounded-lg border font-mono ${
+                      isDark ? 'bg-slate-800 border-white/20 text-white' : 'bg-white border-slate-300'
+                    }`}
+                  />
+                </div>
+                <div className="flex items-end">
+                  <button
+                    type="button"
+                    onClick={handleSaveProviderConfig}
+                    className="w-full py-1.5 rounded-lg bg-[#97144d] text-white font-bold cursor-pointer"
+                  >
+                    Save Provider &amp; Sync
+                  </button>
+                </div>
+              </div>
+              {providerMode === 'custom_json_endpoint' && (
+                <div>
+                  <label className="block text-[10.5px] font-semibold mb-1">Custom Authorized JSON API URL</label>
+                  <input
+                    type="url"
+                    placeholder="https://api.example.com/v1/bullion-rates"
+                    value={customUrl}
+                    onChange={(e) => setCustomUrl(e.target.value)}
+                    className={`w-full px-2.5 py-1.5 rounded-lg border font-mono text-xs ${
+                      isDark ? 'bg-slate-800 border-white/20 text-white' : 'bg-white border-slate-300'
+                    }`}
+                  />
+                </div>
+              )}
+              <div className="flex flex-wrap items-center gap-2 pt-1 border-t border-white/10 text-xs">
+                <span className="font-semibold text-[11px]">Add Custom Purity:</span>
+                <input
+                  type="text"
+                  placeholder="e.g. 21K Arabic (875)"
+                  value={newPurityName}
+                  onChange={(e) => setNewPurityName(e.target.value)}
+                  className={`px-2 py-1 rounded border w-40 ${
+                    isDark ? 'bg-slate-800 border-white/20 text-white' : 'bg-white border-slate-300'
+                  }`}
+                />
+                <input
+                  type="number"
+                  step={0.1}
+                  value={newPurityPct}
+                  onChange={(e) => setNewPurityPct(parseFloat(e.target.value) || 0)}
+                  className={`px-2 py-1 rounded border w-20 font-mono ${
+                    isDark ? 'bg-slate-800 border-white/20 text-white' : 'bg-white border-slate-300'
+                  }`}
+                />
+                <button
+                  type="button"
+                  onClick={handleAddCustomPurity}
+                  className="px-2.5 py-1 rounded bg-emerald-600 text-white font-bold cursor-pointer"
+                >
+                  + Add Purity
+                </button>
+              </div>
+            </div>
+          )}
+
+          {/* Rate History Log Drawer */}
+          {showHistoryPanel && (
+            <div
+              className={`p-3 rounded-2xl border max-h-44 overflow-y-auto text-xs ${
+                isDark ? 'bg-slate-900/70 border-white/15' : 'bg-slate-50 border-slate-200'
+              }`}
+            >
+              <div className="font-bold mb-2">Recent Bullion Rate Audit History ({rateHistory.length})</div>
+              {rateHistory.length === 0 ? (
+                <div className="opacity-70">No rate snapshots recorded yet in this session.</div>
+              ) : (
+                <table className="w-full text-[11px] font-mono">
+                  <thead>
+                    <tr className="text-left opacity-70">
+                      <th className="py-1">Timestamp</th>
+                      <th className="py-1">24K</th>
+                      <th className="py-1">22K</th>
+                      <th className="py-1">20K</th>
+                      <th className="py-1">18K</th>
+                      <th className="py-1">Silver</th>
+                      <th className="py-1">Source</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {rateHistory.slice(0, 12).map((h) => (
+                      <tr key={h.id} className="border-t border-white/10">
+                        <td className="py-1">{h.fetched_at.slice(0, 19).replace('T', ' ')}</td>
+                        <td className="py-1">₹{h.gold_24k}</td>
+                        <td className="py-1">₹{h.gold_22k}</td>
+                        <td className="py-1">₹{h.gold_20k}</td>
+                        <td className="py-1">₹{h.gold_18k}</td>
+                        <td className="py-1">₹{h.silver_999}</td>
+                        <td className="py-1 font-sans">{h.provider}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              )}
+            </div>
+          )}
+
+          {/* 1. Metallic Rate Cards Grid */}
           <div>
             <div className="flex items-center justify-between mb-3">
               <h3 className={`text-xs font-semibold uppercase tracking-wider ${'text-slate-700'}`}>
@@ -297,7 +582,43 @@ export const BullionRateModal: React.FC<BullionRateModalProps> = ({
                 </div>
               </div>
 
-              {/* Card 3: 18K Diamond Jewellery Gold */}
+              {/* Card 3: 20K Hallmarked Gold (833) */}
+              <div
+                className={`p-4 rounded-2xl border transition-all duration-200 relative overflow-hidden shadow-xs ${
+                  isDark
+                    ? 'bg-[#131b2e] border-emerald-500/40 text-white'
+                    : 'bg-white border-emerald-300 text-slate-950'
+                }`}
+              >
+                <div className="flex justify-between items-start mb-2">
+                  <div>
+                    <span className={`text-[10px] font-bold uppercase px-2 py-0.5 rounded-md border ${
+                      isDark ? 'bg-emerald-500/20 text-emerald-300 border-emerald-400/50' : 'bg-emerald-100 text-emerald-950 border-emerald-300'
+                    }`}>
+                      83.3% Hallmark (833)
+                    </span>
+                    <h4 className="text-sm font-bold mt-1.5">Gold 20K (833)</h4>
+                  </div>
+                  <Coins className={`w-5 h-5 ${isDark ? 'text-emerald-400' : 'text-emerald-600'}`} />
+                </div>
+
+                <div className="my-2.5">
+                  <div className={`text-2xl font-bold font-mono tracking-normal ${isDark ? 'text-emerald-300' : 'text-emerald-950'}`}>
+                    ₹{(rates.gold20k || Math.round(rates.gold24k * 0.833)).toLocaleString('en-IN')}
+                    <span className={`text-xs font-semibold ml-1.5 ${isDark ? 'text-slate-400' : 'text-slate-600'}`}>/ gram</span>
+                  </div>
+                  <div className={`text-xs font-mono font-medium mt-1 ${isDark ? 'text-slate-300' : 'text-slate-700'}`}>
+                    10g: <span className={`font-bold ${isDark ? 'text-white' : 'text-slate-950'}`}>₹{((rates.gold20k || Math.round(rates.gold24k * 0.833)) * 10).toLocaleString('en-IN')}</span>
+                  </div>
+                </div>
+
+                <div className={`pt-2 border-t flex items-center justify-between text-[11px] font-medium ${isDark ? 'border-white/10 text-slate-300' : 'border-slate-200 text-slate-700'}`}>
+                  <span>24K × 83.3%</span>
+                  <span className={`font-semibold ${isDark ? 'text-emerald-300' : 'text-emerald-700'}`}>BIS 20K Standard</span>
+                </div>
+              </div>
+
+              {/* Card 4: 18K Diamond Jewellery Gold */}
               <div
                 className={`p-4 rounded-2xl border transition-all duration-200 relative overflow-hidden shadow-xs ${
                   isDark

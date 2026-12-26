@@ -177,12 +177,28 @@ check('BarcodeView, Purchase, Order Booking, Sales & Refinery preserve portal & 
     'src/components/common/QuickAddCustomerModal.tsx',
     'src/components/common/PartnerTeamsChatPanel.tsx',
     'src/components/common/TenantOnboardingModal.tsx',
+    'src/components/common/FocusedInputPopup.tsx',
+    'src/components/common/BullionRateModal.tsx',
+    'src/components/common/UserRoleManagementModal.tsx',
+    'src/components/masters/ItemCreationView.tsx',
+    'src/components/masters/BarcodeView.tsx',
   ];
   for (const rel of files) {
     const src = fs.readFileSync(path.join(rootDir, rel), 'utf8');
-    assert.ok(!/(?<![:\w-])dark:/.test(src), `${rel} must not contain OS dark: classes`);
+    const codeOnly = src.replace(/\/\/.*$/gm, '');
+    assert.ok(!/(?<![:\w-])dark:/.test(codeOnly), `${rel} must not contain OS dark: classes`);
     assert.ok(src.includes('useTheme'), `${rel} must consume useTheme()`);
   }
+});
+
+check('Live Bullion API & Backend RBAC endpoints exist and contain zero synthetic Math.sin jitter', () => {
+  const bullionApi = path.join(rootDir, 'api/bullion-rates.ts');
+  const authApi = path.join(rootDir, 'api/erp-authorize.ts');
+  const bullionSvc = path.join(rootDir, 'src/services/bullionRatesService.ts');
+  assert.ok(fs.existsSync(bullionApi), 'api/bullion-rates.ts must exist');
+  assert.ok(fs.existsSync(authApi), 'api/erp-authorize.ts must exist');
+  const svcSrc = fs.readFileSync(bullionSvc, 'utf8');
+  assert.ok(!svcSrc.includes('Math.sin'), 'bullionRatesService must NOT contain synthetic Math.sin jitter');
 });
 
 console.log('\n========================================================');

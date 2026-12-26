@@ -297,3 +297,79 @@ CREATE TABLE IF NOT EXISTS erp_partner_chats (
   created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 CREATE INDEX IF NOT EXISTS idx_local_partner_chats ON erp_partner_chats(tenant_id, channel_id, created_at);
+
+-- 11. Master Item Definitions & Opening Stock Balance Pool
+CREATE TABLE IF NOT EXISTS erp_master_items (
+  id TEXT PRIMARY KEY,
+  tenant_id TEXT NOT NULL DEFAULT 'ten_akshay',
+  branch_id TEXT NOT NULL DEFAULT 'mumbai',
+  item_code TEXT NOT NULL,
+  item_name TEXT NOT NULL,
+  item_group TEXT NOT NULL DEFAULT '22K Gold',
+  item_category TEXT NOT NULL DEFAULT 'Gold',
+  item_type TEXT DEFAULT 'Ornament',
+  purity NUMERIC NOT NULL DEFAULT 91.6,
+  total_stock_wt NUMERIC NOT NULL DEFAULT 0.000,
+  remaining_stock_wt NUMERIC NOT NULL DEFAULT 0.000,
+  total_stock_qty INTEGER NOT NULL DEFAULT 0,
+  remaining_stock_qty INTEGER NOT NULL DEFAULT 0,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  UNIQUE (tenant_id, item_code)
+);
+
+-- 12. Stock Movements, Grid Configs, Bullion History, Roles & Audit Logs
+CREATE TABLE IF NOT EXISTS erp_stock_movements (
+  id TEXT PRIMARY KEY,
+  tenant_id TEXT NOT NULL DEFAULT 'ten_akshay',
+  movement_type TEXT NOT NULL,
+  voucher_no TEXT,
+  item_name TEXT NOT NULL,
+  delta_qty NUMERIC NOT NULL DEFAULT 0,
+  delta_net_wt NUMERIC NOT NULL DEFAULT 0.000,
+  actor_code TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS erp_grid_configs (
+  id TEXT PRIMARY KEY,
+  tenant_id TEXT NOT NULL DEFAULT 'ten_akshay',
+  screen_key TEXT NOT NULL,
+  config_json TEXT NOT NULL,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  UNIQUE (tenant_id, screen_key)
+);
+
+CREATE TABLE IF NOT EXISTS erp_bullion_rate_history (
+  id TEXT PRIMARY KEY,
+  tenant_id TEXT NOT NULL DEFAULT 'ten_akshay',
+  provider TEXT NOT NULL,
+  gold_24k NUMERIC NOT NULL,
+  gold_22k NUMERIC NOT NULL,
+  gold_20k NUMERIC NOT NULL,
+  gold_18k NUMERIC NOT NULL,
+  silver_999 NUMERIC NOT NULL,
+  is_live INTEGER NOT NULL DEFAULT 0,
+  is_manual INTEGER NOT NULL DEFAULT 0,
+  fetched_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS erp_roles_permissions (
+  id TEXT PRIMARY KEY,
+  tenant_id TEXT NOT NULL DEFAULT 'ten_akshay',
+  role_name TEXT NOT NULL,
+  is_active INTEGER NOT NULL DEFAULT 1,
+  permissions_json TEXT NOT NULL,
+  UNIQUE (tenant_id, role_name)
+);
+
+CREATE TABLE IF NOT EXISTS erp_audit_logs (
+  id TEXT PRIMARY KEY,
+  tenant_id TEXT NOT NULL DEFAULT 'ten_akshay',
+  actor_code TEXT NOT NULL,
+  actor_name TEXT NOT NULL,
+  action TEXT NOT NULL,
+  module TEXT NOT NULL,
+  target_id TEXT,
+  details_json TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
+);

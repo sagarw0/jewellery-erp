@@ -25,8 +25,12 @@ export const FieldHelpModal: React.FC<FieldHelpModalProps> = ({
 
   const node = (
     <div
+      data-modal-layer="true"
       style={{ top: 0, left: 0, right: 0, bottom: 0, margin: 0 }}
       className="fixed inset-0 bg-slate-950/60 backdrop-blur-[2px] flex items-center justify-center z-[110] p-4"
+      onMouseDown={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
     >
       <div
         className={`border rounded-2xl w-full max-w-2xl shadow-xl overflow-hidden animate-in fade-in zoom-in-95 duration-150 ${

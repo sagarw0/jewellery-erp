@@ -214,8 +214,12 @@ export const BulkBarcodePrintSheetModal: React.FC<BulkBarcodePrintSheetModalProp
 
   return createPortal(
     <div
+      data-modal-layer="true"
       style={{ top: 0, left: 0, right: 0, bottom: 0, margin: 0 }}
       className="fixed inset-0 z-[130] flex items-center justify-center p-3 bg-slate-950/65 backdrop-blur-[2px]"
+      onMouseDown={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
     >
       <div
         className={`w-full max-w-5xl max-h-[90vh] rounded-2xl border shadow-2xl overflow-hidden flex flex-col text-xs ${

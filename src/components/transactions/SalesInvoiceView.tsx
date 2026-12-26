@@ -14,6 +14,8 @@ import {
   GripVertical,
 } from 'lucide-react';
 import {
+  calculateMakingByMode,
+  calculateStandardNetWeight,
   calculateTaxes,
   formatCurrency,
   formatWeight,
@@ -155,8 +157,13 @@ export const SalesInvoiceView: React.FC<SalesInvoiceViewProps> = ({
 
   const customerSearchOptions = useMemo(() => buildCustomerOptions(customers), [customers]);
   const salesItemOptions = useMemo(
-    () => buildGlobalItemOptions(stockItems, goldRate, { onlyAvailableStock: true, silverRate }),
-    [stockItems, goldRate, silverRate]
+    () =>
+      buildGlobalItemOptions(stockItems, goldRate, {
+        onlyAvailableStock: true,
+        silverRate,
+        tenantId: effectiveTenantId,
+      }),
+    [stockItems, goldRate, silverRate, effectiveTenantId]
   );
   const [invoiceDate, setInvoiceDate] = useState(new Date().toISOString().split('T')[0]);
   const docTypeForMode: SequenceDocumentType = billMode === 'Estimate' ? 'ESTIMATE' : 'SALE_INV';
@@ -367,28 +374,74 @@ export const SalesInvoiceView: React.FC<SalesInvoiceViewProps> = ({
   const handleAddFromStock = (stkId: string) => {
     const stk = stockItems.find((s) => s.id === stkId);
     if (!stk) return;
-    const rate = stk.rate_per_gm || (stk.category === 'Silver' ? silverRate : goldRate);
-    const mkgPerGm = stk.category === 'Silver' ? 60 : 420;
-    const unitGrossWt = stk.qty > 1 ? roundTo(stk.gross_wt / stk.qty, 3) : stk.gross_wt;
-    const unitNetWt = stk.qty > 1 ? roundTo(stk.net_wt / stk.qty, 3) : stk.net_wt;
-    const mkgAmt = roundTo(unitNetWt * mkgPerGm, 2);
+    const billedQtyForStock = items
+      .filter((x) => x.stock_id === stk.id)
+      .reduce((sum, x) => sum + (Number(x.qty) || 1), 0);
+    if ((stk.qty || 0) <= billedQtyForStock && billMode !== 'Estimate') {
+      setStatusMsg({
+        type: 'error',
+        text: `Available stock for ${stk.item_name} (${stk.tag_no || stk.id}) is already exhausted (${stk.qty} qty).`,
+      });
+      return;
+    }
+    const rate =
+      stk.rate_per_gm ||
+      resolveMetalRate(goldRate, Math.round(goldRate / 0.916), silverRate, stk.purity, stk.category || stk.item_name);
+    const qtyDivisor = Math.max(1, Number(stk.qty) || 1);
+    const unitGrossWt = stk.qty > 1 ? roundTo(stk.gross_wt / qtyDivisor, 3) : stk.gross_wt;
+    const unitStoneWt = roundTo((Number(stk.stone_wt) || 0) / qtyDivisor, 3);
+    const unitBlackBeats = roundTo((Number(stk.black_b) || 0) / qtyDivisor, 3);
+    const rawUnitNet = stk.qty > 1 ? roundTo(stk.net_wt / qtyDivisor, 3) : stk.net_wt;
+    const unitNetWt =
+      rawUnitNet > 0
+        ? rawUnitNet
+        : calculateStandardNetWeight({
+            grossWt: unitGrossWt,
+            stoneWt: unitStoneWt,
+            blackBeats: unitBlackBeats,
+          });
+    const makingType: 'per_gm' | 'per_piece' | 'pct' =
+      (stk.making_amt || 0) > 0 && !(stk.making_per_gm || 0)
+        ? 'per_piece'
+        : (stk.making_pct || 0) > 0 && !(stk.making_per_gm || 0)
+          ? 'pct'
+          : 'per_gm';
+    const mkgPerGm =
+      makingType === 'per_piece'
+        ? roundTo((Number(stk.making_amt) || 0) / qtyDivisor, 2)
+        : makingType === 'pct'
+          ? Number(stk.making_pct) || 10
+          : Number(stk.making_per_gm) || (stk.category === 'Silver' ? 60 : stk.category === 'Non' ? 0 : 420);
+    const mkgAmt = calculateMakingByMode({
+      mode: makingType,
+      netWt: unitNetWt,
+      qty: 1,
+      rate,
+      makingPerGm: mkgPerGm,
+      makingPct: mkgPerGm,
+      makingFixedPerPiece: mkgPerGm,
+    });
+    const stoneAmt = roundTo((Number(stk.stone_amt) || 0) / qtyDivisor, 2);
+    const hallmark = Number(stk.hallmark_charges) || (stk.category === 'Non' ? 0 : 45);
     const newItem: SalesLineItem = {
-      id: `stk-line-${Date.now()}`,
+      id: `stk-line-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
       stock_id: stk.id,
       tag_no: stk.tag_no,
       item_name: stk.item_name,
       category: stk.category,
       qty: 1,
       gross_wt: unitGrossWt,
-      black_beats: 0,
-      stone_wt: 0,
+      black_beats: unitBlackBeats,
+      stone_wt: unitStoneWt,
       net_wt: unitNetWt,
       purity: stk.purity,
       rate,
+      making_type: makingType,
       making_per_gm: mkgPerGm,
       making_amt: mkgAmt,
-      hallmark_charges: 45,
-      total_amt: roundTo(unitNetWt * rate + mkgAmt + 45, 2),
+      stone_amt: stoneAmt,
+      hallmark_charges: hallmark,
+      total_amt: roundTo(unitNetWt * rate + mkgAmt + stoneAmt + hallmark, 2),
       huid: stk.huid,
     };
     setItems((prev) => [...prev, newItem]);
@@ -441,8 +494,17 @@ export const SalesInvoiceView: React.FC<SalesInvoiceViewProps> = ({
         const unitStWt = payload.stoneWt ?? row.stone_wt;
         const nWt = roundTo(unitNetWt * rowQty, 3);
         const rt = payload.ratePerGm || row.rate;
+        const mkgMode = row.making_type || 'per_gm';
         const mkgGm = payload.makingPerGm ?? row.making_per_gm;
-        const mkgAmt = roundTo(nWt * mkgGm, 2);
+        const mkgAmt = calculateMakingByMode({
+          mode: mkgMode,
+          netWt: nWt,
+          qty: rowQty,
+          rate: rt,
+          makingPerGm: mkgGm,
+          makingPct: mkgGm,
+          makingFixedPerPiece: mkgGm,
+        });
         const stAmt = Number(row.stone_amt) || 0;
         const hm = row.hallmark_charges ?? 45;
         return {
@@ -455,8 +517,9 @@ export const SalesInvoiceView: React.FC<SalesInvoiceViewProps> = ({
           black_beats: roundTo(unitBbWt * rowQty, 3),
           stone_wt: roundTo(unitStWt * rowQty, 3),
           net_wt: nWt,
-          purity: payload.purity || row.purity,
+          purity: payload.purity ?? row.purity,
           rate: rt,
+          making_type: mkgMode,
           making_per_gm: mkgGm,
           making_amt: mkgAmt,
           hallmark_charges: hm,
@@ -474,7 +537,13 @@ export const SalesInvoiceView: React.FC<SalesInvoiceViewProps> = ({
       return;
     }
     const nWt = payload.netWt || payload.grossWt;
-    const mkgAmt = roundTo(nWt * (payload.makingPerGm || 420), 2);
+    const mkgAmt = calculateMakingByMode({
+      mode: 'per_gm',
+      netWt: nWt,
+      qty: 1,
+      rate: payload.ratePerGm,
+      makingPerGm: payload.makingPerGm || 420,
+    });
     setItems((prev) => [
       ...prev,
       {
@@ -489,6 +558,7 @@ export const SalesInvoiceView: React.FC<SalesInvoiceViewProps> = ({
         net_wt: nWt,
         purity: payload.purity,
         rate: payload.ratePerGm,
+        making_type: 'per_gm',
         making_per_gm: payload.makingPerGm,
         making_amt: mkgAmt,
         hallmark_charges: 45,
@@ -518,22 +588,37 @@ export const SalesInvoiceView: React.FC<SalesInvoiceViewProps> = ({
       const st = Number(cur.stone_wt) || 0;
       const bb = Number(cur.black_beats) || 0;
       if (['gross_wt', 'stone_wt', 'black_beats'].includes(field)) {
-        cur.net_wt = Math.max(0, roundTo(g - st - bb, 3));
+        cur.net_wt = calculateStandardNetWeight({
+          grossWt: g,
+          stoneWt: st,
+          blackBeats: bb,
+        });
       }
 
       const nWt = Number(cur.net_wt) || 0;
       const rt = Number(cur.rate) || 0;
+      const qtyCount = Math.max(1, Number(cur.qty) || 1);
+      const mkgMode = cur.making_type || 'per_gm';
       const mkgRate = Number(cur.making_per_gm) || 0;
 
       if (field === 'making_amt') {
         const manualMkg = Number(rawVal) || 0;
         cur.making_amt = manualMkg;
-        if (nWt > 0) cur.making_per_gm = roundTo(manualMkg / nWt, 2);
-      } else if (field === 'qty') {
-        cur.making_amt =
-          mkgRate > 0 ? roundTo(nWt * mkgRate, 2) : roundTo(Number(cur.making_amt) || 0, 2);
+        if (mkgMode === 'per_piece') {
+          cur.making_per_gm = roundTo(manualMkg / qtyCount, 2);
+        } else if (mkgMode === 'per_gm' && nWt > 0) {
+          cur.making_per_gm = roundTo(manualMkg / nWt, 2);
+        }
       } else {
-        cur.making_amt = mkgRate > 0 ? roundTo(nWt * mkgRate, 2) : roundTo(Number(cur.making_amt) || 0, 2);
+        cur.making_amt = calculateMakingByMode({
+          mode: mkgMode,
+          netWt: nWt,
+          qty: qtyCount,
+          rate: rt,
+          makingPerGm: mkgRate,
+          makingPct: mkgRate,
+          makingFixedPerPiece: mkgRate > 0 ? mkgRate : roundTo((Number(existing.making_amt) || 0) / Math.max(1, Number(existing.qty) || 1), 2),
+        });
       }
 
       const hm = Number(cur.hallmark_charges ?? 45) || 0;
@@ -1197,6 +1282,62 @@ export const SalesInvoiceView: React.FC<SalesInvoiceViewProps> = ({
                               className={`w-full px-2 py-1 rounded border text-xs ${col.align === 'right' ? 'text-right font-mono' : 'text-left'
                                 } ${inputCls}`}
                             />
+                          </td>
+                        );
+                      }
+                      if (col.key === 'making_amt') {
+                        const mode = it.making_type || 'per_gm';
+                        return (
+                          <td key={col.key} className="px-2 py-1.5 w-36 min-w-[136px]">
+                            <div className="flex items-center space-x-1">
+                              <select
+                                aria-label="Making Charge Mode"
+                                value={mode}
+                                onChange={(e) => updateLine(idx, 'making_type', e.target.value)}
+                                className={`px-1 py-1 rounded border text-[10px] font-bold shrink-0 ${inputCls}`}
+                              >
+                                <option value="per_gm">₹/g</option>
+                                <option value="per_piece">/pc</option>
+                                <option value="pct">%</option>
+                              </select>
+                              <input
+                                data-cell={`sales:${idx}:${col.key}`}
+                                type="number"
+                                step="any"
+                                value={it.making_amt ?? 0}
+                                onChange={(e) => updateLine(idx, 'making_amt', parseFloat(e.target.value) || 0)}
+                                onKeyDown={(e) => handleSalesCellKeyDown(e, col.key)}
+                                className={`w-full px-1.5 py-1 rounded border text-right text-xs ${inputCls}`}
+                              />
+                            </div>
+                          </td>
+                        );
+                      }
+                      if (col.key === 'making_per_gm') {
+                        const mode = it.making_type || 'per_gm';
+                        return (
+                          <td key={col.key} className="px-2 py-1.5 w-32 min-w-[120px]">
+                            <div className="flex items-center space-x-1">
+                              <select
+                                aria-label="Making Charge Mode"
+                                value={mode}
+                                onChange={(e) => updateLine(idx, 'making_type', e.target.value)}
+                                className={`px-1 py-1 rounded border text-[10px] font-bold shrink-0 ${inputCls}`}
+                              >
+                                <option value="per_gm">₹/g</option>
+                                <option value="per_piece">/pc</option>
+                                <option value="pct">%</option>
+                              </select>
+                              <input
+                                data-cell={`sales:${idx}:${col.key}`}
+                                type="number"
+                                step={mode === 'pct' ? 0.1 : 1}
+                                value={it.making_per_gm ?? 0}
+                                onChange={(e) => updateLine(idx, 'making_per_gm', parseFloat(e.target.value) || 0)}
+                                onKeyDown={(e) => handleSalesCellKeyDown(e, col.key)}
+                                className={`w-full px-1.5 py-1 rounded border text-right text-xs ${inputCls}`}
+                              />
+                            </div>
                           </td>
                         );
                       }

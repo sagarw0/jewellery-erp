@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { createPortal } from 'react-dom';
 import {
   NavSection,
   MasterSubView,
@@ -28,7 +29,16 @@ import {
   PartnerChatMessage,
   PartnerChatRole,
   DocumentSequenceConfig,
+  RbacModuleKey,
+  RolePermissionAction,
 } from './types/erp';
+import {
+  hasModulePermission,
+  hasNavSectionAccess,
+  isSuperAdminUser,
+  loadTenantRoleDefinitions,
+  mapActionToModuleAndPerm,
+} from './utils/rbacEngine';
 import {
   buildCleanChartOfAccounts,
   buildDefaultBranchSequences,
@@ -165,7 +175,7 @@ import {
   INITIAL_STAFF_USERS,
 } from './components/common/UserRoleManagementModal';
 import { useTheme } from './context/ThemeContext';
-import { Sparkles } from 'lucide-react';
+import { Layers, Maximize2, Sparkles, X } from 'lucide-react';
 
 export function App() {
   const { currentTheme, isCustomizerOpen, setIsCustomizerOpen, isDark } = useTheme();
@@ -234,11 +244,137 @@ export function App() {
   const [accSubView, setAccSubView] = useState<AccountSubView | null>('day_book');
   const [stockSubView, setStockSubView] = useState<StockSubView | null>('stock_report');
 
+  type WorkspacePopupId =
+    | 'item_creation'
+    | 'barcode'
+    | 'new_order'
+    | 'purchase'
+    | 'refinery_in'
+    | 'sales_invoice';
+
+  interface WorkspacePopupState {
+    isOpen: boolean;
+    minimized: boolean;
+    isDirty: boolean;
+    title: string;
+    hotkey: string;
+    section: 'masters' | 'transactions';
+    subView: string;
+  }
+
+  const createDefaultPopupStates = (): Record<WorkspacePopupId, WorkspacePopupState> => ({
+    item_creation: { isOpen: false, minimized: false, isDirty: false, title: 'Item Master', hotkey: 'F2', section: 'masters', subView: 'item_creation' },
+    barcode: { isOpen: false, minimized: false, isDirty: false, title: 'Barcode Management', hotkey: 'F3', section: 'masters', subView: 'barcode' },
+    sales_invoice: { isOpen: false, minimized: false, isDirty: false, title: 'Sales Invoice (POS)', hotkey: 'F4', section: 'transactions', subView: 'sales_invoice' },
+    purchase: { isOpen: false, minimized: false, isDirty: false, title: 'Purchase Invoice', hotkey: 'F5', section: 'transactions', subView: 'purchase' },
+    refinery_in: { isOpen: false, minimized: false, isDirty: false, title: 'Refinery / Melting Inward', hotkey: 'F6', section: 'transactions', subView: 'refinery_in' },
+    new_order: { isOpen: false, minimized: false, isDirty: false, title: 'New Order Booking', hotkey: 'F7', section: 'transactions', subView: 'new_order' },
+  });
+
+  const [popupStates, setPopupStates] = useState<Record<WorkspacePopupId, WorkspacePopupState>>(
+    createDefaultPopupStates
+  );
+
+  // Sync navigation popup routes with persistent multi-popup state (retains minimized drafts)
+  useEffect(() => {
+    const activeTarget: WorkspacePopupId | null =
+      currentSection === 'masters' && masterSubView === 'item_creation'
+        ? 'item_creation'
+        : currentSection === 'masters' && masterSubView === 'barcode'
+          ? 'barcode'
+          : currentSection === 'transactions' && transSubView === 'new_order'
+            ? 'new_order'
+            : currentSection === 'transactions' && transSubView === 'purchase'
+              ? 'purchase'
+              : currentSection === 'transactions' && transSubView === 'refinery_in'
+                ? 'refinery_in'
+                : currentSection === 'transactions' && transSubView === 'sales_invoice'
+                  ? 'sales_invoice'
+                  : null;
+
+    setPopupStates((prev) => {
+      let changed = false;
+      const next = { ...prev };
+      (Object.keys(next) as WorkspacePopupId[]).forEach((key) => {
+        const cur = next[key];
+        if (key === activeTarget) {
+          if (!cur.isOpen || cur.minimized) {
+            next[key] = { ...cur, isOpen: true, minimized: false };
+            changed = true;
+          }
+        } else if (cur.isOpen && !cur.minimized) {
+          next[key] = { ...cur, minimized: true };
+          changed = true;
+        }
+      });
+      return changed ? next : prev;
+    });
+  }, [currentSection, masterSubView, transSubView]);
+
+  const handleMinimizePopup = (id: WorkspacePopupId) => {
+    setPopupStates((prev) => ({
+      ...prev,
+      [id]: { ...prev[id], isOpen: true, minimized: true },
+    }));
+    const meta = popupStates[id];
+    if (meta.section === 'masters' && masterSubView === meta.subView) {
+      setMasterSubView(null);
+    } else if (meta.section === 'transactions' && transSubView === meta.subView) {
+      setTransSubView(null);
+    }
+  };
+
+  const handleRestorePopup = (id: WorkspacePopupId) => {
+    const meta = popupStates[id];
+    const mapped = mapActionToModuleAndPerm(meta.subView);
+    if (!canPerformModuleAction(mapped.moduleKey, 'view', meta.title)) {
+      return;
+    }
+    setCurrentSection(meta.section);
+    if (meta.section === 'masters') {
+      setMasterSubView(meta.subView as MasterSubView);
+    } else {
+      setTransSubView(meta.subView as TransactionSubView);
+    }
+    setPopupStates((prev) => {
+      const next = { ...prev };
+      (Object.keys(next) as WorkspacePopupId[]).forEach((k) => {
+        if (k === id) {
+          next[k] = { ...next[k], isOpen: true, minimized: false };
+        } else if (next[k].isOpen && !next[k].minimized) {
+          next[k] = { ...next[k], minimized: true };
+        }
+      });
+      return next;
+    });
+  };
+
+  const handleClosePopup = (id: WorkspacePopupId) => {
+    const meta = popupStates[id];
+    setPopupStates((prev) => ({
+      ...prev,
+      [id]: { ...prev[id], isOpen: false, minimized: false, isDirty: false },
+    }));
+    if (meta.section === 'masters' && masterSubView === meta.subView) {
+      setMasterSubView(null);
+    } else if (meta.section === 'transactions' && transSubView === meta.subView) {
+      setTransSubView(null);
+    }
+  };
+
+  const handleSetPopupDirty = (id: WorkspacePopupId, dirty: boolean) => {
+    setPopupStates((prev) =>
+      prev[id].isDirty === dirty ? prev : { ...prev, [id]: { ...prev[id], isDirty: dirty } }
+    );
+  };
+
   // Bullion Rates State (Synced with live bullion service)
   const initialRates = bullionRatesService.getRates();
   const [gold24kRate, setGold24kRate] = useState(initialRates.gold24k);
   const [gold22kRate, setGold22kRate] = useState(initialRates.gold22k);
   const [silverRate, setSilverRate] = useState(initialRates.silver999);
+  const [bullionIsStale, setBullionIsStale] = useState(Boolean(initialRates.isStale));
+  const [bullionIsLive, setBullionIsLive] = useState(Boolean(initialRates.isLive));
 
   // Subscribe to real-time bullion rate updates & initiate background auto-polling
   useEffect(() => {
@@ -247,6 +383,8 @@ export function App() {
       setGold24kRate(r.gold24k);
       setGold22kRate(r.gold22k);
       setSilverRate(r.silver999);
+      setBullionIsStale(Boolean(r.isStale));
+      setBullionIsLive(Boolean(r.isLive));
     });
     return () => {
       bullionRatesService.stopPolling();
@@ -1110,8 +1248,8 @@ export function App() {
 
   const canAccessSection = (sec: NavSection, actionLabel?: string): boolean => {
     if (!currentUser) return false;
-    const allowed = ROLE_NAV_PERMISSIONS[currentUser.role] || [];
-    if (allowed.includes(sec)) {
+    const roleDefs = loadTenantRoleDefinitions(activeTenant.id);
+    if (hasNavSectionAccess(currentUser, sec, roleDefs)) {
       setRbacAlert(null);
       return true;
     }
@@ -1120,6 +1258,58 @@ export function App() {
     );
     return false;
   };
+
+  const canPerformModuleAction = (
+    moduleKey: RbacModuleKey,
+    action: RolePermissionAction,
+    actionLabel?: string
+  ): boolean => {
+    if (!currentUser) return false;
+    const roleDefs = loadTenantRoleDefinitions(activeTenant.id);
+    const allowed = hasModulePermission(currentUser, moduleKey, action, roleDefs);
+    if (!allowed) {
+      setRbacAlert(
+        `Access Denied: Role "${currentUser.role}" lacks "${action}" permission on "${actionLabel || moduleKey}".`
+      );
+      return false;
+    }
+    // Non-blocking backend PostgreSQL RPC verification when online
+    if (cloudStatus.connected) {
+      cloudService
+        .verifyStaffPermissionRpc(currentUser.code, moduleKey, action, activeTenant.id)
+        .then((rpcOk) => {
+          if (rpcOk === false) {
+            setRbacAlert(
+              `Server RBAC Denied (${moduleKey}.${action}): Role permission revoked or account suspended in Supabase.`
+            );
+          }
+        })
+        .catch(() => {});
+    }
+    return true;
+  };
+
+  // Enforce Direct URL Access Restriction (?section=...&view=...&action=...)
+  useEffect(() => {
+    if (!currentUser || typeof window === 'undefined') return;
+    const sp = new URLSearchParams(window.location.search);
+    const reqAction = sp.get('action') || sp.get('view') || '';
+    const reqSection = sp.get('section') as NavSection | null;
+    if (reqAction) {
+      const mapped = mapActionToModuleAndPerm(reqAction);
+      if (canPerformModuleAction(mapped.moduleKey, mapped.action, mapped.label)) {
+        handleQuickAction(reqAction);
+      } else {
+        setCurrentSection('dashboard');
+      }
+    } else if (reqSection) {
+      if (canAccessSection(reqSection)) {
+        setCurrentSection(reqSection);
+      } else {
+        setCurrentSection('dashboard');
+      }
+    }
+  }, [currentUser?.code, currentUser?.role]);
 
   // Global Keyboard Shortcuts (F2-F12) when authenticated (RBAC Enforced)
   useEffect(() => {
@@ -1224,32 +1414,32 @@ export function App() {
     );
     switch (actionId) {
       case 'item_creation':
-        if (!canAccessSection('masters', 'Item Creation')) return;
+        if (!canPerformModuleAction('item_creation', 'view', 'Item Creation')) return;
         setCurrentSection('masters');
         setMasterSubView('item_creation');
         break;
       case 'barcode':
-        if (!canAccessSection('masters', 'Barcode Studio')) return;
+        if (!canPerformModuleAction('barcode', 'view', 'Barcode Studio')) return;
         setCurrentSection('masters');
         setMasterSubView('barcode');
         break;
       case 'sales_invoice':
-        if (!canAccessSection('transactions', 'Sales Invoice')) return;
+        if (!canPerformModuleAction('sales', 'view', 'Sales Invoice')) return;
         setCurrentSection('transactions');
         setTransSubView('sales_invoice');
         break;
       case 'purchase':
-        if (!canAccessSection('transactions', 'Purchase Invoice')) return;
+        if (!canPerformModuleAction('purchase', 'view', 'Purchase Invoice')) return;
         setCurrentSection('transactions');
         setTransSubView('purchase');
         break;
       case 'refinery_in':
-        if (!canAccessSection('transactions', 'Refinery In')) return;
+        if (!canPerformModuleAction('refinery', 'view', 'Refinery In')) return;
         setCurrentSection('transactions');
         setTransSubView('refinery_in');
         break;
       case 'new_order':
-        if (!canAccessSection('transactions', 'Order Booking')) return;
+        if (!canPerformModuleAction('order_booking', 'view', 'Order Booking')) return;
         setCurrentSection('transactions');
         setTransSubView('new_order');
         break;
@@ -2219,10 +2409,27 @@ export function App() {
   };
 
   const handleAddItemToStock = (item: StockItem) => {
+    if (currentUser && !canPerformModuleAction('item_creation', 'add', 'Add Item / Stock')) return;
     const taggedItem: StockItem = { ...item, branch_id: item.branch_id || activeWriteBranchId };
     setStockItems((prev) => [taggedItem, ...prev]);
     // Async push to Supabase
-    cloudService.saveStockItem(taggedItem);
+    cloudService.saveStockItem(taggedItem, activeTenant.id);
+  };
+
+  const handleUpdateItemInStock = (item: StockItem) => {
+    if (currentUser && !canPerformModuleAction('item_creation', 'edit', 'Modify Item / Stock')) return;
+    const taggedItem: StockItem = { ...item, branch_id: item.branch_id || activeWriteBranchId };
+    setStockItems((prev) => {
+      const exists = prev.some((s) => s.id === taggedItem.id);
+      return exists ? prev.map((s) => (s.id === taggedItem.id ? taggedItem : s)) : [taggedItem, ...prev];
+    });
+    cloudService.saveStockItem(taggedItem, activeTenant.id);
+  };
+
+  const handleDeleteItemFromStock = (id: string) => {
+    if (currentUser && !canPerformModuleAction('item_creation', 'delete', 'Delete Item / Stock')) return;
+    setStockItems((prev) => prev.filter((s) => s.id !== id));
+    cloudService.deleteStockItem(id, activeTenant.id);
   };
 
   const handleSaveBarcodeBatch = (
@@ -2270,11 +2477,14 @@ export function App() {
 
   const handleUpdateStockItemImage = (stockIdOrTagNo: string, imageUrl: string | undefined) => {
     setStockItems((prev) =>
-      prev.map((s) =>
-        s.id === stockIdOrTagNo || (s.tag_no && s.tag_no === stockIdOrTagNo)
-          ? { ...s, image_url: imageUrl }
-          : s
-      )
+      prev.map((s) => {
+        if (s.id === stockIdOrTagNo || (s.tag_no && s.tag_no === stockIdOrTagNo)) {
+          const updated = { ...s, image_url: imageUrl };
+          cloudService.saveStockItem(updated, activeTenant.id);
+          return updated;
+        }
+        return s;
+      })
     );
   };
 
@@ -2434,22 +2644,61 @@ export function App() {
   };
 
   const handleUpdateStaffRole = (userCode: string, newRole: UserRole) => {
-    // PROTECTED OWNER RULE: Owner role is permanently locked and cannot be demoted or changed
+    // PROTECTED OWNER RULE: Super Admin / Owner role is permanently locked
     if (userCode === 'OWNER-01') return;
 
     setStaffUsers((prev) =>
       prev.map((u) => {
         if (u.code !== userCode) return u;
-        const updated = { ...u, role: newRole };
+        const otherRoles = Array.isArray(u.roles) ? u.roles.filter((r) => r !== u.role) : [];
+        const updated = {
+          ...u,
+          role: newRole,
+          roles: Array.from(new Set([newRole, ...otherRoles])),
+        };
         cloudService.saveStaffUser(updated, activeTenant.id);
         return updated;
       })
     );
 
-    // If currently logged-in user is this staff member, update active session too
     if (currentUser && currentUser.code === userCode) {
       handleChangeUserRole(newRole);
     }
+  };
+
+  const handleUpdateStaffUser = (updatedUser: ManagedUser) => {
+    if (updatedUser.code === 'OWNER-01' || updatedUser.isOwner) {
+      // Preserve immutable Super Admin / Owner privileges
+      updatedUser = {
+        ...updatedUser,
+        status: 'Active',
+        role: updatedUser.role || 'Owner',
+        isOwner: true,
+      };
+    }
+    setStaffUsers((prev) =>
+      prev.map((u) => (u.code === updatedUser.code ? updatedUser : u))
+    );
+    cloudService.saveStaffUser(updatedUser, activeTenant.id);
+
+    if (currentUser && currentUser.code === updatedUser.code) {
+      if (updatedUser.status === 'Suspended') {
+        setCurrentUser(null);
+        setRbacAlert(`Access Suspended: Account ${updatedUser.code} was deactivated.`);
+        return;
+      }
+      setCurrentUser(updatedUser);
+      const roleDefs = loadTenantRoleDefinitions(activeTenant.id);
+      if (!hasNavSectionAccess(updatedUser, currentSection, roleDefs)) {
+        setCurrentSection('dashboard');
+      }
+    }
+  };
+
+  const handleDeleteStaffUser = (userCode: string) => {
+    if (userCode === 'OWNER-01') return;
+    setStaffUsers((prev) => prev.filter((u) => u.code !== userCode));
+    cloudService.deleteStaffUser(userCode, activeTenant.id);
   };
 
   const handleAddNewStaff = (newUser: ManagedUser) => {
@@ -2464,6 +2713,8 @@ export function App() {
 
   const handleSwitchActiveStaff = (targetUser: ManagedUser) => {
     setCurrentUser(targetUser);
+    setPopupStates(createDefaultPopupStates());
+    setRbacAlert(null);
     if (targetUser.branchId) setSelectedBranch(targetUser.branchId);
 
     const allowed = ROLE_NAV_PERMISSIONS[targetUser.role];
@@ -2806,6 +3057,9 @@ export function App() {
         gold24kRate={gold24kRate}
         gold22kRate={gold22kRate}
         silverRate={silverRate}
+        bullionIsStale={bullionIsStale}
+        bullionIsLive={bullionIsLive}
+        tenantId={activeTenant.id}
         currentUser={currentUser}
         branches={branches}
         selectedBranch={selectedBranch}
@@ -2822,13 +3076,21 @@ export function App() {
         onChangeUserRole={handleChangeUserRole}
         onLogout={() => {
           setRbacAlert(null);
+          setPopupStates(createDefaultPopupStates());
           setCurrentUser(null);
         }}
         onOpenAnalytics={() => setShowAnalytics(true)}
         onOpenBullionRates={() => setShowBullionRates(true)}
         onOpenAiAssistant={() => setShowAiAssistant(true)}
         onOpenStockRefill={() => setIsStockRefillAlertOpen(true)}
-        onOpenUserRoleManagement={() => setShowUserRoleModal(true)}
+        onOpenUserRoleManagement={() => {
+          if (
+            isSuperAdminUser(currentUser) ||
+            canPerformModuleAction('employee_access', 'configure', 'Employee & Role RBAC')
+          ) {
+            setShowUserRoleModal(true);
+          }
+        }}
         onOpenAddBranch={() => {
           if (!canAccessSection('branches', 'Add New Branch')) return;
           setTriggerOpenAddBranch(true);
@@ -3018,189 +3280,279 @@ export function App() {
                 }}
               />
             )}
-            {masterSubView === 'item_creation' && (
-              <ItemCreationView
-                onAddItem={handleAddItemToStock}
-                onClose={() => setMasterSubView(null)}
-                goldRate={gold24kRate}
-                gold22kRate={gold22kRate}
-                silverRate={silverRate}
-                stockItems={scopedStockItems}
-                tenantId={activeTenant.id}
-                branchLabel={selectedBranchLabel}
-                companyName={activeTenant.company_name}
-                huidLicense={activeTenant.huid_license}
-              />
-            )}
-            {masterSubView === 'barcode' && (
-              <FocusedInputPopup
-                title="Barcode Management"
-                subtitle="Inwarded Stock Barcoding, Item Photo Capture & Thermal Bulk Print Studio"
-                hotkey="F3"
-                branchLabel={selectedBranchLabel}
-                onClose={() => setMasterSubView(null)}
-                maxWidth="max-w-[96vw]"
-                fitContent={true}
-              >
-                <BarcodeView
-                  stockItems={scopedStockItems}
-                  purchases={scopedPurchases}
-                  onClose={() => setMasterSubView(null)}
-                  goldRate={gold22kRate}
-                  onSaveStockItem={handleAddItemToStock}
-                  onSaveBarcodeBatch={handleSaveBarcodeBatch}
-                  onUpdateStockItemImage={handleUpdateStockItemImage}
-                  onNavigateToSingleBarcode={() => setMasterSubView('item_creation')}
-                  companyName={activeTenant.company_name}
-                  huidLicense={activeTenant.huid_license}
-                />
-              </FocusedInputPopup>
-            )}
           </>
         )}
 
-        {/* 3. TRANSACTIONS (Focused Input Popups — zero-scroll workspace) */}
-        {currentSection === 'transactions' && (
-          <>
-            {transSubView === 'new_order' && (
-              <FocusedInputPopup
-                title="New Order Booking"
-                subtitle="Custom Ornament Booking, Karagir / Vendor Assignment & Advance Receipt"
-                hotkey="F7"
-                branchLabel={selectedBranchLabel}
-                onClose={() => setTransSubView(null)}
-                maxWidth="max-w-[1140px]"
-                fitContent={true}
-              >
-                <NewOrderBookingView
-                  orders={scopedOrders}
-                  onSaveOrder={handleSaveOrder}
-                  onDeleteOrder={handleDeleteOrder}
-                  onClose={() => setTransSubView(null)}
-                  goldRate={gold22kRate}
-                  gold24kRate={gold24kRate}
-                  silverRate={silverRate}
-                  karagirs={karagirs}
-                  onSaveKaragir={handleSaveKaragir}
-                  vendors={vendors}
-                  customers={customers}
-                  stockItems={scopedStockItems}
-                  onSaveCustomer={handleSaveCustomer}
-                  preselectedCustomer={preselectedCustomerForOrder}
-                  onReceiveFinishedOrder={handleReceiveFinishedOrder}
-                  branches={branches}
-                  activeBranchId={selectedBranch}
-                  tenantId={activeTenant.id}
-                  companyName={activeTenant.company_name}
-                  onConvertOrderToSale={(ord) => {
-                    setPreselectedOrderForSale(ord);
-                    setPreselectedCustomerForSale(null);
-                    setCurrentSection('transactions');
-                    setTransSubView('sales_invoice');
-                  }}
-                />
-              </FocusedInputPopup>
-            )}
-            {transSubView === 'purchase' && (
-              <FocusedInputPopup
-                title="Purchase Invoice"
-                subtitle="Bullion & Jewellery Supplier Purchase Inward with GST & Tagging"
-                hotkey="F5"
-                branchLabel={selectedBranchLabel}
-                onClose={() => setTransSubView(null)}
-                maxWidth="max-w-[960px]"
-                fitContent={false}
-              >
-                <PurchaseInvoiceView
-                  purchases={scopedPurchases}
-                  onSavePurchase={handleSavePurchase}
-                  onDeletePurchase={() => { }}
-                  onClose={() => setTransSubView(null)}
-                  goldRate={gold24kRate}
-                  gold22kRate={gold22kRate}
-                  silverRate={silverRate}
-                  accounts={accounts}
-                  vendors={vendors}
-                  onSaveVendor={handleSaveVendor}
-                  stockItems={scopedStockItems}
-                  vendorOrders={vendorOrders}
-                  onSaveVendorOrder={handleSaveVendorOrder}
-                  preselectedVendor={preselectedVendor}
-                  preselectedPo={preselectedPoForPurchase}
-                  branches={branches}
-                  activeBranchId={selectedBranch}
-                  tenantId={activeTenant.id}
-                  tenantSlug={activeTenant.slug}
-                  companyName={activeTenant.company_name}
-                  onPreviewVendorPortal={(v, po) =>
-                    setPreviewPartner({ partnerType: 'vendor', vendor: v, refNo: po.po_no })
-                  }
-                  onNavigateToBarcode={() => {
-                    setCurrentSection('masters');
-                    setMasterSubView('barcode');
-                  }}
-                />
-              </FocusedInputPopup>
-            )}
-            {transSubView === 'refinery_in' && (
-              <FocusedInputPopup
-                title="Refinery / Melting Inward"
-                subtitle="Melting Scrap Recovery, Fine Weight Yield & Assayer Settlement"
-                hotkey="F6"
-                branchLabel={selectedBranchLabel}
-                onClose={() => setTransSubView(null)}
-                maxWidth="max-w-[1060px]"
-                fitContent={true}
-              >
-                <RefineryInView
-                  refineries={scopedRefineries}
-                  onSaveRefinery={handleSaveRefinery}
-                  onClose={() => setTransSubView(null)}
-                  goldRate={gold24kRate}
-                  stockItems={scopedStockItems}
-                  companyName={activeTenant.company_name}
-                  address={branches[0]?.address || activeTenant.headquarters}
-                  gstin={branches[0]?.gstin}
-                  huidLicense={activeTenant.huid_license}
-                />
-              </FocusedInputPopup>
-            )}
-            {transSubView === 'sales_invoice' && (
-              <FocusedInputPopup
-                title="Sales Invoice (POS)"
-                subtitle="Counter Billing, Barcode Scan, HUID Verification & Old Gold Adjustment"
-                hotkey="F4"
-                branchLabel={selectedBranchLabel}
-                onClose={() => setTransSubView(null)}
-                maxWidth="max-w-[1040px]"
-                fitContent={true}
-              >
-                <SalesInvoiceView
-                  onClose={() => setTransSubView(null)}
-                  goldRate={gold22kRate}
-                  silverRate={silverRate}
-                  customers={customers}
-                  onSaveCustomer={handleSaveCustomer}
-                  stockItems={scopedStockItems}
-                  readyOrders={scopedOrders.filter((o) => o.status === 'Ready')}
-                  preselectedCustomer={preselectedCustomerForSale}
-                  preselectedOrder={preselectedOrderForSale}
-                  onSaveSale={handleSaveSale}
-                  currentUserCode={currentUser?.code || 'OWNER'}
-                  currentUserName={currentUser?.name || 'Staff'}
-                  branches={branches}
-                  activeBranchId={selectedBranch}
-                  tenantId={activeTenant.id}
-                  companyName={activeTenant.company_name}
-                  huidLicense={activeTenant.huid_license}
-                  headquarters={branches[0]?.address || activeTenant.headquarters}
-                  gstin={branches[0]?.gstin}
-                  existingInvoiceNos={salesInvoices.map((s) => s.invoice_no)}
-                />
-              </FocusedInputPopup>
-            )}
-          </>
+        {/* PERSISTENT WORKSPACE POPUPS (Survives minimize, backdrop clicks & section switching) */}
+        {popupStates.item_creation.isOpen && (
+          <ItemCreationView
+            onAddItem={handleAddItemToStock}
+            onUpdateItem={handleUpdateItemInStock}
+            onDeleteItem={handleDeleteItemFromStock}
+            onClose={() => handleClosePopup('item_creation')}
+            onMinimize={() => handleMinimizePopup('item_creation')}
+            isMinimized={popupStates.item_creation.minimized}
+            goldRate={gold24kRate}
+            gold22kRate={gold22kRate}
+            silverRate={silverRate}
+            stockItems={scopedStockItems}
+            tenantId={activeTenant.id}
+            branchLabel={selectedBranchLabel}
+            companyName={activeTenant.company_name}
+            huidLicense={activeTenant.huid_license}
+          />
         )}
+        {popupStates.barcode.isOpen && (
+          <FocusedInputPopup
+            title="Barcode Management"
+            subtitle="Inwarded Stock Barcoding, Item Photo Capture & Thermal Bulk Print Studio"
+            hotkey="F3"
+            popupId="masters:barcode"
+            branchLabel={selectedBranchLabel}
+            onClose={() => handleClosePopup('barcode')}
+            onMinimize={() => handleMinimizePopup('barcode')}
+            isMinimized={popupStates.barcode.minimized}
+            onDirtyChange={(dirty) => handleSetPopupDirty('barcode', dirty)}
+            maxWidth="max-w-[96vw]"
+            fitContent={true}
+          >
+            <BarcodeView
+              stockItems={scopedStockItems}
+              purchases={scopedPurchases}
+              onClose={() => handleClosePopup('barcode')}
+              goldRate={gold22kRate}
+              silverRate={silverRate}
+              onSaveStockItem={handleAddItemToStock}
+              onUpdateStockItem={handleUpdateItemInStock}
+              onSaveBarcodeBatch={handleSaveBarcodeBatch}
+              onUpdateStockItemImage={handleUpdateStockItemImage}
+              onNavigateToSingleBarcode={() => {
+                setCurrentSection('masters');
+                setMasterSubView('item_creation');
+              }}
+              tenantId={activeTenant.id}
+              branchLabel={selectedBranchLabel}
+              companyName={activeTenant.company_name}
+              huidLicense={activeTenant.huid_license}
+            />
+          </FocusedInputPopup>
+        )}
+        {popupStates.new_order.isOpen && (
+          <FocusedInputPopup
+            title="New Order Booking"
+            subtitle="Custom Ornament Booking, Karagir / Vendor Assignment & Advance Receipt"
+            hotkey="F7"
+            popupId="transactions:new_order"
+            branchLabel={selectedBranchLabel}
+            onClose={() => handleClosePopup('new_order')}
+            onMinimize={() => handleMinimizePopup('new_order')}
+            isMinimized={popupStates.new_order.minimized}
+            onDirtyChange={(dirty) => handleSetPopupDirty('new_order', dirty)}
+            maxWidth="max-w-[1140px]"
+            fitContent={true}
+          >
+            <NewOrderBookingView
+              orders={scopedOrders}
+              onSaveOrder={handleSaveOrder}
+              onDeleteOrder={handleDeleteOrder}
+              onClose={() => handleClosePopup('new_order')}
+              goldRate={gold22kRate}
+              gold24kRate={gold24kRate}
+              silverRate={silverRate}
+              karagirs={karagirs}
+              onSaveKaragir={handleSaveKaragir}
+              vendors={vendors}
+              customers={customers}
+              stockItems={scopedStockItems}
+              onSaveCustomer={handleSaveCustomer}
+              preselectedCustomer={preselectedCustomerForOrder}
+              onReceiveFinishedOrder={handleReceiveFinishedOrder}
+              branches={branches}
+              activeBranchId={selectedBranch}
+              tenantId={activeTenant.id}
+              companyName={activeTenant.company_name}
+              onConvertOrderToSale={(ord) => {
+                setPreselectedOrderForSale(ord);
+                setPreselectedCustomerForSale(null);
+                setCurrentSection('transactions');
+                setTransSubView('sales_invoice');
+              }}
+            />
+          </FocusedInputPopup>
+        )}
+        {popupStates.purchase.isOpen && (
+          <FocusedInputPopup
+            title="Purchase Invoice"
+            subtitle="Bullion & Jewellery Supplier Purchase Inward with GST & Tagging"
+            hotkey="F5"
+            popupId="transactions:purchase"
+            branchLabel={selectedBranchLabel}
+            onClose={() => handleClosePopup('purchase')}
+            onMinimize={() => handleMinimizePopup('purchase')}
+            isMinimized={popupStates.purchase.minimized}
+            onDirtyChange={(dirty) => handleSetPopupDirty('purchase', dirty)}
+            maxWidth="max-w-[960px]"
+            fitContent={false}
+          >
+            <PurchaseInvoiceView
+              purchases={scopedPurchases}
+              onSavePurchase={handleSavePurchase}
+              onDeletePurchase={() => {}}
+              onClose={() => handleClosePopup('purchase')}
+              goldRate={gold24kRate}
+              gold22kRate={gold22kRate}
+              silverRate={silverRate}
+              accounts={accounts}
+              vendors={vendors}
+              onSaveVendor={handleSaveVendor}
+              stockItems={scopedStockItems}
+              vendorOrders={vendorOrders}
+              onSaveVendorOrder={handleSaveVendorOrder}
+              preselectedVendor={preselectedVendor}
+              preselectedPo={preselectedPoForPurchase}
+              branches={branches}
+              activeBranchId={selectedBranch}
+              tenantId={activeTenant.id}
+              tenantSlug={activeTenant.slug}
+              companyName={activeTenant.company_name}
+              onPreviewVendorPortal={(v, po) =>
+                setPreviewPartner({ partnerType: 'vendor', vendor: v, refNo: po.po_no })
+              }
+              onNavigateToBarcode={() => {
+                setCurrentSection('masters');
+                setMasterSubView('barcode');
+              }}
+            />
+          </FocusedInputPopup>
+        )}
+        {popupStates.refinery_in.isOpen && (
+          <FocusedInputPopup
+            title="Refinery / Melting Inward"
+            subtitle="Melting Scrap Recovery, Fine Weight Yield & Assayer Settlement"
+            hotkey="F6"
+            popupId="transactions:refinery_in"
+            branchLabel={selectedBranchLabel}
+            onClose={() => handleClosePopup('refinery_in')}
+            onMinimize={() => handleMinimizePopup('refinery_in')}
+            isMinimized={popupStates.refinery_in.minimized}
+            onDirtyChange={(dirty) => handleSetPopupDirty('refinery_in', dirty)}
+            maxWidth="max-w-[1060px]"
+            fitContent={true}
+          >
+            <RefineryInView
+              refineries={scopedRefineries}
+              onSaveRefinery={handleSaveRefinery}
+              onClose={() => handleClosePopup('refinery_in')}
+              goldRate={gold24kRate}
+              stockItems={scopedStockItems}
+              companyName={activeTenant.company_name}
+              address={branches[0]?.address || activeTenant.headquarters}
+              gstin={branches[0]?.gstin}
+              huidLicense={activeTenant.huid_license}
+            />
+          </FocusedInputPopup>
+        )}
+        {popupStates.sales_invoice.isOpen && (
+          <FocusedInputPopup
+            title="Sales Invoice (POS)"
+            subtitle="Counter Billing, Barcode Scan, HUID Verification & Old Gold Adjustment"
+            hotkey="F4"
+            popupId="transactions:sales_invoice"
+            branchLabel={selectedBranchLabel}
+            onClose={() => handleClosePopup('sales_invoice')}
+            onMinimize={() => handleMinimizePopup('sales_invoice')}
+            isMinimized={popupStates.sales_invoice.minimized}
+            onDirtyChange={(dirty) => handleSetPopupDirty('sales_invoice', dirty)}
+            maxWidth="max-w-[1040px]"
+            fitContent={true}
+          >
+            <SalesInvoiceView
+              onClose={() => handleClosePopup('sales_invoice')}
+              goldRate={gold22kRate}
+              silverRate={silverRate}
+              customers={customers}
+              onSaveCustomer={handleSaveCustomer}
+              stockItems={scopedStockItems}
+              readyOrders={scopedOrders.filter((o) => o.status === 'Ready')}
+              preselectedCustomer={preselectedCustomerForSale}
+              preselectedOrder={preselectedOrderForSale}
+              onSaveSale={handleSaveSale}
+              currentUserCode={currentUser?.code || 'OWNER'}
+              currentUserName={currentUser?.name || 'Staff'}
+              branches={branches}
+              activeBranchId={selectedBranch}
+              tenantId={activeTenant.id}
+              companyName={activeTenant.company_name}
+              huidLicense={activeTenant.huid_license}
+              headquarters={branches[0]?.address || activeTenant.headquarters}
+              gstin={branches[0]?.gstin}
+              existingInvoiceNos={salesInvoices.map((s) => s.invoice_no)}
+            />
+          </FocusedInputPopup>
+        )}
+
+        {/* Minimized Multi-Popup Taskbar Dock */}
+        {(() => {
+          const minimizedEntries = (Object.entries(popupStates) as [WorkspacePopupId, WorkspacePopupState][])
+            .filter(([, entry]) => {
+              if (!entry.isOpen || !entry.minimized) return false;
+              const mapped = mapActionToModuleAndPerm(entry.subView);
+              return hasModulePermission(currentUser, mapped.moduleKey, 'view');
+            });
+          if (minimizedEntries.length === 0 || typeof document === 'undefined') return null;
+          return createPortal(
+            <div
+              data-testid="minimized-popups-dock"
+              className="fixed bottom-10 left-4 z-[85] flex flex-wrap items-center gap-2 max-w-[calc(100vw-220px)]"
+            >
+              <span className="hidden sm:inline-flex items-center space-x-1 px-2.5 py-1.5 rounded-full text-[10px] font-bold bg-slate-900/90 text-amber-300 border border-white/15 shadow-lg">
+                <Layers className="w-3 h-3" />
+                <span>Minimized ({minimizedEntries.length})</span>
+              </span>
+              {minimizedEntries.map(([id, entry]) => (
+                <div
+                  key={id}
+                  data-dock-pill={id}
+                  className="flex items-center space-x-1.5 pl-3 pr-1.5 py-1.5 rounded-full bg-gradient-to-r from-[#880d43] to-[#6a0a34] text-white border border-white/25 shadow-xl text-xs font-semibold animate-in slide-in-from-bottom-3"
+                >
+                  <button
+                    type="button"
+                    onClick={() => handleRestorePopup(id)}
+                    className="flex items-center space-x-1.5 cursor-pointer hover:text-amber-200 transition"
+                    title={`Restore ${entry.title}`}
+                  >
+                    <Maximize2 className="w-3 h-3 text-amber-300 shrink-0" />
+                    <span className="truncate max-w-[160px]">{entry.title}</span>
+                    <span className="text-[10px] font-mono bg-black/25 px-1.5 py-0.2 rounded">
+                      {entry.hotkey}
+                    </span>
+                    {entry.isDirty && (
+                      <span
+                        className="w-2 h-2 rounded-full bg-amber-300 animate-pulse shrink-0"
+                        title="Unsaved draft preserved"
+                      />
+                    )}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (entry.isDirty) {
+                        handleRestorePopup(id);
+                        return;
+                      }
+                      handleClosePopup(id);
+                    }}
+                    title={entry.isDirty ? `Restore ${entry.title} to review unsaved changes` : `Close ${entry.title}`}
+                    className="p-0.5 rounded-full hover:bg-rose-500/90 transition cursor-pointer ml-0.5"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              ))}
+            </div>,
+            document.body
+          );
+        })()}
 
         {/* 4. ACCOUNTS */}
         {currentSection === 'accounts' && (
@@ -3418,7 +3770,14 @@ export function App() {
               setGold22kRate(g22);
               setSilverRate(sil);
             }}
-            onOpenUserRoleManagement={() => setShowUserRoleModal(true)}
+            onOpenUserRoleManagement={() => {
+          if (
+            isSuperAdminUser(currentUser) ||
+            canPerformModuleAction('employee_access', 'configure', 'Employee & Role RBAC')
+          ) {
+            setShowUserRoleModal(true);
+          }
+        }}
             activeTenant={activeTenant}
             allTenants={allTenants}
             branches={branches}
@@ -3493,6 +3852,7 @@ export function App() {
       <BullionRateModal
         isOpen={showBullionRates}
         onClose={() => setShowBullionRates(false)}
+        canConfigureProvider={hasModulePermission(currentUser, 'bullion_rates', 'configure')}
         onApplyRates={(g24, g22, sil) => {
           setGold24kRate(g24);
           setGold22kRate(g22);
@@ -3655,6 +4015,8 @@ export function App() {
         branches={branches}
         tenantId={activeTenant.id}
         onUpdateUserRole={handleUpdateStaffRole}
+        onUpdateUser={handleUpdateStaffUser}
+        onDeleteUser={handleDeleteStaffUser}
         onAddNewUser={handleAddNewStaff}
         onSwitchUser={handleSwitchActiveStaff}
       />

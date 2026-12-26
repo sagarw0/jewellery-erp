@@ -1,6 +1,8 @@
 import { AutocompleteOption } from '../components/common/SmartAutocompleteInput';
 import { CustomerRecord, StockItem, Vendor } from '../types/erp';
 import { resolveMetalRate } from './calculations';
+import { localDb } from '../db/database';
+import { resolveActiveTenantId } from './tenantEngine';
 
 export interface CatalogItemTemplate {
   name: string;
@@ -81,79 +83,148 @@ export interface UnifiedItemPayload {
 export function buildGlobalItemOptions(
   stockItems: StockItem[],
   goldRate: number,
-  options?: { onlyAvailableStock?: boolean; includeUrd?: boolean; silverRate?: number; gold24kRate?: number }
+  options?: {
+    onlyAvailableStock?: boolean;
+    includeUrd?: boolean;
+    silverRate?: number;
+    gold24kRate?: number;
+    tenantId?: string;
+    includePresets?: boolean;
+  }
 ): AutocompleteOption<UnifiedItemPayload>[] {
   const onlyAvail = options?.onlyAvailableStock ?? false;
   const includeUrd = options?.includeUrd ?? false;
+  const includePresets = options?.includePresets ?? true;
   const liveSilverRate = options?.silverRate ?? 135.5;
   const liveGold24kRate = options?.gold24kRate ?? (goldRate > 0 ? Math.round(goldRate / 0.916) : 11721);
+  const tenantId = options?.tenantId || resolveActiveTenantId();
 
   const stkOpts: AutocompleteOption<UnifiedItemPayload>[] = stockItems
     .filter((s) => {
       if (!includeUrd && s.is_urd) return false;
-      if (onlyAvail && (s.qty || 0) <= 0) return false;
+      if (onlyAvail && ((s.qty || 0) <= 0 || (s.net_wt || 0) <= 0)) return false;
       return true;
     })
     .map((s) => {
       const rate =
         s.rate_per_gm ||
-        resolveMetalRate(goldRate, liveGold24kRate, liveSilverRate, s.purity || 91.6, `${s.category} ${s.item_name}`);
+        resolveMetalRate(goldRate, liveGold24kRate, liveSilverRate, s.purity ?? 91.6, `${s.item_group || s.category} ${s.item_name}`);
+      const caretBadge =
+        (s.item_group || '').toLowerCase() === 'non' || s.category === 'Non'
+          ? 'Non • No Purity'
+          : `${s.category} ${s.purity}%`;
+      const qtyCount = Math.max(1, Number(s.qty) || 1);
+      const unitGross = qtyCount > 1 ? Number((s.gross_wt / qtyCount).toFixed(3)) : s.gross_wt;
+      const unitNet = qtyCount > 1 ? Number((s.net_wt / qtyCount).toFixed(3)) : s.net_wt;
+      const unitStone =
+        s.stone_wt !== undefined
+          ? qtyCount > 1
+            ? Number((s.stone_wt / qtyCount).toFixed(3))
+            : s.stone_wt
+          : qtyCount > 1
+            ? Math.max(0, Number(((s.gross_wt - s.net_wt) / qtyCount).toFixed(3)))
+            : Math.max(0, Number((s.gross_wt - s.net_wt).toFixed(3)));
+      const unitBb =
+        s.black_b !== undefined
+          ? qtyCount > 1
+            ? Number((s.black_b / qtyCount).toFixed(3))
+            : s.black_b
+          : 0;
       return {
         id: `stk-${s.id}`,
         label: s.item_name,
-        sublabel: `${s.tag_no ? `Tag: ${s.tag_no} • ` : ''}${s.category} ${s.purity}% • Gr: ${s.gross_wt}g / Net: ${s.net_wt}g`,
-        badge: s.tag_no || (s.is_urd ? 'URD' : s.is_loose ? 'Loose' : 'Vault'),
-        meta: `${s.net_wt}g`,
+        sublabel: `${s.tag_no ? `Tag: ${s.tag_no} • ` : ''}${caretBadge} • Gr: ${s.gross_wt}g / Net: ${s.net_wt}g • Qty: ${s.qty}`,
+        badge: s.tag_no || (s.is_urd ? 'URD' : s.is_loose ? 'Opening/Loose' : 'Vault'),
+        meta: `${unitNet}g`,
         searchText: `${s.item_name} ${s.tag_no || ''} ${s.huid || ''} ${s.category} ${s.purity}`,
         data: {
           kind: 'stock',
           stockItem: s,
           name: s.item_name,
           category: s.category,
-          purity: s.purity || 91.6,
-          grossWt: s.qty > 1 ? Number((s.gross_wt / s.qty).toFixed(3)) : s.gross_wt,
-          blackBeats: 0,
-          stoneWt:
-            s.qty > 1
-              ? Math.max(0, Number(((s.gross_wt - s.net_wt) / s.qty).toFixed(3)))
-              : Math.max(0, Number((s.gross_wt - s.net_wt).toFixed(3))),
-          netWt: s.qty > 1 ? Number((s.net_wt / s.qty).toFixed(3)) : s.net_wt,
+          purity: s.purity ?? 91.6,
+          grossWt: unitGross,
+          blackBeats: unitBb,
+          stoneWt: unitStone,
+          netWt: unitNet,
           ratePerGm: rate,
-          makingPerGm: s.category === 'Silver' ? 65 : 420,
-          wastagePct: 1.0,
+          makingPerGm: s.making_per_gm ?? (s.category === 'Silver' ? 65 : 420),
+          wastagePct: s.wastage_pct ?? 1.0,
           huid: s.huid || '',
           tagNo: s.tag_no,
         },
       };
     });
 
-  const presetOpts: AutocompleteOption<UnifiedItemPayload>[] = GLOBAL_CATALOG_PRESETS.map((p, idx) => {
-    const netWt = Number(Math.max(0, p.grossWt - p.blackBeats - p.stoneWt).toFixed(3));
-    const rate = resolveMetalRate(goldRate, liveGold24kRate, liveSilverRate, p.purity, `${p.category} ${p.name}`);
-    return {
-      id: `preset-${idx}`,
-      label: p.name,
-      sublabel: `${p.category} ${p.purity}% • Est ${p.grossWt}g (${netWt}g net)`,
-      badge: 'Catalog',
-      meta: `${netWt}g`,
-      searchText: `${p.name} ${p.category} ${p.purity} ${p.huid}`,
-      data: {
-        kind: 'preset',
-        preset: p,
-        name: p.name,
-        category: p.category,
-        purity: p.purity,
-        grossWt: p.grossWt,
-        blackBeats: p.blackBeats,
-        stoneWt: p.stoneWt,
-        netWt,
-        ratePerGm: rate,
-        makingPerGm: p.makingPerGm,
-        wastagePct: p.wastagePct,
-        huid: p.huid,
-      },
-    };
-  });
+  // Include user-created Master Items so newly created items appear in Opening Stock, Orders, Purchase & Search
+  const masterDefs = localDb.getTable<any[]>('erp_master_items', [], tenantId) || [];
+  const seenNames = new Set(stkOpts.map((o) => o.data.name.toLowerCase()));
+  const masterOpts: AutocompleteOption<UnifiedItemPayload>[] = !onlyAvail
+    ? masterDefs
+        .filter((m) => m?.name && !seenNames.has(String(m.name).toLowerCase()))
+        .map((m, idx) => {
+          const isNon = String(m.category || '').toLowerCase() === 'non' || String(m.group || '').toLowerCase() === 'non';
+          const pur = isNon ? 0 : Number(m.purity) || 91.6;
+          const gross = Number(m.defaultWt) || 0;
+          const bb = Number(m.blackB) || 0;
+          const st = Number(m.stoneWt) || 0;
+          const netWt = Number(Math.max(0, gross - bb - st).toFixed(3));
+          const rate = m.purRate > 0 ? Number(m.purRate) : resolveMetalRate(goldRate, liveGold24kRate, liveSilverRate, pur, `${m.category} ${m.name}`);
+          seenNames.add(String(m.name).toLowerCase());
+          return {
+            id: `master-${m.code || idx}`,
+            label: m.name,
+            sublabel: `${m.type || m.group} (${isNon ? 'Non' : `${pur}%`}) • ${m.code}`,
+            badge: 'Item Master',
+            meta: `${netWt}g`,
+            searchText: `${m.name} ${m.code || ''} ${m.category || ''} ${m.group || ''} ${pur}`,
+            data: {
+              kind: 'preset',
+              name: m.name,
+              category: m.category || 'Gold',
+              purity: pur,
+              grossWt: gross,
+              blackBeats: bb,
+              stoneWt: st,
+              netWt,
+              ratePerGm: rate,
+              makingPerGm: Number(m.mkgGm) || 420,
+              wastagePct: Number(m.salesWastagePct) || 1.0,
+              huid: m.huid || '',
+            },
+          };
+        })
+    : [];
 
-  return [...stkOpts, ...presetOpts];
+  const presetOpts: AutocompleteOption<UnifiedItemPayload>[] = includePresets
+    ? GLOBAL_CATALOG_PRESETS.filter((p) => !onlyAvail || !seenNames.has(p.name.toLowerCase())).map((p, idx) => {
+        const netWt = Number(Math.max(0, p.grossWt - p.blackBeats - p.stoneWt).toFixed(3));
+        const rate = resolveMetalRate(goldRate, liveGold24kRate, liveSilverRate, p.purity, `${p.category} ${p.name}`);
+        return {
+          id: `preset-${idx}`,
+          label: p.name,
+          sublabel: `${p.category} ${p.purity}% • Est ${p.grossWt}g (${netWt}g net)`,
+          badge: 'Catalog',
+          meta: `${netWt}g`,
+          searchText: `${p.name} ${p.category} ${p.purity} ${p.huid}`,
+          data: {
+            kind: 'preset',
+            preset: p,
+            name: p.name,
+            category: p.category,
+            purity: p.purity,
+            grossWt: p.grossWt,
+            blackBeats: p.blackBeats,
+            stoneWt: p.stoneWt,
+            netWt,
+            ratePerGm: rate,
+            makingPerGm: p.makingPerGm,
+            wastagePct: p.wastagePct,
+            huid: p.huid,
+          },
+        };
+      })
+    : [];
+
+  return [...stkOpts, ...masterOpts, ...presetOpts];
 }

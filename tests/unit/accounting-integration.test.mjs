@@ -128,6 +128,27 @@ try {
     platform: 'node',
     format: 'esm',
   });
+  await esbuild.build({
+    entryPoints: [path.join(rootDir, 'src/utils/barcodeGridRegistry.ts')],
+    outfile: path.join(outDir, 'barcodeGridRegistry.mjs'),
+    bundle: true,
+    platform: 'node',
+    format: 'esm',
+  });
+  await esbuild.build({
+    entryPoints: [path.join(rootDir, 'src/utils/rbacEngine.ts')],
+    outfile: path.join(outDir, 'rbacEngine.mjs'),
+    bundle: true,
+    platform: 'node',
+    format: 'esm',
+  });
+  await esbuild.build({
+    entryPoints: [path.join(rootDir, 'src/services/bullionRatesService.ts')],
+    outfile: path.join(outDir, 'bullionRatesService.mjs'),
+    bundle: true,
+    platform: 'node',
+    format: 'esm',
+  });
 
   const engine = await import(pathToFileURL(path.join(outDir, 'accountingEngine.mjs')).href);
   const links = await import(pathToFileURL(path.join(outDir, 'partnerLinks.mjs')).href);
@@ -146,6 +167,9 @@ try {
   const calcEng = await import(pathToFileURL(path.join(outDir, 'calculations.mjs')).href);
   const chatEng = await import(pathToFileURL(path.join(outDir, 'partnerChatEngine.mjs')).href);
   const autoEng = await import(pathToFileURL(path.join(outDir, 'autocompleteHelpers.mjs')).href);
+  const gridReg = await import(pathToFileURL(path.join(outDir, 'barcodeGridRegistry.mjs')).href);
+  const rbacEng = await import(pathToFileURL(path.join(outDir, 'rbacEngine.mjs')).href);
+  const bullionSvc = await import(pathToFileURL(path.join(outDir, 'bullionRatesService.mjs')).href);
 
   console.log('1. Testing Intra-State Purchase -> Loose Stock + Input GST ITC + Vendor Balance:');
   const purRecord = {
@@ -1906,6 +1930,113 @@ try {
   assert.equal(fsClean.trialBalanced, true);
   assert.equal(fsClean.balanceSheet.balanced, true);
   console.log('  ✓ End-to-End Rate Resolution, Order Advance->Sale Settlement, High-URD Overpay, Refinery URD Melt Consumption, Multi-Lot Return, Debtor Receipt, Vendor Pay, Bhishi Accounting & BS check verified\n');
+
+  console.log('21. Testing Master Command Upgrade (Non Purity, Making Modes, Standardized NetWt, 54-Field Barcode Grid Registry, Serial Rearrange, Bullion 20K/Stale/Override, & Granular Multi-Role RBAC):');
+
+  // 21a. Standard NetWt, safe decimal subtraction, 'Non' group zero rate, 20K rate, per-piece vs per-gram making
+  assert.equal(
+    calcEng.calculateStandardNetWeight({ grossWt: 25.5, blackBeats: 0.3, stoneWt: 1.2, diamondCt: 1.0, attachOrBagWt: 0.5, lessWt: 0.1 }),
+    23.2,
+    'Standard NetWt deducts non-metal weights cleanly without double deduction (1ct diamond = 0.2g)'
+  );
+  assert.equal(calcEng.subtractWeightSafe(100, 14.375), 85.625);
+  assert.equal(calcEng.addWeightSafe(10.123, 0.234), 10.357);
+  assert.equal(calcEng.resolveMetalRate(10589, 11560, 135.5, 0, 'Non'), 0, 'Non item group must resolve ₹0 metal rate');
+  assert.equal(calcEng.resolveMetalRate(10589, 11560, 135.5, 83.3, '20K Gold Ring'), Math.round((10589 * 83.3) / 91.6));
+
+  // Per-piece flat making charge MUST NOT change when metal rate or weight shifts
+  const mkgPiece1 = calcEng.calculateMakingByMode({ mode: 'per_piece', netWt: 10.0, qty: 2, rate: 10500, makingFixedPerPiece: 1200 });
+  const mkgPiece2 = calcEng.calculateMakingByMode({ mode: 'per_piece', netWt: 14.5, qty: 2, rate: 12000, makingFixedPerPiece: 1200 });
+  assert.equal(mkgPiece1, 2400);
+  assert.equal(mkgPiece2, 2400, 'Per-piece making charge must scale strictly with Qty, never overwritten by weight/rate');
+  assert.equal(calcEng.calculateMakingByMode({ mode: 'per_gm', netWt: 10, qty: 1, rate: 10000, makingPerGm: 450 }), 4500);
+  assert.equal(calcEng.calculateMakingByMode({ mode: 'pct', netWt: 10, qty: 1, rate: 10000, makingPct: 12 }), 12000);
+
+  // 21b. Barcode 54-field Additional Column Registry — ZERO duplicate dbField mappings!
+  const dbFieldsSeen = new Set();
+  for (const col of gridReg.DEFAULT_BARCODE_GRID_COLUMNS) {
+    assert.ok(!dbFieldsSeen.has(col.dbField), `Duplicate dbField detected in Barcode Registry: ${col.dbField}`);
+    dbFieldsSeen.add(col.dbField);
+  }
+  const requiredSystemFields = ['Tag', 'ItemGroup', 'ItemCategory', 'Location', 'Shelf', 'ManualTag', 'Qty', 'GrossWt', 'NetWt', 'Purity', 'BagWt', 'TotalBagWt', 'BlackB', 'StoneWt', 'Size', 'StoneRate', 'StoneAmt', 'DiamondWt', 'DiamondRate', 'DiamondAmt', 'WastagtePer', 'Wasterpergram', 'FinalWt', 'Makingpergram', 'MakingFixed', 'FixRate', 'MakingInKg', 'Reorder', 'MakingPercent', 'Vat', 'SalesMan', 'MakingOnQty', 'newitemcode', 'thsn', 'addwt', 'leswt', 'txt_descript', 'PurchaseRate', 'Description2', 'code1', 'HallMCharges', 'HUID', 'SupplierName', 'EntryDate', 'PurWastagePer', 'PurWastagepergram', 'PurMakingPerGram', 'PurMakingPercent', 'PurMakingQty', 'Shape', 'Colour', 'Clearity', 'BarcodeWeight', 'GrsWt1', 'AddImage'];
+  for (const sf of requiredSystemFields) {
+    assert.ok(gridReg.BARCODE_SYSTEM_FIELDS.some((f) => f.systemField === sf), `Missing Barcode system field: ${sf}`);
+  }
+  // Duplicate injection test: even with custom renamed labels, mergeAndDeduplicateColumns strips duplicates sharing dbField
+  const dedupedCols = gridReg.mergeAndDeduplicateColumns([
+    { key: 'gross_wt', label: 'My Gross Weight', visible: true },
+    { key: 'gross_wt', label: 'Duplicate Renamed Gross', visible: true },
+    { key: 'photo', label: 'Upload Column', visible: false },
+  ]);
+  assert.equal(dedupedCols.filter((c) => c.dbField === 'gross_wt').length, 1);
+  assert.equal(dedupedCols.find((c) => c.key === 'photo')?.visible, false, 'Upload column visibility config must persist');
+  assert.equal(dedupedCols.find((c) => c.key === 'gross_wt')?.label, 'My Gross Weight');
+
+  const computedRow = gridReg.recomputeBarcodeRowDerivedFields({
+    id: 'r1',
+    tag: 'AR26-916-1001',
+    qty: 2,
+    gross_wt: 20,
+    black_b: 0.5,
+    stone_wt: 1.5,
+    diamond_wt: 0,
+    stone_rate: 1000,
+    bag_wt: 0.25,
+    wastage_pct: 5,
+    mkg_gm: 450,
+    net_wt: 0,
+    purity: 91.6,
+    making_pct: 0,
+    size: 'Std',
+    hallmark_charges: 45,
+    huid: 'H12345',
+    manual_tag: 'M1',
+  });
+  assert.equal(computedRow.net_wt, 18);
+  assert.equal(computedRow.total_bag_wt, 0.5);
+  assert.equal(computedRow.stone_amt, 1500);
+  assert.equal(computedRow.final_wt, 18.9);
+
+  // 21c. Strict Serial Barcodes & Row Delete Rearrange
+  const serial5 = bcGen.generateUniqueBarcodes('A-ring Jod', 'Gold', 3, ['AR26-916-1001'], {
+    purity: 91.6,
+    includePurityCode: true,
+  });
+  assert.deepEqual(serial5, ['AR26-916-1002', 'AR26-916-1003', 'AR26-916-1004']);
+  const rearranged = bcGen.buildRearrangedSerialTags('A-ring Jod', 'Gold', 2, ['AR26-916-1001'], {
+    purity: 91.6,
+    includePurityCode: true,
+  });
+  assert.deepEqual(rearranged, ['AR26-916-1002', 'AR26-916-1003']);
+
+  // 21d. Genuine Bullion Rates: 20K math, Stale detection on offline, Manual override protection
+  const karats = bullionSvc.calculateAllKaratRates(10000, 100, 50, 5);
+  assert.equal(karats.gold24k, 10050);
+  assert.equal(karats.gold22k, 9206);
+  assert.equal(karats.gold20k, 8372);
+  assert.equal(karats.gold18k, 7538);
+  assert.equal(karats.silver999, 105);
+  const manualRates = bullionSvc.bullionRatesService.setCustomRates(11000, 140);
+  assert.equal(manualRates.isManualOverride, true);
+  assert.equal(manualRates.gold20k, Math.round(11000 * 0.833));
+  const afterBlockedPoll = await bullionSvc.bullionRatesService.fetchLiveRates(false, false);
+  assert.equal(afterBlockedPoll.gold24k, 11000, 'Background polling must NOT overwrite manually configured rates without permission');
+
+  // 21e. RBAC Engine: Multi-role union, Cashier denial, Suspended lock, Super Admin unlockable
+  const cashierUser = { code: 'CASH-1', name: 'Cashier', role: 'Cashier', roles: ['Cashier'], branch: 'Mumbai', branchId: 'mumbai' };
+  const multiRoleUser = { code: 'EXEC-2', name: 'Multi', role: 'Cashier', roles: ['Cashier', 'Barcode Operator'], branch: 'Mumbai', branchId: 'mumbai' };
+  const suspendedUser = { code: 'SUSP-3', name: 'Suspended', role: 'Manager', roles: ['Manager'], status: 'Suspended', branch: 'Mumbai', branchId: 'mumbai' };
+  const superAdmin = { code: 'OWNER-01', name: 'Owner', role: 'Owner', roles: ['Super Admin'], branch: 'All', branchId: 'all' };
+
+  assert.equal(rbacEng.hasModulePermission(cashierUser, 'sales', 'add'), true);
+  assert.equal(rbacEng.hasModulePermission(cashierUser, 'item_creation', 'add'), false);
+  assert.equal(rbacEng.hasModulePermission(cashierUser, 'barcode', 'configure'), false);
+  assert.equal(rbacEng.hasModulePermission(cashierUser, 'employee_access', 'configure'), false);
+  assert.equal(rbacEng.hasModulePermission(multiRoleUser, 'barcode', 'print'), true, 'Multi-role union grants Cashier + Barcode Operator combined access');
+  assert.equal(rbacEng.hasModulePermission(suspendedUser, 'sales', 'view'), false, 'Inactive/Suspended staff must have zero access');
+  assert.equal(rbacEng.hasModulePermission(superAdmin, 'employee_access', 'configure'), true, 'Super Admin always retains full admin access');
+
+  console.log('  ✓ Master Command (NetWt, Non Purity, Making Modes, 54-Field Barcode Grid, Serial Rearrange, Bullion 20K/Manual Protection & Multi-Role RBAC) verified\n');
 
   console.log('ALL E2E ACCOUNTING & MODULE ASSERTIONS PASSED!');
 } finally {

@@ -53,17 +53,27 @@ export const Modal: React.FC<ModalProps> = ({
   maxWidth,
 }) => {
   const { isDark } = useTheme();
+  const modalRootRef = useRef<HTMLDivElement>(null);
   const dialogRef = useRef<HTMLDivElement>(null);
 
-  // Close on Escape key press
+  // Close only when this modal is the topmost modal layer
   useEffect(() => {
     if (!isOpen || !closeOnEscape) return;
 
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        e.stopPropagation();
-        onClose();
+      if (e.key !== 'Escape') return;
+      const activeLayers = Array.from(
+        document.querySelectorAll('[data-modal-layer="true"]')
+      );
+      if (
+        activeLayers.length > 0 &&
+        modalRootRef.current &&
+        activeLayers[activeLayers.length - 1] !== modalRootRef.current
+      ) {
+        return;
       }
+      e.stopPropagation();
+      onClose();
     };
 
     window.addEventListener('keydown', handleKeyDown);
@@ -85,9 +95,11 @@ export const Modal: React.FC<ModalProps> = ({
 
   const modalContent = (
     <div
+      ref={modalRootRef}
+      data-modal-layer="true"
       role="presentation"
       style={{ top: 0, left: 0, right: 0, bottom: 0, margin: 0 }}
-      className="fixed inset-0 z-[90] flex items-center justify-center p-3 sm:p-5 bg-slate-950/65 backdrop-blur-[3px] transition-all duration-200 animate-in fade-in"
+      className="fixed inset-0 z-[105] flex items-center justify-center p-3 sm:p-5 bg-slate-950/65 backdrop-blur-[3px] transition-all duration-200 animate-in fade-in"
       onClick={(e) => {
         if (closeOnBackdropClick && e.target === e.currentTarget) {
           onClose();

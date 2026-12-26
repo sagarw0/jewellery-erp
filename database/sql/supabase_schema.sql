@@ -633,3 +633,248 @@ DROP POLICY IF EXISTS "Tenant isolated erp_partner_chats" ON erp_partner_chats;
 CREATE POLICY "Tenant isolated erp_partner_chats" ON erp_partner_chats
   FOR ALL USING (current_jwt_tenant_id() IS NULL OR tenant_id = current_jwt_tenant_id())
   WITH CHECK (current_jwt_tenant_id() IS NULL OR tenant_id = current_jwt_tenant_id());
+
+-- ==============================================================================
+-- Master Implementation Additive Migration (Stock, Barcode, Grid, Rates, RBAC, Audit)
+-- ==============================================================================
+ALTER TABLE erp_stock ADD COLUMN IF NOT EXISTS huid TEXT;
+ALTER TABLE erp_stock ADD COLUMN IF NOT EXISTS is_loose BOOLEAN DEFAULT FALSE;
+ALTER TABLE erp_stock ADD COLUMN IF NOT EXISTS is_printed BOOLEAN DEFAULT FALSE;
+ALTER TABLE erp_stock ADD COLUMN IF NOT EXISTS printed_at TIMESTAMPTZ;
+ALTER TABLE erp_stock ADD COLUMN IF NOT EXISTS print_count INTEGER DEFAULT 0;
+ALTER TABLE erp_stock ADD COLUMN IF NOT EXISTS image_url TEXT;
+ALTER TABLE erp_stock ADD COLUMN IF NOT EXISTS source_invoice_no TEXT;
+ALTER TABLE erp_stock ADD COLUMN IF NOT EXISTS supplier_name TEXT;
+ALTER TABLE erp_stock ADD COLUMN IF NOT EXISTS inward_date TEXT;
+ALTER TABLE erp_stock ADD COLUMN IF NOT EXISTS item_group TEXT;
+ALTER TABLE erp_stock ADD COLUMN IF NOT EXISTS item_code TEXT;
+ALTER TABLE erp_stock ADD COLUMN IF NOT EXISTS barcode_weight NUMERIC DEFAULT 0;
+ALTER TABLE erp_stock ADD COLUMN IF NOT EXISTS extra_fields JSONB DEFAULT '{}'::jsonb;
+ALTER TABLE erp_stock ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ DEFAULT NOW();
+
+ALTER TABLE erp_staff_users ADD COLUMN IF NOT EXISTS roles JSONB DEFAULT '[]'::jsonb;
+ALTER TABLE erp_staff_users ADD COLUMN IF NOT EXISTS module_permissions JSONB DEFAULT '{}'::jsonb;
+ALTER TABLE erp_staff_users ADD COLUMN IF NOT EXISTS branch_label TEXT;
+ALTER TABLE erp_staff_users ADD COLUMN IF NOT EXISTS last_active TIMESTAMPTZ;
+
+CREATE TABLE IF NOT EXISTS erp_master_items (
+  id TEXT PRIMARY KEY,
+  tenant_id TEXT NOT NULL DEFAULT 'ten_akshay',
+  branch_id TEXT NOT NULL DEFAULT 'mumbai',
+  item_code TEXT NOT NULL,
+  item_name TEXT NOT NULL,
+  item_group TEXT NOT NULL DEFAULT '22K Gold',
+  item_category TEXT NOT NULL DEFAULT 'Gold',
+  item_type TEXT DEFAULT 'Ornament',
+  purity NUMERIC DEFAULT 91.6,
+  default_gross_wt NUMERIC DEFAULT 0,
+  black_beads_wt NUMERIC DEFAULT 0,
+  stone_wt NUMERIC DEFAULT 0,
+  diamond_wt NUMERIC DEFAULT 0,
+  bag_wt NUMERIC DEFAULT 0,
+  loss_wt NUMERIC DEFAULT 0,
+  loss_pct NUMERIC DEFAULT 0,
+  sales_wastage_pct NUMERIC DEFAULT 0,
+  making_type TEXT DEFAULT 'Making Gram',
+  making_rate NUMERIC DEFAULT 0,
+  making_discount_pct NUMERIC DEFAULT 0,
+  stone_rate NUMERIC DEFAULT 0,
+  diamond_rate NUMERIC DEFAULT 0,
+  fix_rate NUMERIC DEFAULT 0,
+  pur_rate NUMERIC DEFAULT 0,
+  pur_wastage_pct NUMERIC DEFAULT 0,
+  pur_making_gm NUMERIC DEFAULT 0,
+  reorder_val NUMERIC DEFAULT 0,
+  huid TEXT,
+  hallmark_charges NUMERIC DEFAULT 45,
+  hsn_code TEXT DEFAULT '71131910',
+  uom TEXT DEFAULT 'GRAM',
+  salesman TEXT,
+  location TEXT,
+  shelf_tray TEXT,
+  size TEXT,
+  description TEXT,
+  image_url TEXT,
+  extra_fields JSONB DEFAULT '{}'::jsonb,
+  total_stock_wt NUMERIC DEFAULT 0,
+  remaining_stock_wt NUMERIC DEFAULT 0,
+  total_stock_qty INTEGER DEFAULT 0,
+  remaining_stock_qty INTEGER DEFAULT 0,
+  created_at TIMESTAMPTZ DEFAULT NOW(),
+  updated_at TIMESTAMPTZ DEFAULT NOW(),
+  UNIQUE (tenant_id, item_code)
+);
+CREATE INDEX IF NOT EXISTS idx_master_items_tenant ON erp_master_items(tenant_id, item_name);
+
+CREATE TABLE IF NOT EXISTS erp_stock_movements (
+  id TEXT PRIMARY KEY,
+  tenant_id TEXT NOT NULL DEFAULT 'ten_akshay',
+  branch_id TEXT NOT NULL DEFAULT 'mumbai',
+  movement_type TEXT NOT NULL,
+  voucher_no TEXT,
+  manual_no TEXT,
+  source_stock_id TEXT,
+  item_name TEXT NOT NULL,
+  before_qty NUMERIC DEFAULT 0,
+  after_qty NUMERIC DEFAULT 0,
+  delta_qty NUMERIC DEFAULT 0,
+  before_net_wt NUMERIC DEFAULT 0,
+  after_net_wt NUMERIC DEFAULT 0,
+  delta_net_wt NUMERIC DEFAULT 0,
+  tags_affected JSONB DEFAULT '[]'::jsonb,
+  notes TEXT,
+  actor_code TEXT,
+  created_at TIMESTAMPTZ DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_stock_movements_tenant ON erp_stock_movements(tenant_id, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS erp_grid_configs (
+  id TEXT PRIMARY KEY,
+  tenant_id TEXT NOT NULL DEFAULT 'ten_akshay',
+  screen_key TEXT NOT NULL,
+  config JSONB NOT NULL DEFAULT '{}'::jsonb,
+  updated_by TEXT,
+  updated_at TIMESTAMPTZ DEFAULT NOW(),
+  UNIQUE (tenant_id, screen_key)
+);
+
+CREATE TABLE IF NOT EXISTS erp_bullion_rate_history (
+  id TEXT PRIMARY KEY,
+  tenant_id TEXT NOT NULL DEFAULT 'ten_akshay',
+  provider TEXT NOT NULL DEFAULT 'gold-api',
+  gold_24k NUMERIC NOT NULL,
+  gold_22k NUMERIC NOT NULL,
+  gold_20k NUMERIC NOT NULL DEFAULT 0,
+  gold_18k NUMERIC NOT NULL,
+  gold_14k NUMERIC NOT NULL DEFAULT 0,
+  silver_999 NUMERIC NOT NULL,
+  silver_925 NUMERIC NOT NULL DEFAULT 0,
+  usd_inr NUMERIC DEFAULT 0,
+  spot_xau_usd NUMERIC DEFAULT 0,
+  is_live BOOLEAN DEFAULT FALSE,
+  is_manual BOOLEAN DEFAULT FALSE,
+  formula_meta JSONB DEFAULT '{}'::jsonb,
+  fetched_at TIMESTAMPTZ DEFAULT NOW(),
+  created_by TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_bullion_history_tenant ON erp_bullion_rate_history(tenant_id, fetched_at DESC);
+
+CREATE TABLE IF NOT EXISTS erp_roles_permissions (
+  id TEXT PRIMARY KEY,
+  tenant_id TEXT NOT NULL DEFAULT 'ten_akshay',
+  role_name TEXT NOT NULL,
+  description TEXT,
+  is_system BOOLEAN DEFAULT FALSE,
+  is_active BOOLEAN DEFAULT TRUE,
+  permissions JSONB NOT NULL DEFAULT '{}'::jsonb,
+  updated_at TIMESTAMPTZ DEFAULT NOW(),
+  UNIQUE (tenant_id, role_name)
+);
+
+CREATE TABLE IF NOT EXISTS erp_audit_logs (
+  id TEXT PRIMARY KEY,
+  tenant_id TEXT NOT NULL DEFAULT 'ten_akshay',
+  actor_code TEXT NOT NULL,
+  actor_name TEXT NOT NULL,
+  action TEXT NOT NULL,
+  module TEXT NOT NULL,
+  target_id TEXT,
+  details JSONB DEFAULT '{}'::jsonb,
+  created_at TIMESTAMPTZ DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_audit_logs_tenant ON erp_audit_logs(tenant_id, created_at DESC);
+
+ALTER TABLE erp_master_items ENABLE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS "Tenant isolated erp_master_items" ON erp_master_items;
+CREATE POLICY "Tenant isolated erp_master_items" ON erp_master_items
+  FOR ALL USING (current_jwt_tenant_id() IS NULL OR tenant_id = current_jwt_tenant_id())
+  WITH CHECK (current_jwt_tenant_id() IS NULL OR tenant_id = current_jwt_tenant_id());
+
+ALTER TABLE erp_stock_movements ENABLE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS "Tenant isolated erp_stock_movements" ON erp_stock_movements;
+CREATE POLICY "Tenant isolated erp_stock_movements" ON erp_stock_movements
+  FOR ALL USING (current_jwt_tenant_id() IS NULL OR tenant_id = current_jwt_tenant_id())
+  WITH CHECK (current_jwt_tenant_id() IS NULL OR tenant_id = current_jwt_tenant_id());
+
+ALTER TABLE erp_grid_configs ENABLE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS "Tenant isolated erp_grid_configs" ON erp_grid_configs;
+CREATE POLICY "Tenant isolated erp_grid_configs" ON erp_grid_configs
+  FOR ALL USING (current_jwt_tenant_id() IS NULL OR tenant_id = current_jwt_tenant_id())
+  WITH CHECK (current_jwt_tenant_id() IS NULL OR tenant_id = current_jwt_tenant_id());
+
+ALTER TABLE erp_bullion_rate_history ENABLE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS "Tenant isolated erp_bullion_rate_history" ON erp_bullion_rate_history;
+CREATE POLICY "Tenant isolated erp_bullion_rate_history" ON erp_bullion_rate_history
+  FOR ALL USING (current_jwt_tenant_id() IS NULL OR tenant_id = current_jwt_tenant_id())
+  WITH CHECK (current_jwt_tenant_id() IS NULL OR tenant_id = current_jwt_tenant_id());
+
+ALTER TABLE erp_roles_permissions ENABLE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS "Tenant isolated erp_roles_permissions" ON erp_roles_permissions;
+CREATE POLICY "Tenant isolated erp_roles_permissions" ON erp_roles_permissions
+  FOR ALL USING (current_jwt_tenant_id() IS NULL OR tenant_id = current_jwt_tenant_id())
+  WITH CHECK (current_jwt_tenant_id() IS NULL OR tenant_id = current_jwt_tenant_id());
+
+ALTER TABLE erp_audit_logs ENABLE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS "Tenant isolated erp_audit_logs" ON erp_audit_logs;
+CREATE POLICY "Tenant isolated erp_audit_logs" ON erp_audit_logs
+  FOR ALL USING (current_jwt_tenant_id() IS NULL OR tenant_id = current_jwt_tenant_id())
+  WITH CHECK (current_jwt_tenant_id() IS NULL OR tenant_id = current_jwt_tenant_id());
+
+CREATE OR REPLACE FUNCTION verify_staff_permission(
+  p_tenant_id TEXT,
+  p_emp_code TEXT,
+  p_module TEXT,
+  p_action TEXT
+)
+RETURNS BOOLEAN
+LANGUAGE plpgsql
+SECURITY DEFINER
+AS $$
+DECLARE
+  v_user RECORD;
+  v_role RECORD;
+  v_role_name TEXT;
+  v_allowed BOOLEAN := FALSE;
+  v_override JSONB;
+  v_perm_json JSONB;
+BEGIN
+  SELECT * INTO v_user
+  FROM erp_staff_users
+  WHERE tenant_id = p_tenant_id
+    AND UPPER(employee_code) = UPPER(p_emp_code)
+  LIMIT 1;
+  IF NOT FOUND OR COALESCE(v_user.status, 'Active') <> 'Active' THEN
+    RETURN FALSE;
+  END IF;
+  IF COALESCE(v_user.is_owner, FALSE) = TRUE OR UPPER(COALESCE(v_user.role, '')) IN ('OWNER', 'SUPER ADMIN') THEN
+    RETURN TRUE;
+  END IF;
+  v_override := COALESCE(v_user.module_permissions, '{}'::jsonb) -> p_module -> p_action;
+  IF v_override IS NOT NULL THEN
+    RETURN (v_override)::BOOLEAN;
+  END IF;
+  FOR v_role_name IN
+    SELECT DISTINCT val
+    FROM (
+      SELECT v_user.role AS val
+      UNION ALL
+      SELECT jsonb_array_elements_text(COALESCE(v_user.roles, '[]'::jsonb)) AS val
+    ) s
+    WHERE val IS NOT NULL AND val <> ''
+  LOOP
+    SELECT * INTO v_role
+    FROM erp_roles_permissions
+    WHERE tenant_id = p_tenant_id
+      AND LOWER(role_name) = LOWER(v_role_name)
+      AND COALESCE(is_active, TRUE) = TRUE
+    LIMIT 1;
+    IF FOUND THEN
+      v_perm_json := COALESCE(v_role.permissions, '{}'::jsonb) -> p_module -> p_action;
+      IF v_perm_json IS NOT NULL AND (v_perm_json)::BOOLEAN = TRUE THEN
+        v_allowed := TRUE;
+      END IF;
+    END IF;
+  END LOOP;
+  RETURN v_allowed;
+END;
+$$;

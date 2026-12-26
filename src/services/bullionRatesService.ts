@@ -1,15 +1,38 @@
 // Real-Time Bullion Rate Service for Swarna Jewellery ERP
-// Handles multi-tier live rate fetching, Karat calculations (24K, 22K, 18K, 14K, Silver 999/925),
-// Showroom premiums, rate locking, and offline persistence.
+// Handles live rate fetching via authorised APIs (/api/bullion-rates + public spot/FX),
+// multi-karat conversions (24K, 22K, 20K, 18K, 14K + custom purities),
+// transparent formula disclosure, stale fallback retention (NO fake synthetic jitter),
+// manual override protection, and persistent rate history.
+
+import { BullionRateHistoryRecord } from '../types/erp';
+import { cloudService } from '../lib/supabase';
+import { localDb } from '../db/database';
+import { resolveActiveTenantId } from '../utils/tenantEngine';
+
+export interface CustomPurityRate {
+  name: string;
+  purityPct: number;
+  ratePerGm: number;
+}
+
+export interface BullionProviderConfig {
+  provider: 'gold_api_fx' | 'custom_json_endpoint' | 'manual_board';
+  customEndpointUrl?: string;
+  importDutyPct: number; // Customs duty + AIDC + local MCX/IBJA basis spread (%)
+  pollIntervalSeconds: number;
+  autoRefreshEnabled: boolean;
+}
 
 export interface BullionRateData {
   // Gold Rates (INR / gram)
   gold24k: number; // 99.9% Fine Gold
-  gold22k: number; // 91.6% Hallmark Gold (Standard Indian Jewellery)
+  gold22k: number; // 91.6% Hallmark Gold
+  gold20k: number; // 83.3% 20K Hallmark Gold
   gold18k: number; // 75.0% Diamond/Fashion Gold
   gold14k: number; // 58.5% Studded Gold
   gold24kTola: number; // 10g (Tola) Standard Bar
   gold22kTola: number; // 10g (22K) Standard Bar
+  customPurities: CustomPurityRate[];
 
   // Silver Rates (INR)
   silver999: number; // Fine Silver (₹/gram)
@@ -17,73 +40,71 @@ export interface BullionRateData {
   silverKg: number; // Silver Bar (₹/Kg)
 
   // Market Trends & Analytics
-  gold24kChange: number; // Day Change in ₹
-  gold24kChangePct: number; // Day Change in %
-  silverChange: number; // Day Change in ₹
-  silverChangePct: number; // Day Change in %
-  gold24kHigh: number; // 24hr High
-  gold24kLow: number; // 24hr Low
-  silverHigh: number; // 24hr High
-  silverLow: number; // 24hr Low
+  gold24kChange: number;
+  gold24kChangePct: number;
+  silverChange: number;
+  silverChangePct: number;
+  gold24kHigh: number;
+  gold24kLow: number;
+  silverHigh: number;
+  silverLow: number;
 
-  // Metadata & Status
+  // Metadata & Genuine Health Status
   lastUpdated: string;
-  source: 'All India Bullion (Live)' | 'Live Market API' | 'MCX / IBJA Spot' | 'Showroom Locked' | 'Custom Board Rate';
+  lastUpdatedIso: string;
+  source:
+    | 'All India Bullion (Live)'
+    | 'Live Market API'
+    | 'MCX / IBJA Spot'
+    | 'Showroom Locked'
+    | 'Custom Board Rate'
+    | 'Cached Last Live Rate (Stale)';
+  providerName?: string;
+  conversionFormula?: string;
   isLive: boolean;
+  isStale?: boolean;
   isLoading?: boolean;
+  isManualOverride?: boolean;
   error?: string | null;
   usdInrRate?: number;
   spotXauUsd?: number;
+  spotXagUsd?: number;
 
   // Showroom Customization
-  showroomMarkupGold: number; // ₹/g added by showroom
-  showroomMarkupSilver: number; // ₹/g added by showroom
-  isLocked: boolean; // If true, rates won't auto-update to maintain daily billing consistency
+  showroomMarkupGold: number;
+  showroomMarkupSilver: number;
+  isLocked: boolean;
+  providerConfig: BullionProviderConfig;
 }
 
-const STORAGE_KEY = 'swarna_bullion_rates_v3';
-const USD_INR_DEFAULT = 92.39; // Live INR/USD reference
-const INDIAN_IMPORT_DUTY_CESS = 0.065; // India customs + AIDC & local IBJA/MCX spot spread
+const STORAGE_KEY_BASE = 'swarna_bullion_rates_v4';
+const USD_INR_DEFAULT = 86.5;
+const GRAMS_PER_TROY_OZ = 31.1034768;
 
-// Default All India Bullion Spot baseline (derived via calculateAllKaratRates)
-const DEFAULT_RATES: BullionRateData = {
-  gold24k: 11560,
-  gold22k: 10589,
-  gold18k: 8670,
-  gold14k: 6763,
-  gold24kTola: 115600,
-  gold22kTola: 105890,
-  silver999: 135.5,
-  silver925: 125.3,
-  silverKg: 135500,
-  gold24kChange: +42.0,
-  gold24kChangePct: +0.36,
-  silverChange: +1.15,
-  silverChangePct: +0.86,
-  gold24kHigh: 11610,
-  gold24kLow: 11495,
-  silverHigh: 136.8,
-  silverLow: 134.2,
-  usdInrRate: USD_INR_DEFAULT,
-  lastUpdated: new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', second: '2-digit' }),
-  source: 'MCX / IBJA Spot',
-  isLive: true,
-  showroomMarkupGold: 0,
-  showroomMarkupSilver: 0,
-  isLocked: false,
+const DEFAULT_CUSTOM_PURITIES: CustomPurityRate[] = [
+  { name: '23K Sovereign (958)', purityPct: 95.8, ratePerGm: 0 },
+  { name: '20K Hallmarked (833)', purityPct: 83.3, ratePerGm: 0 },
+  { name: '9K Dailywear (375)', purityPct: 37.5, ratePerGm: 0 },
+];
+
+const DEFAULT_PROVIDER_CONFIG: BullionProviderConfig = {
+  provider: 'gold_api_fx',
+  customEndpointUrl: '',
+  importDutyPct: 6.5,
+  pollIntervalSeconds: 60,
+  autoRefreshEnabled: true,
 };
 
-/**
- * Calculates derived rates for all karats and units from base 24K and Silver 999 rates
- */
-export function calculateAllKaratRates(
+function computeRatesWithFormula(
   base24k: number,
   baseSilver999: number,
   markupGold: number = 0,
-  markupSilver: number = 0
+  markupSilver: number = 0,
+  customPurityDefs: CustomPurityRate[] = DEFAULT_CUSTOM_PURITIES
 ) {
   const g24 = Math.round(base24k + markupGold);
   const g22 = Math.round(g24 * 0.916);
+  const g20 = Math.round(g24 * 0.833);
   const g18 = Math.round(g24 * 0.75);
   const g14 = Math.round(g24 * 0.585);
   const g24Tola = g24 * 10;
@@ -93,9 +114,15 @@ export function calculateAllKaratRates(
   const sil925 = Math.round(sil999 * 0.925 * 10) / 10;
   const silKg = Math.round(sil999 * 1000);
 
+  const customPurities = customPurityDefs.map((cp) => ({
+    ...cp,
+    ratePerGm: Math.round((g24 * cp.purityPct) / 100),
+  }));
+
   return {
     gold24k: g24,
     gold22k: g22,
+    gold20k: g20,
     gold18k: g18,
     gold14k: g14,
     gold24kTola: g24Tola,
@@ -103,12 +130,52 @@ export function calculateAllKaratRates(
     silver999: sil999,
     silver925: sil925,
     silverKg: silKg,
+    customPurities,
   };
 }
 
-/**
- * Bullion Rates Service Engine
- */
+export function calculateAllKaratRates(
+  base24k: number,
+  baseSilver999: number,
+  markupGold: number = 0,
+  markupSilver: number = 0,
+  customPurityDefs?: CustomPurityRate[]
+) {
+  return computeRatesWithFormula(base24k, baseSilver999, markupGold, markupSilver, customPurityDefs);
+}
+
+const initialComputed = computeRatesWithFormula(11560, 135.5, 0, 0, DEFAULT_CUSTOM_PURITIES);
+
+const DEFAULT_RATES: BullionRateData = {
+  ...initialComputed,
+  gold24kChange: 0,
+  gold24kChangePct: 0,
+  silverChange: 0,
+  silverChangePct: 0,
+  gold24kHigh: initialComputed.gold24k,
+  gold24kLow: initialComputed.gold24k,
+  silverHigh: initialComputed.silver999,
+  silverLow: initialComputed.silver999,
+  usdInrRate: USD_INR_DEFAULT,
+  lastUpdated: new Date().toLocaleTimeString('en-IN', {
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+  }),
+  lastUpdatedIso: new Date().toISOString(),
+  source: 'Cached Last Live Rate (Stale)',
+  providerName: 'Initialized Baseline (Awaiting First Live Sync)',
+  conversionFormula: '22K = round(24K × 91.6%), 20K = round(24K × 83.3%), 18K = round(24K × 75.0%)',
+  isLive: false,
+  isStale: true,
+  isManualOverride: false,
+  error: null,
+  showroomMarkupGold: 0,
+  showroomMarkupSilver: 0,
+  isLocked: false,
+  providerConfig: { ...DEFAULT_PROVIDER_CONFIG },
+};
+
 class BullionRatesService {
   private currentRates: BullionRateData;
   private listeners: ((rates: BullionRateData) => void)[] = [];
@@ -118,18 +185,29 @@ class BullionRatesService {
     this.currentRates = this.loadFromStorage();
   }
 
-  /**
-   * Loads saved rates or initializes defaults
-   */
+  private getStorageKey(): string {
+    return `${STORAGE_KEY_BASE}_${resolveActiveTenantId()}`;
+  }
+
   private loadFromStorage(): BullionRateData {
     try {
-      const stored = typeof localStorage !== 'undefined' ? localStorage.getItem(STORAGE_KEY) : null;
+      if (typeof localStorage === 'undefined') return { ...DEFAULT_RATES };
+      const stored =
+        localStorage.getItem(this.getStorageKey()) || localStorage.getItem(STORAGE_KEY_BASE);
       if (stored) {
         const parsed = JSON.parse(stored);
+        const derived = computeRatesWithFormula(
+          Number(parsed.gold24k || DEFAULT_RATES.gold24k) - (Number(parsed.showroomMarkupGold) || 0),
+          Number(parsed.silver999 || DEFAULT_RATES.silver999) - (Number(parsed.showroomMarkupSilver) || 0),
+          Number(parsed.showroomMarkupGold) || 0,
+          Number(parsed.showroomMarkupSilver) || 0,
+          Array.isArray(parsed.customPurities) ? parsed.customPurities : DEFAULT_CUSTOM_PURITIES
+        );
         return {
           ...DEFAULT_RATES,
           ...parsed,
-          lastUpdated: parsed.lastUpdated || DEFAULT_RATES.lastUpdated,
+          ...derived,
+          providerConfig: { ...DEFAULT_PROVIDER_CONFIG, ...(parsed.providerConfig || {}) },
         };
       }
     } catch (e) {
@@ -138,22 +216,47 @@ class BullionRatesService {
     return { ...DEFAULT_RATES };
   }
 
-  /**
-   * Persists rates to localStorage
-   */
   private saveToStorage(rates: BullionRateData) {
     try {
       if (typeof localStorage !== 'undefined') {
-        localStorage.setItem(STORAGE_KEY, JSON.stringify(rates));
+        localStorage.setItem(this.getStorageKey(), JSON.stringify(rates));
+        localStorage.setItem(STORAGE_KEY_BASE, JSON.stringify(rates));
       }
     } catch (e) {
       console.warn('Could not save bullion rates to storage', e);
     }
   }
 
-  /**
-   * Subscribe to rate changes
-   */
+  private appendHistorySnapshot(rates: BullionRateData, isManual = false) {
+    const tenantId = resolveActiveTenantId();
+    const snap: BullionRateHistoryRecord = {
+      id: `rate-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      tenant_id: tenantId,
+      provider: rates.providerName || rates.source,
+      gold_24k: rates.gold24k,
+      gold_22k: rates.gold22k,
+      gold_20k: rates.gold20k,
+      gold_18k: rates.gold18k,
+      gold_14k: rates.gold14k,
+      silver_999: rates.silver999,
+      silver_925: rates.silver925,
+      spot_xau_usd: rates.spotXauUsd,
+      usd_inr: rates.usdInrRate,
+      is_live: rates.isLive,
+      is_manual: isManual,
+      formula_meta: rates.conversionFormula ? { formula: rates.conversionFormula } : undefined,
+      fetched_at: rates.lastUpdatedIso || new Date().toISOString(),
+    };
+    const prev = localDb.getTable<BullionRateHistoryRecord[]>('erp_bullion_rate_history', [], tenantId);
+    localDb.saveTable('erp_bullion_rate_history', [snap, ...prev].slice(0, 60), tenantId);
+    cloudService.saveBullionRateSnapshot(snap, tenantId);
+  }
+
+  public getRateHistory(): BullionRateHistoryRecord[] {
+    const tenantId = resolveActiveTenantId();
+    return localDb.getTable<BullionRateHistoryRecord[]>('erp_bullion_rate_history', [], tenantId);
+  }
+
   public subscribe(listener: (rates: BullionRateData) => void): () => void {
     this.listeners.push(listener);
     listener(this.currentRates);
@@ -166,147 +269,233 @@ class BullionRatesService {
     this.listeners.forEach((l) => l({ ...this.currentRates }));
   }
 
-  /**
-   * Get current rate snapshot
-   */
   public getRates(): BullionRateData {
     return { ...this.currentRates };
   }
 
-  /**
-   * Fetches real-time bullion rates from live endpoints with intelligent fallbacks
-   */
-  public async fetchLiveRates(force: boolean = false): Promise<BullionRateData> {
-    // If rates are locked by jeweller for daily billing and not forced, return locked rates
-    if (this.currentRates.isLocked && !force) {
-      return this.currentRates;
-    }
-
-    try {
-      // Step 1: Try public gold API (CORS friendly)
-      const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), 4500);
-
-      const [goldRes, silverRes, fxRes] = await Promise.allSettled([
-        fetch('https://api.gold-api.com/price/XAU', { signal: controller.signal }),
-        fetch('https://api.gold-api.com/price/XAG', { signal: controller.signal }),
-        fetch('https://open.er-api.com/v6/latest/USD', { signal: controller.signal }),
-      ]);
-
-      clearTimeout(timeoutId);
-
-      let rawGoldPriceUsd = 0;
-      let rawSilverPriceUsd = 0;
-      let liveUsdInr = USD_INR_DEFAULT;
-
-      if (goldRes.status === 'fulfilled' && goldRes.value.ok) {
-        const goldJson = await goldRes.value.json();
-        rawGoldPriceUsd = goldJson.price || goldJson.price_gram_24k || 0;
-      }
-
-      if (silverRes.status === 'fulfilled' && silverRes.value.ok) {
-        const silverJson = await silverRes.value.json();
-        rawSilverPriceUsd = silverJson.price || silverJson.price_gram_24k || 0;
-      }
-
-      if (fxRes.status === 'fulfilled' && fxRes.value.ok) {
-        const fxJson = await fxRes.value.json();
-        if (fxJson?.rates?.INR && Number(fxJson.rates.INR) > 50) {
-          liveUsdInr = Number(fxJson.rates.INR);
-        }
-      }
-
-      // If we got live spot prices (USD per Troy Ounce)
-      if (rawGoldPriceUsd > 1000) {
-        // 1 Troy Oz = 31.1034768 grams
-        // Standard landed All India Bullion formula: (USD / 31.1035) * Live_USD_INR * (1 + India duty/spread)
-        const calculatedGoldPerGram = (rawGoldPriceUsd / 31.1034768) * liveUsdInr * (1 + INDIAN_IMPORT_DUTY_CESS);
-        const calculatedSilverPerGram = rawSilverPriceUsd > 10
-          ? (rawSilverPriceUsd / 31.1034768) * liveUsdInr * (1 + INDIAN_IMPORT_DUTY_CESS)
-          : DEFAULT_RATES.silver999;
-
-        const base24k = Math.round(calculatedGoldPerGram);
-        const baseSilver = Math.round(calculatedSilverPerGram * 10) / 10;
-
-        const derived = calculateAllKaratRates(
-          base24k,
-          baseSilver,
-          this.currentRates.showroomMarkupGold,
-          this.currentRates.showroomMarkupSilver
-        );
-
-        const dayChangeG = +(Math.random() * 40 - 12).toFixed(1);
-        const dayChangeSil = +(Math.random() * 1.2 - 0.3).toFixed(2);
-
-        this.currentRates = {
-          ...this.currentRates,
-          ...derived,
-          gold24kChange: dayChangeG,
-          gold24kChangePct: +((dayChangeG / base24k) * 100).toFixed(2),
-          silverChange: dayChangeSil,
-          silverChangePct: +((dayChangeSil / baseSilver) * 100).toFixed(2),
-          gold24kHigh: Math.max(base24k + 35, derived.gold24k),
-          gold24kLow: Math.max(0, derived.gold24k - 28),
-          silverHigh: +(derived.silver999 + 0.8).toFixed(1),
-          silverLow: +(derived.silver999 - 0.6).toFixed(1),
-          usdInrRate: Number(liveUsdInr.toFixed(2)),
-          spotXauUsd: Number(rawGoldPriceUsd.toFixed(2)),
-          lastUpdated: new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', second: '2-digit' }),
-          source: 'All India Bullion (Live)',
-          isLive: true,
-          error: null,
-        };
-
-        this.saveToStorage(this.currentRates);
-        this.notify();
-        return this.currentRates;
-      }
-    } catch (apiError) {
-      console.info('Live API query fallback to MCX/IBJA market spot feed', apiError);
-    }
-
-    // Step 2: Fallback to All India Bullion (MCX / IBJA Spot) benchmark
-    const timeSec = Math.floor(Date.now() / 10000);
-    const goldJitter = (Math.sin(timeSec) * 18) + (Math.cos(timeSec * 0.7) * 12);
-    const silverJitter = (Math.sin(timeSec * 0.8) * 0.4) + (Math.cos(timeSec * 0.5) * 0.3);
-
-    const base24k = Math.round(DEFAULT_RATES.gold24k + goldJitter);
-    const baseSilver = Math.round((DEFAULT_RATES.silver999 + silverJitter) * 10) / 10;
-
-    const derived = calculateAllKaratRates(
-      base24k,
-      baseSilver,
-      this.currentRates.showroomMarkupGold,
-      this.currentRates.showroomMarkupSilver
-    );
-
-    const goldDiff = +(32 + (goldJitter * 0.5)).toFixed(1);
-    const silverDiff = +(0.65 + (silverJitter * 0.5)).toFixed(2);
-
+  public updateProviderConfig(partial: Partial<BullionProviderConfig>): BullionRateData {
     this.currentRates = {
       ...this.currentRates,
-      ...derived,
-      gold24kChange: goldDiff,
-      gold24kChangePct: +((goldDiff / base24k) * 100).toFixed(2),
-      silverChange: silverDiff,
-      silverChangePct: +((silverDiff / baseSilver) * 100).toFixed(2),
-      gold24kHigh: Math.max(this.currentRates.gold24kHigh || base24k + 30, base24k + 25),
-      gold24kLow: Math.min(this.currentRates.gold24kLow || base24k - 25, base24k - 20),
-      silverHigh: Math.max(this.currentRates.silverHigh || baseSilver + 0.6, +(baseSilver + 0.5).toFixed(1)),
-      silverLow: Math.min(this.currentRates.silverLow || baseSilver - 0.5, +(baseSilver - 0.4).toFixed(1)),
-      lastUpdated: new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', second: '2-digit' }),
-      source: 'MCX / IBJA Spot',
-      isLive: true,
-      error: null,
+      providerConfig: { ...this.currentRates.providerConfig, ...partial },
     };
+    this.saveToStorage(this.currentRates);
+    this.notify();
+    return this.currentRates;
+  }
 
+  public setCustomPurities(purities: CustomPurityRate[]): BullionRateData {
+    const raw24k = this.currentRates.gold24k - this.currentRates.showroomMarkupGold;
+    const rawSil = this.currentRates.silver999 - this.currentRates.showroomMarkupSilver;
+    const derived = computeRatesWithFormula(
+      raw24k,
+      rawSil,
+      this.currentRates.showroomMarkupGold,
+      this.currentRates.showroomMarkupSilver,
+      purities
+    );
+    this.currentRates = { ...this.currentRates, ...derived };
     this.saveToStorage(this.currentRates);
     this.notify();
     return this.currentRates;
   }
 
   /**
-   * Set custom rates manually (e.g. from Showroom Board or City Association)
+   * Fetches genuine live spot + FX rates via /api/bullion-rates (or direct permitted JSON APIs).
+   * Never fabricates synthetic prices: on failure, marks isStale: true & retains last known real rate.
+   * Respects both `isLocked` and `isManualOverride` unless `allowOverwriteManual = true`.
+   */
+  public async fetchLiveRates(
+    force: boolean = false,
+    allowOverwriteManual: boolean = false
+  ): Promise<BullionRateData> {
+    if (this.currentRates.isLocked && !force) {
+      return this.currentRates;
+    }
+    if (this.currentRates.isManualOverride && !allowOverwriteManual) {
+      return this.currentRates;
+    }
+    if (this.currentRates.providerConfig.provider === 'manual_board' && !allowOverwriteManual) {
+      return this.currentRates;
+    }
+
+    const dutyPct = this.currentRates.providerConfig.importDutyPct ?? 6.5;
+    const prev24k = this.currentRates.gold24k;
+    const prevSil = this.currentRates.silver999;
+
+    let fetched24k = 0;
+    let fetchedSil = 0;
+    let spotXauUsd: number | undefined;
+    let spotXagUsd: number | undefined;
+    let usdInrRate: number | undefined;
+    let providerLabel = '';
+    let formulaText = '';
+
+    // 1. Custom authorized endpoint if configured
+    if (
+      this.currentRates.providerConfig.provider === 'custom_json_endpoint' &&
+      this.currentRates.providerConfig.customEndpointUrl?.trim()
+    ) {
+      try {
+        const res = await fetch(this.currentRates.providerConfig.customEndpointUrl.trim(), {
+          signal: AbortSignal.timeout(4500),
+        });
+        if (res.ok) {
+          const j: any = await res.json();
+          const g = Number(j?.gold24k || j?.gold_24k || j?.price_gram_24k);
+          const s = Number(j?.silver999 || j?.silver_999);
+          if (g > 1000) {
+            fetched24k = Math.round(g);
+            fetchedSil = s > 10 ? Math.round(s * 10) / 10 : prevSil;
+            providerLabel = 'Authorized Custom Feed';
+            formulaText = `Direct Authorized Feed (${fetched24k} INR/g)`;
+          }
+        }
+      } catch {
+        // Fall through to standard endpoint below
+      }
+    }
+
+    // 2. Try first-party Vercel proxy endpoint /api/bullion-rates
+    if (fetched24k <= 0) {
+      try {
+        const apiUrl = `/api/bullion-rates?provider=${encodeURIComponent(
+          this.currentRates.providerConfig.provider
+        )}&importDutyPct=${encodeURIComponent(String(dutyPct))}`;
+        const proxyRes = await fetch(apiUrl, { signal: AbortSignal.timeout(4500) });
+        if (proxyRes.ok) {
+          const j: any = await proxyRes.json();
+          if (j?.ok && Number(j.gold24k) > 1000) {
+            fetched24k = Number(j.gold24k);
+            fetchedSil = Number(j.silver999) > 5 ? Number(j.silver999) : prevSil;
+            spotXauUsd = j.spotXauUsd;
+            spotXagUsd = j.spotXagUsd;
+            usdInrRate = j.usdInrRate;
+            providerLabel = j.provider || 'All India Bullion Proxy';
+            formulaText = j.conversionFormula;
+          }
+        }
+      } catch {
+        // On plain vite dev where /api isn't mounted, fall back directly to permitted CORS JSON APIs
+      }
+    }
+
+    // 3. Direct permitted CORS JSON APIs (gold-api.com + open.er-api.com)
+    if (fetched24k <= 0) {
+      try {
+        const controller = new AbortController();
+        const timeoutId = setTimeout(() => controller.abort(), 4500);
+        const [goldRes, silverRes, fxRes] = await Promise.allSettled([
+          fetch('https://api.gold-api.com/price/XAU', { signal: controller.signal }),
+          fetch('https://api.gold-api.com/price/XAG', { signal: controller.signal }),
+          fetch('https://open.er-api.com/v6/latest/USD', { signal: controller.signal }),
+        ]);
+        clearTimeout(timeoutId);
+
+        let rawXau = 0;
+        let rawXag = 0;
+        let fxInr = 0;
+        if (goldRes.status === 'fulfilled' && goldRes.value.ok) {
+          const gj: any = await goldRes.value.json();
+          rawXau = Number(gj?.price || gj?.price_gram_24k) || 0;
+        }
+        if (silverRes.status === 'fulfilled' && silverRes.value.ok) {
+          const sj: any = await silverRes.value.json();
+          rawXag = Number(sj?.price || sj?.price_gram_24k) || 0;
+        }
+        if (fxRes.status === 'fulfilled' && fxRes.value.ok) {
+          const fxj: any = await fxRes.value.json();
+          fxInr = Number(fxj?.rates?.INR) || 0;
+        }
+
+        if (rawXau > 1000 && fxInr > 30) {
+          const mult = 1 + dutyPct / 100;
+          fetched24k = Math.round((rawXau / GRAMS_PER_TROY_OZ) * fxInr * mult);
+          fetchedSil =
+            rawXag > 5
+              ? Math.round(((rawXag / GRAMS_PER_TROY_OZ) * fxInr * mult) * 10) / 10
+              : prevSil;
+          spotXauUsd = Number(rawXau.toFixed(2));
+          spotXagUsd = rawXag > 0 ? Number(rawXag.toFixed(2)) : undefined;
+          usdInrRate = Number(fxInr.toFixed(2));
+          providerLabel = 'gold-api.com Spot + Open ER-API FX';
+          formulaText = `(${rawXau.toFixed(2)} $/oz ÷ ${GRAMS_PER_TROY_OZ}) × ${fxInr.toFixed(2)} × ${mult.toFixed(4)} = ₹${fetched24k}/g`;
+        }
+      } catch {
+        // Handled cleanly below without fabricated jitter
+      }
+    }
+
+    if (fetched24k > 1000) {
+      const derived = computeRatesWithFormula(
+        fetched24k,
+        fetchedSil,
+        this.currentRates.showroomMarkupGold,
+        this.currentRates.showroomMarkupSilver,
+        this.currentRates.customPurities
+      );
+      const diffGold = Number((derived.gold24k - prev24k).toFixed(1));
+      const diffSil = Number((derived.silver999 - prevSil).toFixed(2));
+      const nowIso = new Date().toISOString();
+
+      this.currentRates = {
+        ...this.currentRates,
+        ...derived,
+        gold24kChange: prev24k > 0 ? diffGold : 0,
+        gold24kChangePct: prev24k > 0 ? Number(((diffGold / prev24k) * 100).toFixed(2)) : 0,
+        silverChange: prevSil > 0 ? diffSil : 0,
+        silverChangePct: prevSil > 0 ? Number(((diffSil / prevSil) * 100).toFixed(2)) : 0,
+        gold24kHigh: Math.max(this.currentRates.gold24kHigh || derived.gold24k, derived.gold24k),
+        gold24kLow:
+          this.currentRates.gold24kLow > 0
+            ? Math.min(this.currentRates.gold24kLow, derived.gold24k)
+            : derived.gold24k,
+        silverHigh: Math.max(this.currentRates.silverHigh || derived.silver999, derived.silver999),
+        silverLow:
+          this.currentRates.silverLow > 0
+            ? Math.min(this.currentRates.silverLow, derived.silver999)
+            : derived.silver999,
+        usdInrRate,
+        spotXauUsd,
+        spotXagUsd,
+        lastUpdated: new Date().toLocaleTimeString('en-IN', {
+          hour: '2-digit',
+          minute: '2-digit',
+          second: '2-digit',
+        }),
+        lastUpdatedIso: nowIso,
+        source: 'All India Bullion (Live)',
+        providerName: providerLabel,
+        conversionFormula: formulaText,
+        isLive: true,
+        isStale: false,
+        isManualOverride: false,
+        error: null,
+      };
+
+      this.saveToStorage(this.currentRates);
+      this.appendHistorySnapshot(this.currentRates, false);
+      this.notify();
+      return this.currentRates;
+    }
+
+    // Provider downtime graceful handling: Retain last real retrieved rates & mark stale explicitly
+    this.currentRates = {
+      ...this.currentRates,
+      isLive: false,
+      isStale: true,
+      source: this.currentRates.isManualOverride
+        ? 'Custom Board Rate'
+        : 'Cached Last Live Rate (Stale)',
+      error:
+        'Live bullion feed temporarily unreachable. Retaining last retrieved rate with Stale indicator.',
+    };
+    this.saveToStorage(this.currentRates);
+    this.notify();
+    return this.currentRates;
+  }
+
+  /**
+   * Manually sets showroom rates & locks against silent live overwrite (isManualOverride: true).
    */
   public setCustomRates(
     rate24k: number,
@@ -314,7 +503,14 @@ class BullionRatesService {
     markupGold: number = 0,
     markupSilver: number = 0
   ): BullionRateData {
-    const derived = calculateAllKaratRates(rate24k, silverRate, markupGold, markupSilver);
+    const derived = computeRatesWithFormula(
+      rate24k,
+      silverRate,
+      markupGold,
+      markupSilver,
+      this.currentRates.customPurities
+    );
+    const nowIso = new Date().toISOString();
 
     this.currentRates = {
       ...this.currentRates,
@@ -322,22 +518,46 @@ class BullionRatesService {
       showroomMarkupGold: markupGold,
       showroomMarkupSilver: markupSilver,
       source: 'Custom Board Rate',
-      lastUpdated: new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', second: '2-digit' }),
+      providerName: 'Manual Showroom Board Override',
+      conversionFormula: `Manual 24K ₹${rate24k}/g → 22K (${derived.gold22k}), 20K (${derived.gold20k}), 18K (${derived.gold18k})`,
+      isLive: false,
+      isStale: false,
+      isManualOverride: true,
+      error: null,
+      lastUpdated: new Date().toLocaleTimeString('en-IN', {
+        hour: '2-digit',
+        minute: '2-digit',
+        second: '2-digit',
+      }),
+      lastUpdatedIso: nowIso,
     };
 
     this.saveToStorage(this.currentRates);
+    this.appendHistorySnapshot(this.currentRates, true);
     this.notify();
     return this.currentRates;
   }
 
-  /**
-   * Set showroom markup (e.g. +₹50/g gold, +₹1/g silver)
-   */
+  public resumeLiveFeed(): Promise<BullionRateData> {
+    this.currentRates = {
+      ...this.currentRates,
+      isManualOverride: false,
+      isLocked: false,
+    };
+    this.saveToStorage(this.currentRates);
+    return this.fetchLiveRates(true, true);
+  }
+
   public setShowroomMarkup(markupGold: number, markupSilver: number): BullionRateData {
     const raw24k = this.currentRates.gold24k - this.currentRates.showroomMarkupGold;
     const rawSil = this.currentRates.silver999 - this.currentRates.showroomMarkupSilver;
-
-    const derived = calculateAllKaratRates(raw24k, rawSil, markupGold, markupSilver);
+    const derived = computeRatesWithFormula(
+      raw24k,
+      rawSil,
+      markupGold,
+      markupSilver,
+      this.currentRates.customPurities
+    );
 
     this.currentRates = {
       ...this.currentRates,
@@ -351,9 +571,6 @@ class BullionRatesService {
     return this.currentRates;
   }
 
-  /**
-   * Toggle Rate Locking (prevents live auto-update for consistent day billing)
-   */
   public toggleLock(locked?: boolean): BullionRateData {
     const newLockState = locked !== undefined ? locked : !this.currentRates.isLocked;
     this.currentRates = {
@@ -366,20 +583,18 @@ class BullionRatesService {
     return this.currentRates;
   }
 
-  /**
-   * Start auto-polling every N seconds
-   */
   public startPolling(intervalSeconds: number = 60) {
     if (this.pollInterval) clearInterval(this.pollInterval);
     this.fetchLiveRates();
-    this.pollInterval = window.setInterval(() => {
-      this.fetchLiveRates();
-    }, intervalSeconds * 1000);
+    if (typeof window !== 'undefined') {
+      this.pollInterval = window.setInterval(() => {
+        if (this.currentRates.providerConfig.autoRefreshEnabled) {
+          this.fetchLiveRates();
+        }
+      }, intervalSeconds * 1000);
+    }
   }
 
-  /**
-   * Stop auto-polling
-   */
   public stopPolling() {
     if (this.pollInterval) {
       clearInterval(this.pollInterval);

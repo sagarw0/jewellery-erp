@@ -14,6 +14,13 @@ import {
 } from '../../types/erp';
 import { INITIAL_BRANCHES, getBranchDisplayName } from '../../utils/branchEngine';
 import {
+  hasModulePermission,
+  hasNavSectionAccess,
+  isSuperAdminUser,
+  loadTenantRoleDefinitions,
+  mapActionToModuleAndPerm,
+} from '../../utils/rbacEngine';
+import {
   Gem,
   Search,
   Mic,
@@ -236,7 +243,37 @@ export const SUBMENU_GROUPS: Record<SubmenuGroup, { title: string; items: Submen
 };
 
 export const ROLE_NAV_PERMISSIONS: Record<UserRole, NavSection[]> = {
+  'Super Admin': [
+    'dashboard',
+    'branches',
+    'masters',
+    'transactions',
+    'accounts',
+    'stock',
+    'catalogue',
+    'reports',
+    'gold_scheme',
+    'messenger',
+    'backup',
+    'settings',
+    'field_dictionary',
+  ],
   Owner: [
+    'dashboard',
+    'branches',
+    'masters',
+    'transactions',
+    'accounts',
+    'stock',
+    'catalogue',
+    'reports',
+    'gold_scheme',
+    'messenger',
+    'backup',
+    'settings',
+    'field_dictionary',
+  ],
+  Admin: [
     'dashboard',
     'branches',
     'masters',
@@ -264,6 +301,9 @@ export const ROLE_NAV_PERMISSIONS: Record<UserRole, NavSection[]> = {
     'messenger',
   ],
   Cashier: ['dashboard', 'branches', 'transactions', 'accounts', 'catalogue', 'gold_scheme', 'messenger'],
+  'Sales Executive': ['dashboard', 'transactions', 'masters', 'catalogue', 'gold_scheme', 'messenger'],
+  'Inventory Manager': ['dashboard', 'masters', 'transactions', 'stock', 'catalogue', 'reports'],
+  'Barcode Operator': ['dashboard', 'masters', 'stock', 'catalogue'],
   Accountant: ['dashboard', 'branches', 'transactions', 'accounts', 'reports', 'messenger'],
   Karagir: ['transactions', 'stock', 'messenger'],
   Vendor: ['transactions', 'messenger'],
@@ -316,6 +356,9 @@ interface NavbarProps {
   gold24kRate: number;
   gold22kRate: number;
   silverRate: number;
+  bullionIsStale?: boolean;
+  bullionIsLive?: boolean;
+  tenantId?: string;
   currentUser: AuthUser | null;
   branches?: BranchInfo[];
   selectedBranch: BranchId;
@@ -349,6 +392,9 @@ export const Navbar: React.FC<NavbarProps> = ({
   gold24kRate,
   gold22kRate,
   silverRate,
+  bullionIsStale,
+  bullionIsLive,
+  tenantId,
   currentUser,
   branches = INITIAL_BRANCHES,
   selectedBranch,
@@ -394,13 +440,14 @@ export const Navbar: React.FC<NavbarProps> = ({
   }, []);
 
   const activeRole: UserRole = currentUser?.role || 'Owner';
-  const allowedSections = ROLE_NAV_PERMISSIONS[activeRole] || ROLE_NAV_PERMISSIONS['Owner'];
-  const isBranchLocked = Boolean(
+  const roleDefs = React.useMemo(() => loadTenantRoleDefinitions(tenantId || currentUser?.tenantId), [tenantId, currentUser?.tenantId]);
+  const isRbacAdmin = isSuperAdminUser(currentUser) || hasModulePermission(currentUser, 'employee_access', 'configure', roleDefs);
+  const canOpenBranchLock =
     currentUser &&
-      (activeRole === 'Cashier' || activeRole === 'Karagir' || activeRole === 'Vendor') &&
-      currentUser.branchId &&
-      currentUser.branchId !== 'all'
-  );
+    (activeRole === 'Cashier' || activeRole === 'Karagir' || activeRole === 'Vendor') &&
+    currentUser.branchId &&
+    currentUser.branchId !== 'all';
+  const isBranchLocked = Boolean(canOpenBranchLock);
 
   const quickSearchOptions = [
     { label: 'Digital Sales Invoice (POS)', action: 'sales_invoice', category: 'Billing' },
@@ -421,7 +468,10 @@ export const Navbar: React.FC<NavbarProps> = ({
     { label: 'All Branches Consolidated & Branch-Wise Hub', action: 'branches', category: 'Branches' },
     { label: 'Showroom System Settings', action: 'settings', category: 'Settings' },
     { label: 'Master Field Dictionary', action: 'field_dictionary', category: 'Reference' },
-  ];
+  ].filter((opt) => {
+    const mapped = mapActionToModuleAndPerm(opt.action);
+    return hasModulePermission(currentUser, mapped.moduleKey, mapped.action, roleDefs);
+  });
 
   const qLower = searchQuery.trim().toLowerCase();
   const filteredSearch = qLower
@@ -838,6 +888,11 @@ export const Navbar: React.FC<NavbarProps> = ({
               <span>22K: ₹{gold22kRate.toLocaleString('en-IN')}/g</span>
               <span className="opacity-40">•</span>
               <span>Ag: ₹{silverRate.toLocaleString('en-IN')}/g</span>
+              {bullionIsStale && !bullionIsLive && (
+                <span className="ml-1 px-1.5 py-0.2 rounded bg-amber-400/25 text-amber-200 border border-amber-300/40 text-[9px] font-sans font-bold">
+                  STALE
+                </span>
+              )}
             </div>
 
             {/* Support */}
@@ -891,7 +946,7 @@ export const Navbar: React.FC<NavbarProps> = ({
                           {currentUser.name} ({activeRole})
                         </span>
                       </div>
-                      {onOpenUserRoleManagement && activeRole === 'Owner' && (
+                      {onOpenUserRoleManagement && isRbacAdmin && (
                         <button
                           onClick={() => {
                             setShowRoleDropdown(false);
@@ -946,7 +1001,7 @@ export const Navbar: React.FC<NavbarProps> = ({
             {MAIN_NAV_MENUS.map((menu) => {
               const isSelected = hoveredMenu ? hoveredMenu === menu.id : currentSection === menu.id;
               const hasSubItems = menu.subItems && menu.subItems.length > 0;
-              const isAllowed = allowedSections.includes(menu.id);
+              const isAllowed = hasNavSectionAccess(currentUser, menu.id, roleDefs);
 
               if (!isAllowed) return null;
 
@@ -1006,7 +1061,12 @@ export const Navbar: React.FC<NavbarProps> = ({
                   <span className="text-amber-300 text-[11px] font-bold px-2 py-0.5 uppercase tracking-wider flex items-center space-x-1 shrink-0">
                     <span>{activeSubBarMenu?.label}:</span>
                   </span>
-                  {(activeSubBarMenu?.subItems || []).map((sub) => {
+                  {(activeSubBarMenu?.subItems || [])
+                    .filter((sub) => {
+                      const mapped = mapActionToModuleAndPerm(sub.action);
+                      return hasModulePermission(currentUser, mapped.moduleKey, mapped.action, roleDefs);
+                    })
+                    .map((sub) => {
                     const isSubActive =
                       (activeSubBarMenu?.id === 'masters' && masterSubView === sub.action) ||
                       (activeSubBarMenu?.id === 'transactions' && transSubView === sub.action) ||

@@ -81,7 +81,7 @@ export function extractTenantSlugFromPath(pathnameInput?: string): string | null
 export interface ProvisionedStaffSeed {
   code: string;
   name: string;
-  role: 'Owner' | 'Manager' | 'Cashier' | 'Accountant' | 'Karagir';
+  role: 'Owner' | 'Super Admin' | 'Admin' | 'Manager' | 'Cashier' | 'Sales Executive' | 'Inventory Manager' | 'Barcode Operator' | 'Accountant' | 'Karagir' | 'Vendor' | (string & {});
   branch: string;
   branchId: BranchId;
   password: string;

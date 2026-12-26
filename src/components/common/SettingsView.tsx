@@ -86,7 +86,15 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
   const [rate24k, setRate24k] = useState(gold24kRate);
   const [rate22k, setRate22k] = useState(gold22kRate);
+  const [rate20k, setRate20k] = useState(Math.round(gold24kRate * 0.833));
   const [rateSil, setRateSil] = useState(silverRate);
+
+  useEffect(() => {
+    setRate24k(gold24kRate);
+    setRate22k(gold22kRate);
+    setRate20k(Math.round(gold24kRate * 0.833));
+    setRateSil(silverRate);
+  }, [gold24kRate, gold22kRate, silverRate]);
 
   const [gstPct, setGstPct] = useState(3.0);
   const [tdsPct, setTdsPct] = useState(0.1);
@@ -464,20 +472,25 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               <h3 className="font-bold uppercase tracking-wider">Bullion Rates (₹ / Gram)</h3>
             </div>
 
-            <div className="grid grid-cols-3 gap-2">
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
               <div>
-                <label className={`text-[11px] font-bold ${'text-slate-700'}`}>Gold 24K Pure</label>
+                <label className={`text-[11px] font-bold ${isDark ? 'text-slate-300' : 'text-slate-700'}`}>Gold 24K Pure</label>
                 <input
                   type="number"
                   value={rate24k}
-                  onChange={(e) => setRate24k(parseFloat(e.target.value) || 0)}
+                  onChange={(e) => {
+                    const g24 = parseFloat(e.target.value) || 0;
+                    setRate24k(g24);
+                    setRate22k(Math.round(g24 * 0.916));
+                    setRate20k(Math.round(g24 * 0.833));
+                  }}
                   className={`w-full px-2.5 py-1.5 rounded-lg font-mono text-center font-semibold border outline-hidden ${
                     isDark ? 'bg-white/5 border-white/15 text-amber-300' : 'bg-amber-50 border-amber-300 text-amber-900'
                   }`}
                 />
               </div>
               <div>
-                <label className={`text-[11px] font-bold ${'text-slate-700'}`}>Gold 22K 916</label>
+                <label className={`text-[11px] font-bold ${isDark ? 'text-slate-300' : 'text-slate-700'}`}>Gold 22K 916</label>
                 <input
                   type="number"
                   value={rate22k}
@@ -488,7 +501,18 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 />
               </div>
               <div>
-                <label className={`text-[11px] font-bold ${'text-slate-700'}`}>Silver 92.5</label>
+                <label className={`text-[11px] font-bold ${isDark ? 'text-slate-300' : 'text-slate-700'}`}>Gold 20K 833</label>
+                <input
+                  type="number"
+                  value={rate20k}
+                  onChange={(e) => setRate20k(parseFloat(e.target.value) || 0)}
+                  className={`w-full px-2.5 py-1.5 rounded-lg font-mono text-center font-semibold border outline-hidden ${
+                    isDark ? 'bg-white/5 border-white/15 text-emerald-300' : 'bg-emerald-50 border-emerald-300 text-emerald-900'
+                  }`}
+                />
+              </div>
+              <div>
+                <label className={`text-[11px] font-bold ${isDark ? 'text-slate-300' : 'text-slate-700'}`}>Silver 999</label>
                 <input
                   type="number"
                   value={rateSil}

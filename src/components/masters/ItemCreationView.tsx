@@ -1,4 +1,5 @@
 import React, { useState, useMemo, useRef, useEffect } from 'react';
+import { createPortal } from 'react-dom';
 import {
   CheckCircle2,
   Scale,
@@ -14,14 +15,20 @@ import { FieldHelpModal } from '../common/FieldHelpModal';
 import {
   calculateOpeningStockMetrics,
   formatCurrency,
+  resolveMetalRate,
   roundTo,
 } from '../../utils/calculations';
 import { localDb } from '../../db/database';
+import { cloudService } from '../../lib/supabase';
 import { resolveActiveTenantId } from '../../utils/tenantEngine';
 
 interface ItemCreationViewProps {
   onAddItem: (item: StockItem) => void;
+  onUpdateItem?: (item: StockItem) => void;
+  onDeleteItem?: (id: string) => void;
   onClose: () => void;
+  onMinimize?: () => void;
+  isMinimized?: boolean;
   goldRate?: number;
   gold22kRate?: number;
   silverRate?: number;
@@ -35,7 +42,7 @@ interface ItemCreationViewProps {
 
 interface PresetCatalogItem {
   group: string;
-  category: 'Gold' | 'Silver' | 'Diamond' | 'Platinum';
+  category: 'Gold' | 'Silver' | 'Diamond' | 'Platinum' | 'Non';
   type: string;
   itemType: string;
   design: string;
@@ -72,6 +79,12 @@ interface PresetCatalogItem {
   shelfTray?: string;
   isUrd?: boolean;
   sourceTag?: string;
+  sourceStockId?: string;
+  imageUrl?: string;
+  total_stock_wt?: number;
+  remaining_stock_wt?: number;
+  total_stock_qty?: number;
+  remaining_stock_qty?: number;
 }
 
 const PRESET_CATALOG_ITEMS: PresetCatalogItem[] = [
@@ -95,7 +108,11 @@ const PRESET_CATALOG_ITEMS: PresetCatalogItem[] = [
 
 export const ItemCreationView: React.FC<ItemCreationViewProps> = ({
   onAddItem,
+  onUpdateItem,
+  onDeleteItem,
   onClose,
+  onMinimize,
+  isMinimized,
   goldRate = 11560,
   gold22kRate: gold22kProp,
   silverRate = 135,
@@ -113,6 +130,8 @@ export const ItemCreationView: React.FC<ItemCreationViewProps> = ({
   const live22k = gold22kProp && gold22kProp > 0 ? gold22kProp : Math.round(live24k * 0.916);
 
   const [activeTab, setActiveTab] = useState<'item_definition' | 'opening_stock' | 'print_preview'>(initialTab);
+  const [editingStockId, setEditingStockId] = useState<string | null>(null);
+  const [addAsLoosePool, setAddAsLoosePool] = useState<boolean>(true);
 
   // Persisted Master Items created via Item Master ("Create Item") so they always appear in Opening Stock
   const [masterItems, setMasterItems] = useState<PresetCatalogItem[]>(() =>
@@ -174,6 +193,7 @@ export const ItemCreationView: React.FC<ItemCreationViewProps> = ({
   const [itemName, setItemName] = useState('');
   const [itemType, setItemType] = useState('');
   const [itemGroup, setItemGroup] = useState('');
+  const [category, setCategory] = useState<'Gold' | 'Silver' | 'Diamond' | 'Platinum' | 'Non' | ''>('');
   const [design, setDesign] = useState('');
   const [weightOrQty, setWeightOrQty] = useState<'WeightWise' | 'QtyWise' | 'Both' | ''>('');
   const [uom, setUom] = useState('');
@@ -190,44 +210,55 @@ export const ItemCreationView: React.FC<ItemCreationViewProps> = ({
     }));
     const knownNames = new Set(createdList.map((m) => m.name.trim().toLowerCase()));
 
-    const stockCatalog: PresetCatalogItem[] = [];
-    stockItems
+    const stockCatalog: PresetCatalogItem[] = stockItems
       .filter((s) => !s.is_urd && (s.qty || 0) > 0)
-      .forEach((s) => {
-        const cleanName = s.item_name.trim();
-        const key = cleanName.toLowerCase();
-        if (knownNames.has(key)) return;
+      .filter((s) => {
+        const key = s.item_name.trim().toLowerCase();
+        if (knownNames.has(key)) return false;
         knownNames.add(key);
-        const cat = (['Gold', 'Silver', 'Diamond', 'Platinum'].includes(s.category)
+        return true;
+      })
+      .map((s) => ({
+        group: s.item_group || s.category || 'Gold',
+        category: (['Gold', 'Silver', 'Diamond', 'Platinum', 'Non'].includes(s.category)
           ? s.category
-          : 'Gold') as PresetCatalogItem['category'];
-        stockCatalog.push({
-          group: cat,
-          category: cat,
-          type: `${s.purity || 91.6}% ${cat}`,
-          itemType: 'Ornament',
-          design: 'Standard',
-          name: cleanName,
-          code: s.tag_no || s.id.slice(-6).toUpperCase(),
-          purity: s.purity || 91.6,
-          defaultWt: s.gross_wt || 0,
-          blackB: 0,
-          stoneWt: Math.max(0, roundTo((s.gross_wt || 0) - (s.net_wt || 0), 3)),
-          size: 'Std',
-          mkgGm: 450,
-          discPct: 0,
-          stoneRate: 0,
-          purRate: s.rate_per_gm || (cat === 'Silver' ? silverRate : s.purity >= 99 ? live24k : live22k),
-          purWast: 0.8,
-          purMkg: 320,
-          reorderVal: 2,
-          huid: s.huid || '',
-          hallChg: 45,
-          hsn: cat === 'Silver' ? '71141110' : '71131910',
-          uom: 'GRAM',
-          sourceTag: s.tag_no ? 'Added Stock' : 'In Stock',
-        });
-      });
+          : 'Gold') as PresetCatalogItem['category'],
+        type: s.item_group || (s.category === 'Silver' ? 'Silver 925' : s.purity >= 99 ? '24K Bullion' : '22K Gold'),
+        itemType: s.item_name.split(' ').slice(-1)[0] || 'Ornament',
+        design: 'In Stock',
+        name: s.item_name,
+        code: s.item_code || s.tag_no || s.id.slice(-6).toUpperCase(),
+        purity: s.purity ?? 91.6,
+        defaultWt: s.gross_wt || s.net_wt || 0,
+        blackB: s.black_b || 0,
+        stoneWt: s.stone_wt || Math.max(0, roundTo((s.gross_wt || 0) - (s.net_wt || 0), 3)),
+        diamondWt: s.diamond_wt || 0,
+        bagWt: s.bag_wt || 0,
+        lossWt: s.loss_wt || 0,
+        lossPct: s.wastage_pct || 0,
+        size: s.size || 'Std',
+        mkgGm: s.making_per_gm || (s.category === 'Silver' ? 65 : 450),
+        discPct: 0,
+        stoneRate: s.stone_rate || 0,
+        diamondRate: s.diamond_rate || 0,
+        fixRate: s.fix_rate || 0,
+        purRate: s.rate_per_gm || live22k,
+        purWast: s.pur_wastage_pct || 0.8,
+        purMkg: s.pur_making_per_gm || 310,
+        reorderVal: s.reorder_val || 2,
+        huid: s.huid || '',
+        hallChg: s.hallmark_charges ?? 45,
+        hsn: s.hsn_code || (s.category === 'Silver' ? '71141110' : '71131910'),
+        uom: 'GRAM',
+        salesman: s.salesman,
+        location: s.location,
+        shelfTray: s.shelf_tray,
+        description: s.description,
+        isUrd: Boolean(s.is_urd),
+        sourceTag: s.tag_no || (s.is_loose ? 'Opening Pool' : 'In Stock'),
+        sourceStockId: s.id,
+        imageUrl: s.image_url,
+      }));
 
     const presetList = PRESET_CATALOG_ITEMS.filter(
       (p) => !knownNames.has(p.name.trim().toLowerCase())
@@ -240,12 +271,11 @@ export const ItemCreationView: React.FC<ItemCreationViewProps> = ({
     if (!itemName || itemName.trim() === '') return allCatalogItems;
     const q = itemName.toLowerCase().trim();
     return allCatalogItems.filter((item) => {
-      const fullLabel = `${item.group} : ${item.type} : ${item.name} : 0 : ${item.code}`.toLowerCase();
       return (
-        fullLabel.includes(q) ||
         item.name.toLowerCase().includes(q) ||
         item.code.toLowerCase().includes(q) ||
         item.type.toLowerCase().includes(q) ||
+        item.group.toLowerCase().includes(q) ||
         (item.sourceTag || '').toLowerCase().includes(q)
       );
     });
@@ -253,6 +283,7 @@ export const ItemCreationView: React.FC<ItemCreationViewProps> = ({
 
   const resetItemDetails = () => {
     setHasSelectedItem(false);
+    setEditingStockId(null);
     setItemCode('');
     setItemName('');
     setItemType('');
@@ -294,19 +325,42 @@ export const ItemCreationView: React.FC<ItemCreationViewProps> = ({
   };
 
   const resolveAutoRate = (cat: string, pur: number) => {
-    const cleanCat = (cat || '').toLowerCase();
-    if (cleanCat.includes('silver')) return silverRate;
-    if (pur >= 99) return live24k;
-    if (Math.abs(pur - 91.6) < 0.5) return live22k;
-    if (pur > 0) return Math.round((live24k * pur) / 100);
-    return live22k;
+    return resolveMetalRate(live22k, live24k, silverRate, pur, cat);
+  };
+
+  const isNonGroup =
+    itemGroup.trim().toLowerCase() === 'non' ||
+    String(category).trim().toLowerCase() === 'non';
+
+  const applyItemGroupChange = (grp: string) => {
+    setItemGroup(grp);
+    const grpLower = grp.toLowerCase().trim();
+    if (grpLower === 'non') {
+      setPurity(0);
+      setCategory('Non');
+      setPurchaseRate(0);
+      return;
+    }
+    let nextPur = purity || 91.6;
+    let nextCat: PresetCatalogItem['category'] = (category as PresetCatalogItem['category']) || 'Gold';
+    if (grpLower.includes('22k')) { nextPur = 91.6; nextCat = 'Gold'; }
+    else if (grpLower.includes('20k')) { nextPur = 83.3; nextCat = 'Gold'; }
+    else if (grpLower.includes('18k')) { nextPur = 75.0; nextCat = 'Gold'; }
+    else if (grpLower.includes('24k') || grpLower.includes('bullion')) { nextPur = 99.9; nextCat = 'Gold'; }
+    else if (grpLower.includes('silver')) { nextPur = 92.5; nextCat = 'Silver'; }
+    else if (grpLower.includes('platinum')) { nextPur = 95.0; nextCat = 'Platinum'; }
+    else if (grpLower.includes('diamond')) { nextPur = 75.0; nextCat = 'Diamond'; }
+    setPurity(nextPur);
+    setCategory(nextCat);
+    setPurchaseRate(resolveAutoRate(nextCat || grp, nextPur));
   };
 
   const handleSelectItem = (item: PresetCatalogItem) => {
-    const qtyCount = 1;
-    const isSilver = item.category === 'Silver' || item.group.toLowerCase().includes('silver');
-    const effPur = item.purity || (isSilver ? 92.5 : 91.6);
-    const autoMetalRate = item.purRate > 0 ? item.purRate : resolveAutoRate(item.category, effPur);
+    const qtyCount = item.total_stock_qty || 1;
+    const isNon = item.category === 'Non' || item.group.toLowerCase().trim() === 'non' || item.type.toLowerCase().trim() === 'non';
+    const isSilver = !isNon && (item.category === 'Silver' || item.group.toLowerCase().includes('silver'));
+    const effPur = isNon ? 0 : item.purity || (isSilver ? 92.5 : 91.6);
+    const autoMetalRate = isNon ? 0 : item.purRate > 0 ? item.purRate : resolveAutoRate(item.category, effPur);
     const metrics = calculateOpeningStockMetrics({
       grossWt: item.defaultWt || 0,
       blackBeeds: item.blackB || 0,
@@ -327,12 +381,13 @@ export const ItemCreationView: React.FC<ItemCreationViewProps> = ({
       hallmarkCharges: item.hallChg ?? 45,
       fixRate: item.fixRate || 0,
     });
-    const fullLabel = `${item.group} : ${item.type} : ${item.name} : ${metrics.finalWt} : ${item.code}`;
+    // Populate ONLY the clean Item Name in the input field while showing carat/details in the dropdown
     setHasSelectedItem(true);
-    setItemName(fullLabel);
+    setEditingStockId(item.sourceStockId || null);
+    setItemName(item.name);
     setItemCode(item.code);
     setItemType(item.itemType);
-    setItemGroup(item.type);
+    setItemGroup(isNon ? 'Non' : item.type || item.group);
     setDesign(item.design);
     setWeightOrQty(item.weightOrQty || 'WeightWise');
     setUom(item.uom || 'GRAM');
@@ -363,10 +418,11 @@ export const ItemCreationView: React.FC<ItemCreationViewProps> = ({
     setHallmarkCharges(item.hallChg ?? 45);
     setHSNCode(item.hsn || (isSilver ? '71141110' : '71131910'));
     setDescription(item.description || `${item.type} ${item.name}${item.design ? ` — ${item.design}` : ''}`);
-    setCategory(item.category || 'Gold');
+    setCategory(isNon ? 'Non' : item.category || 'Gold');
     setSalesman(item.salesman || 'Counter 1 (Senior Sales)');
     setLocation(item.location || 'Shop Floor Display');
     setShelfTray(item.shelfTray || 'Tray A-01 (Rings)');
+    if (item.imageUrl) setItemImagePreview(item.imageUrl);
     if (typeof item.isUrd === 'boolean') setIsUrdMaster(item.isUrd);
     setIsItemDropdownOpen(false);
   };
@@ -444,7 +500,6 @@ export const ItemCreationView: React.FC<ItemCreationViewProps> = ({
   const [hallmarkCharges, setHallmarkCharges] = useState(0);
   const [hsnCode, setHSNCode] = useState('');
   const [description, setDescription] = useState('');
-  const [category, setCategory] = useState<'Gold' | 'Silver' | 'Diamond' | 'Platinum' | ''>('');
   const [salesman, setSalesman] = useState('');
   const [location, setLocation] = useState('');
   const [shelfTray, setShelfTray] = useState('');
@@ -452,23 +507,34 @@ export const ItemCreationView: React.FC<ItemCreationViewProps> = ({
   const [isUrdMaster, setIsUrdMaster] = useState(false);
   const [itemImagePreview, setItemImagePreview] = useState<string | null>(null);
 
-  // Sub-master Lists
-  const [itemTypes, setItemTypes] = useState([
-    'Necklace', 'Ring', 'Bangle', 'Earring', 'Chain', 'Mangalsutra',
-    'Bracelet', 'Pendant', 'Coin', 'Anklet', 'Emitation / Casted',
-  ]);
-  const [itemGroups, setItemGroups] = useState([
-    '22K Gold', '18K Gold', '24K Bullion', 'Silver 925', 'Platinum 950', 'Diamond Jewellery',
-  ]);
-  const [designs, setDesigns] = useState([
-    'Antique', 'Temple', 'Kolkata Filigree', 'Rajkot Plain', 'Italian Hollow', 'Jadau / Polki', 'Men Ring',
-  ]);
-  const [locations, setLocations] = useState([
-    'Shop Floor Display', 'Main Safe Vault', 'Counter 1 Bridal Showcase', 'Counter 2 Daily Wear', 'Workshop Inward',
-  ]);
-  const [shelfTrays, setShelfTrays] = useState([
-    'Tray A-01 (Rings)', 'Tray N-04 (Necklaces)', 'Tray B-12 (Bangles)', 'Tray E-02 (Earrings)',
-  ]);
+  // Sub-master Lists (persisted per tenant)
+  const [itemTypes, setItemTypes] = useState<string[]>(() =>
+    localDb.getTable<string[]>('erp_item_types', [
+      'Necklace', 'Ring', 'Bangle', 'Earring', 'Chain', 'Mangalsutra',
+      'Bracelet', 'Pendant', 'Coin', 'Anklet', 'Emitation / Casted',
+    ], effectiveTenantId)
+  );
+  const [itemGroups, setItemGroups] = useState<string[]>(() => {
+    const saved = localDb.getTable<string[]>('erp_item_groups', [
+      '22K Gold', '20K Gold', '18K Gold', '24K Bullion', 'Silver 925', 'Platinum 950', 'Diamond Jewellery', 'Non',
+    ], effectiveTenantId);
+    return saved.some((g) => g.toLowerCase().trim() === 'non') ? saved : [...saved, 'Non'];
+  });
+  const [designs, setDesigns] = useState<string[]>(() =>
+    localDb.getTable<string[]>('erp_item_designs', [
+      'Antique', 'Temple', 'Kolkata Filigree', 'Rajkot Plain', 'Italian Hollow', 'Jadau / Polki', 'Men Ring',
+    ], effectiveTenantId)
+  );
+  const [locations, setLocations] = useState<string[]>(() =>
+    localDb.getTable<string[]>('erp_item_locations', [
+      'Shop Floor Display', 'Main Safe Vault', 'Counter 1 Bridal Showcase', 'Counter 2 Daily Wear', 'Workshop Inward',
+    ], effectiveTenantId)
+  );
+  const [shelfTrays, setShelfTrays] = useState<string[]>(() =>
+    localDb.getTable<string[]>('erp_item_trays', [
+      'Tray A-01 (Rings)', 'Tray N-04 (Necklaces)', 'Tray B-12 (Bangles)', 'Tray E-02 (Earrings)',
+    ], effectiveTenantId)
+  );
 
   // Sub-modals for [V], [N], [H]
   const [showItemLookupModal, setShowItemLookupModal] = useState(false);
@@ -592,7 +658,7 @@ export const ItemCreationView: React.FC<ItemCreationViewProps> = ({
     return raw.trim();
   };
 
-  const handleSaveAndGenerateTag = (switchToOpeningAfterCreate = false) => {
+  const persistItemRecord = (mode: 'save' | 'modify', switchToOpeningAfterCreate = false) => {
     if (!itemName.trim()) {
       setSavedNotice('Please enter an Item Name');
       setTimeout(() => setSavedNotice(null), 2200);
@@ -600,25 +666,28 @@ export const ItemCreationView: React.FC<ItemCreationViewProps> = ({
     }
 
     const cleanDisplayName = extractCleanItemDisplayName(itemName);
-    const derivedCat = (category ||
-      (itemGroup.toLowerCase().includes('silver')
-        ? 'Silver'
-        : itemGroup.toLowerCase().includes('diamond')
-          ? 'Diamond'
-          : itemGroup.toLowerCase().includes('platinum')
-            ? 'Platinum'
-            : 'Gold')) as 'Gold' | 'Silver' | 'Diamond' | 'Platinum';
-    const effectivePurity = purity || (derivedCat === 'Silver' ? 92.5 : 91.6);
+    const derivedIsNon = isNonGroup;
+    const derivedCat = (derivedIsNon
+      ? 'Non'
+      : category ||
+        (itemGroup.toLowerCase().includes('silver')
+          ? 'Silver'
+          : itemGroup.toLowerCase().includes('diamond')
+            ? 'Diamond'
+            : itemGroup.toLowerCase().includes('platinum')
+              ? 'Platinum'
+              : 'Gold')) as PresetCatalogItem['category'];
+    const effectivePurity = derivedIsNon ? 0 : purity || (derivedCat === 'Silver' ? 92.5 : 91.6);
     const effectiveCode =
       itemCode.trim() || `IT${String(masterItems.length + 18).padStart(4, '0')}`;
     const effGroup =
-      itemGroup || (derivedCat === 'Silver' ? 'Silver 925' : effectivePurity >= 99 ? '24K Bullion' : '22K Gold');
+      itemGroup || (derivedIsNon ? 'Non' : derivedCat === 'Silver' ? 'Silver 925' : effectivePurity >= 99 ? '24K Bullion' : '22K Gold');
     const effUom = uom || 'GRAM';
-    const effRate = purchaseRate > 0 ? purchaseRate : resolveAutoRate(derivedCat, effectivePurity);
+    const effRate = derivedIsNon ? 0 : purchaseRate > 0 ? purchaseRate : resolveAutoRate(derivedCat, effectivePurity);
+    const safeQty = Math.max(1, qty || 1);
 
-    // 1. Persist Created Master Item Definition so it is ALWAYS selectable in Opening Stock & Create Item
     const createdDef: PresetCatalogItem = {
-      group: derivedCat,
+      group: effGroup,
       category: derivedCat,
       type: effGroup,
       itemType: itemType || 'Ornament',
@@ -655,7 +724,13 @@ export const ItemCreationView: React.FC<ItemCreationViewProps> = ({
       location: location || 'Shop Floor Display',
       shelfTray: shelfTray || 'Tray A-01 (Rings)',
       isUrd: isUrdMaster,
-      sourceTag: 'Created',
+      sourceTag: addAsLoosePool ? 'Opening Pool' : 'Created',
+      sourceStockId: editingStockId || undefined,
+      imageUrl: itemImagePreview || undefined,
+      total_stock_wt: openingMetrics.finalWt,
+      remaining_stock_wt: openingMetrics.finalWt,
+      total_stock_qty: safeQty,
+      remaining_stock_qty: safeQty,
     };
 
     setMasterItems((prev) => {
@@ -668,12 +743,18 @@ export const ItemCreationView: React.FC<ItemCreationViewProps> = ({
       localDb.saveTable('erp_master_items', next, effectiveTenantId);
       return next;
     });
+    cloudService.saveMasterItem(createdDef, effectiveTenantId);
 
     setItemCode(effectiveCode);
+    setItemName(cleanDisplayName);
     setHasSelectedItem(true);
 
-    // If created from Tab 1 without Opening Stock weight yet, save Master Definition cleanly
-    // without fabricating a 0g barcoded stock item or fake thermal tag.
+    if (mode === 'modify' && !editingStockId && grossWt <= 0) {
+      setSavedNotice(`Modified Master Item "${cleanDisplayName}" (${effectiveCode})`);
+      setTimeout(() => setSavedNotice(null), 2600);
+      return;
+    }
+
     if (activeTab === 'item_definition' && grossWt <= 0 && openingMetrics.finalWt <= 0) {
       setCategory(derivedCat);
       setItemGroup(effGroup);
@@ -685,7 +766,7 @@ export const ItemCreationView: React.FC<ItemCreationViewProps> = ({
         setActiveTab('opening_stock');
         setSavedNotice(`Saved "${cleanDisplayName}" (${effectiveCode}) — add weights below`);
       } else {
-        setSavedNotice(`Created "${cleanDisplayName}" (${effectiveCode}) — now listed in Opening Stock!`);
+        setSavedNotice(`Created "${cleanDisplayName}" (${effectiveCode}) — available for Opening Stock & Barcoding!`);
       }
       setTimeout(() => setSavedNotice(null), 3200);
       return;
@@ -697,60 +778,120 @@ export const ItemCreationView: React.FC<ItemCreationViewProps> = ({
       return;
     }
 
-    // 2. Save real Opening Stock item + Thermal Tag
+    const existingStockMatch = editingStockId
+      ? stockItems.find((s) => s.id === editingStockId)
+      : undefined;
+    const isPoolStock = mode === 'modify' && existingStockMatch ? Boolean(existingStockMatch.is_loose) : addAsLoosePool;
     const prefix = isUrdMaster ? 'URD' : 'TAG';
-    const newTagNo = `${prefix}-${effectivePurity >= 90 ? '916' : '750'}-${Math.floor(1000 + Math.random() * 9000)}`;
-    const newTag: BarcodeTagItem = {
-      id: `tag-${Date.now()}`,
-      sr_no: tags.length + 1,
-      tag_no: newTagNo,
+    const nextTagNo = isPoolStock
+      ? existingStockMatch?.tag_no || ''
+      : existingStockMatch?.tag_no || `${prefix}-${effectivePurity >= 90 ? '916' : '750'}-${Math.floor(1000 + Math.random() * 9000)}`;
+    const stockId = existingStockMatch?.id || `stk-open-${Date.now()}`;
+
+    const stockPayload: StockItem = {
+      id: stockId,
       item_name: cleanDisplayName,
-      item_type: itemType || 'Ornament',
-      category: derivedCat,
-      tray: shelfTray,
-      section: location,
-      qty: Math.max(1, qty),
+      item_code: effectiveCode,
+      item_group: effGroup,
+      qty: safeQty,
       gross_wt: grossWt,
       net_wt: openingMetrics.finalWt,
-      purity: effectivePurity,
-      black_b: blackBeeds,
-      stone_wt: stoneWt,
-      making_per_gm: makingRate,
-      making_pct: makingType === 'Making %' ? makingRate : 0,
-      size,
-      hallmark_charges: hallmarkCharges,
-      huid: huid.toUpperCase(),
-      manual_tag: `M-${tags.length + 1}`,
-      is_printed: true,
-      is_loose: false,
-      image_url: itemImagePreview || undefined,
-      created_at: new Date().toISOString().split('T')[0],
-    };
-
-    setSessionTags((prev) => [newTag, ...prev]);
-    setSelectedTagId(newTag.id);
-
-    onAddItem({
-      id: newTag.id,
-      item_name: cleanDisplayName,
-      qty: Math.max(1, qty),
-      gross_wt: grossWt,
-      net_wt: openingMetrics.finalWt,
-      fine_wt: openingMetrics.fineWt,
+      fine_wt: derivedIsNon ? 0 : openingMetrics.fineWt,
       purity: effectivePurity,
       category: derivedCat,
-      tag_no: newTagNo,
+      tag_no: nextTagNo || undefined,
       huid: huid.toUpperCase(),
       is_urd: isUrdMaster,
-      is_loose: false,
+      is_loose: isPoolStock,
+      is_printed: !isPoolStock && Boolean(existingStockMatch?.is_printed),
       rate_per_gm: effRate,
       total_value: openingMetrics.computedTotalValue,
-      image_url: itemImagePreview || undefined,
-      inward_date: new Date().toISOString().split('T')[0],
-    });
+      image_url: itemImagePreview || existingStockMatch?.image_url,
+      source_invoice_no: existingStockMatch?.source_invoice_no || `OPEN-${effectiveCode}`,
+      inward_date: existingStockMatch?.inward_date || new Date().toISOString().split('T')[0],
+      black_b: blackBeeds,
+      stone_wt: stoneWt,
+      stone_rate: stoneRate,
+      stone_amt: openingMetrics.stoneAmt,
+      diamond_wt: diamondWt,
+      diamond_rate: diamondRate,
+      diamond_amt: openingMetrics.diamondAmt,
+      bag_wt: bagWt,
+      total_bag_wt: openingMetrics.totalBagWt,
+      loss_wt: openingMetrics.effectiveLossWt,
+      wastage_pct: salesWastagePct,
+      final_wt: openingMetrics.finalWt,
+      making_per_gm: makingType === 'Making Gram' ? makingRate : 0,
+      making_pct: makingType === 'Making %' ? makingRate : 0,
+      fix_rate: fixRate,
+      reorder_val: reorderVal,
+      salesman: salesman || 'Counter 1 (Senior Sales)',
+      location: location || 'Shop Floor Display',
+      shelf_tray: shelfTray || 'Tray A-01 (Rings)',
+      size: size || 'Std',
+      hsn_code: hsnCode || createdDef.hsn,
+      description: description || `${effGroup} ${cleanDisplayName}`,
+      pur_rate: effRate,
+      pur_wastage_pct: purWastagePct,
+      pur_making_per_gm: purMkgGm,
+      hallmark_charges: hallmarkCharges || 45,
+    };
 
-    setSavedNotice(`Saved Opening Stock ${newTagNo} (${openingMetrics.finalWt.toFixed(3)}g • ${formatCurrency(openingMetrics.computedTotalValue)})`);
+    if (!isPoolStock && nextTagNo) {
+      const newTag: BarcodeTagItem = {
+        id: stockId,
+        sr_no: tags.length + 1,
+        tag_no: nextTagNo,
+        item_name: cleanDisplayName,
+        item_type: itemType || 'Ornament',
+        category: derivedCat === 'Non' ? 'Gold' : derivedCat,
+        tray: shelfTray,
+        section: location,
+        qty: safeQty,
+        gross_wt: grossWt,
+        net_wt: openingMetrics.finalWt,
+        purity: effectivePurity,
+        black_b: blackBeeds,
+        stone_wt: stoneWt,
+        making_per_gm: makingRate,
+        making_pct: makingType === 'Making %' ? makingRate : 0,
+        size,
+        hallmark_charges: hallmarkCharges,
+        huid: huid.toUpperCase(),
+        manual_tag: `M-${tags.length + 1}`,
+        is_printed: Boolean(stockPayload.is_printed),
+        is_loose: false,
+        image_url: itemImagePreview || undefined,
+        created_at: stockPayload.inward_date,
+      };
+      setSessionTags((prev) => [newTag, ...prev.filter((t) => t.id !== stockId)]);
+      setSelectedTagId(newTag.id);
+    }
+
+    setEditingStockId(stockId);
+    if (mode === 'modify' && existingStockMatch && onUpdateItem) {
+      onUpdateItem(stockPayload);
+      setSavedNotice(`Modified Opening Stock "${cleanDisplayName}" (${openingMetrics.finalWt.toFixed(3)}g)`);
+    } else {
+      onAddItem(stockPayload);
+      setSavedNotice(
+        `Saved ${isPoolStock ? 'Opening Pool (for Barcoding)' : `Tag ${nextTagNo}`} (${openingMetrics.finalWt.toFixed(3)}g • ${safeQty} pcs)`
+      );
+    }
     setTimeout(() => setSavedNotice(null), 3000);
+  };
+
+  const handleSaveAndGenerateTag = (switchToOpeningAfterCreate = false) => {
+    persistItemRecord('save', switchToOpeningAfterCreate);
+  };
+
+  const handleModifyExistingItem = () => {
+    if (!hasSelectedItem && !itemCode.trim() && !editingStockId) {
+      setSavedNotice('Select an existing Item first using [V] or search dropdown before Modify');
+      setTimeout(() => setSavedNotice(null), 2600);
+      return;
+    }
+    persistItemRecord('modify', false);
   };
 
   const handleImagePick = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -774,17 +915,54 @@ export const ItemCreationView: React.FC<ItemCreationViewProps> = ({
     ? 'border-white/20 bg-white/5 hover:bg-white/10 text-slate-200'
     : 'border-slate-300 bg-white hover:bg-slate-100 text-slate-700';
 
-  const modalOverlayCls = 'fixed inset-0 z-[100] flex items-center justify-center p-3 bg-black/45 animate-in fade-in';
+  const modalOverlayCls = 'fixed inset-0 z-[115] flex items-center justify-center p-3 bg-black/45 animate-in fade-in';
   const modalBoxCls = isDark
     ? 'bg-[#0b1324] border border-white/20 text-white'
     : 'bg-white border border-slate-300 text-slate-900';
+
+  const renderChildSubModal = (node: React.ReactNode) =>
+    typeof document !== 'undefined' ? createPortal(node, document.body) : node;
+
+  useEffect(() => {
+    const anySubOpen =
+      showItemLookupModal ||
+      showItemTypeModal ||
+      showItemGroupModal ||
+      showDesignModal ||
+      showLocationModal ||
+      showTrayModal;
+    if (!anySubOpen) return;
+    const onSubEsc = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      e.stopPropagation();
+      if (showItemLookupModal) setShowItemLookupModal(false);
+      else if (showItemTypeModal) setShowItemTypeModal(false);
+      else if (showItemGroupModal) setShowItemGroupModal(false);
+      else if (showDesignModal) setShowDesignModal(false);
+      else if (showLocationModal) setShowLocationModal(false);
+      else if (showTrayModal) setShowTrayModal(false);
+    };
+    window.addEventListener('keydown', onSubEsc, true);
+    return () => window.removeEventListener('keydown', onSubEsc, true);
+  }, [
+    showItemLookupModal,
+    showItemTypeModal,
+    showItemGroupModal,
+    showDesignModal,
+    showLocationModal,
+    showTrayModal,
+  ]);
 
   return (
     <FocusedInputPopup
       title="Item Master"
       subtitle="Create Item, Opening Stock & Barcode RFID Tag Studio"
+      hotkey="F2"
+      popupId="masters:item_creation"
       branchLabel={branchLabel}
       onClose={onClose}
+      onMinimize={onMinimize}
+      isMinimized={isMinimized}
       maxWidth={dynamicPopupWidth}
       fitContent={true}
       noPadding={true}
@@ -886,38 +1064,44 @@ export const ItemCreationView: React.FC<ItemCreationViewProps> = ({
 
                     {!dontViewList && isItemDropdownOpen && filteredCatalogItems.length > 0 && (
                       <div
-                        className={`absolute left-0 top-full mt-1 z-50 w-full max-h-44 overflow-y-auto border rounded-lg shadow-xl py-1 text-xs font-mono ${isDark
+                        className={`absolute left-0 top-full mt-1 z-50 w-full max-h-44 overflow-y-auto border rounded-lg shadow-xl py-1 text-xs ${isDark
                           ? 'bg-slate-900 border-white/20 text-slate-100'
                           : 'bg-white border-slate-300 text-slate-800'
                           }`}
                       >
                         {filteredCatalogItems.map((item, idx) => {
-                          const fullLabel = `${item.group} : ${item.type} : ${item.name} : 0 : ${item.code}`;
                           const isHighlighted = idx === highlightedIndex;
+                          const isItemNon = item.category === 'Non' || item.group.toLowerCase().trim() === 'non';
+                          const caretSummary = isItemNon
+                            ? 'Non • No Purity'
+                            : `${item.type || item.group} • ${item.purity}%`;
                           return (
                             <div
-                              key={item.code}
+                              key={`${item.code}-${idx}`}
                               onMouseDown={(e) => {
                                 e.preventDefault();
                                 handleSelectItem(item);
                               }}
                               onMouseEnter={() => setHighlightedIndex(idx)}
-                              className={`px-2.5 py-1 cursor-pointer flex items-center justify-between transition ${isHighlighted
+                              className={`px-2.5 py-1.5 cursor-pointer flex items-center justify-between transition ${isHighlighted
                                 ? 'bg-[#97144d] text-white font-bold'
                                 : isDark
                                   ? 'hover:bg-white/10'
                                   : 'hover:bg-rose-50'
                                 }`}
                             >
-                              <span className="truncate flex items-center gap-1.5">
+                              <span className="truncate flex items-center gap-1.5 min-w-0">
                                 {item.sourceTag && (
-                                  <span className="px-1.5 py-0.2 rounded bg-emerald-500/20 text-emerald-500 text-[9.5px] font-sans font-bold shrink-0">
+                                  <span className="px-1.5 py-0.2 rounded bg-emerald-500/20 text-emerald-500 text-[9.5px] font-bold shrink-0">
                                     {item.sourceTag}
                                   </span>
                                 )}
-                                <span className="truncate">{fullLabel}</span>
+                                <span className="truncate font-semibold">{item.name}</span>
+                                <span className="text-[10px] font-mono opacity-75 shrink-0">
+                                  ({caretSummary} • {item.code})
+                                </span>
                               </span>
-                              <span className="text-[10px] opacity-75 shrink-0 ml-2">{item.defaultWt}g</span>
+                              <span className="text-[10px] font-mono opacity-75 shrink-0 ml-2">{item.defaultWt}g</span>
                             </div>
                           );
                         })}
@@ -961,22 +1145,7 @@ export const ItemCreationView: React.FC<ItemCreationViewProps> = ({
                   <div className="flex-1 flex items-center space-x-1">
                     <select
                       value={itemGroup}
-                      onChange={(e) => {
-                        const grp = e.target.value;
-                        setItemGroup(grp);
-                        const grpLower = grp.toLowerCase();
-                        let nextPur = purity;
-                        let nextCat = category;
-                        if (grpLower.includes('22k')) { nextPur = 91.6; nextCat = 'Gold'; }
-                        else if (grpLower.includes('18k')) { nextPur = 75.0; nextCat = 'Gold'; }
-                        else if (grpLower.includes('24k') || grpLower.includes('bullion')) { nextPur = 99.9; nextCat = 'Gold'; }
-                        else if (grpLower.includes('silver')) { nextPur = 92.5; nextCat = 'Silver'; }
-                        else if (grpLower.includes('platinum')) { nextPur = 95.0; nextCat = 'Platinum'; }
-                        else if (grpLower.includes('diamond')) { nextPur = 75.0; nextCat = 'Diamond'; }
-                        if (nextPur) setPurity(nextPur);
-                        if (nextCat) setCategory(nextCat);
-                        setPurchaseRate(resolveAutoRate(nextCat || grp, nextPur || 91.6));
-                      }}
+                      onChange={(e) => applyItemGroupChange(e.target.value)}
                       className={`flex-1 h-7 px-2 text-xs border rounded focus:outline-none ${inputCls}`}
                     >
                       <option value="">-- Select Group --</option>
@@ -992,15 +1161,19 @@ export const ItemCreationView: React.FC<ItemCreationViewProps> = ({
                     >
                       N
                     </button>
-                    <span className={`text-xs font-semibold pl-1.5 pr-1 ${labelCls}`}>Purity</span>
-                    <input
-                      type="number"
-                      step={0.1}
-                      value={purity || ''}
-                      placeholder="%"
-                      onChange={(e) => setPurity(parseFloat(e.target.value) || 0)}
-                      className={`w-16 h-7 px-1.5 text-xs font-mono text-right border rounded focus:outline-none ${inputCls}`}
-                    />
+                    {!isNonGroup && (
+                      <>
+                        <span className={`text-xs font-semibold pl-1.5 pr-1 ${labelCls}`}>Purity</span>
+                        <input
+                          type="number"
+                          step={0.1}
+                          value={purity || ''}
+                          placeholder="%"
+                          onChange={(e) => setPurity(parseFloat(e.target.value) || 0)}
+                          className={`w-16 h-7 px-1.5 text-xs font-mono text-right border rounded focus:outline-none ${inputCls}`}
+                        />
+                      </>
+                    )}
                   </div>
                 </div>
 
@@ -1073,7 +1246,7 @@ export const ItemCreationView: React.FC<ItemCreationViewProps> = ({
                   <>
                     Active Spec:{' '}
                     <span className={`font-bold ${isDark ? 'text-rose-400' : 'text-[#97144d]'}`}>
-                      {itemGroup || '--'} • {itemType || '--'} • {design || '--'} • {purity || 0}%
+                      {itemGroup || '--'} • {itemType || '--'} • {design || '--'}{!isNonGroup ? ` • ${purity || 0}%` : ''}
                     </span>
                   </>
                 ) : (
@@ -1145,14 +1318,17 @@ export const ItemCreationView: React.FC<ItemCreationViewProps> = ({
 
                       {!dontViewList && isItemDropdownOpen && filteredCatalogItems.length > 0 && (
                         <div
-                          className={`absolute left-0 top-full mt-1 z-50 w-full sm:w-[340px] max-h-44 overflow-y-auto border rounded-lg shadow-xl py-1 text-xs font-mono ${isDark
+                          className={`absolute left-0 top-full mt-1 z-50 w-full sm:w-[360px] max-h-44 overflow-y-auto border rounded-lg shadow-xl py-1 text-xs ${isDark
                             ? 'bg-slate-900 border-white/20 text-slate-100'
                             : 'bg-white border-slate-300 text-slate-800'
                             }`}
                         >
                           {filteredCatalogItems.map((item, idx) => {
-                            const fullLabel = `${item.group} : ${item.type} : ${item.name} : 0 : ${item.code}`;
                             const isHighlighted = idx === highlightedIndex;
+                            const isItemNon = item.category === 'Non' || item.group.toLowerCase().trim() === 'non';
+                            const caretSummary = isItemNon
+                              ? 'Non • No Purity'
+                              : `${item.type || item.group} • ${item.purity}%`;
                             return (
                               <div
                                 key={`${item.code}-${idx}`}
@@ -1161,22 +1337,25 @@ export const ItemCreationView: React.FC<ItemCreationViewProps> = ({
                                   handleSelectItem(item);
                                 }}
                                 onMouseEnter={() => setHighlightedIndex(idx)}
-                                className={`px-2 py-1 cursor-pointer flex items-center justify-between transition ${isHighlighted
+                                className={`px-2 py-1.5 cursor-pointer flex items-center justify-between transition ${isHighlighted
                                   ? 'bg-[#97144d] text-white font-bold'
                                   : isDark
                                     ? 'hover:bg-white/10'
                                     : 'hover:bg-rose-50'
                                   }`}
                               >
-                                <span className="truncate flex items-center gap-1.5">
+                                <span className="truncate flex items-center gap-1.5 min-w-0">
                                   {item.sourceTag && (
-                                    <span className="px-1.5 py-0.2 rounded bg-emerald-500/20 text-emerald-500 text-[9.5px] font-sans font-bold shrink-0">
+                                    <span className="px-1.5 py-0.2 rounded bg-emerald-500/20 text-emerald-500 text-[9.5px] font-bold shrink-0">
                                       {item.sourceTag}
                                     </span>
                                   )}
-                                  <span className="truncate">{fullLabel}</span>
+                                  <span className="truncate font-semibold">{item.name}</span>
+                                  <span className="text-[10px] font-mono opacity-75 shrink-0">
+                                    ({caretSummary} • {item.code})
+                                  </span>
                                 </span>
-                                <span className="text-[10px] opacity-75 shrink-0 ml-2">{item.defaultWt}g</span>
+                                <span className="text-[10px] font-mono opacity-75 shrink-0 ml-2">{item.defaultWt}g</span>
                               </div>
                             );
                           })}
@@ -1267,20 +1446,38 @@ export const ItemCreationView: React.FC<ItemCreationViewProps> = ({
 
                   <div className="flex items-center">
                     <label className={`w-28 text-right pr-2 font-semibold shrink-0 text-[11px] ${labelCls}`}>
-                      Purity
+                      Item Group
                     </label>
-                    <input
-                      type="number"
-                      step={0.1}
-                      value={purity || ''}
-                      onChange={(e) => {
-                        const p = parseFloat(e.target.value) || 0;
-                        setPurity(p);
-                        if (p > 0) setPurchaseRate(resolveAutoRate(category || itemGroup, p));
-                      }}
-                      className={`flex-1 min-w-0 h-6 px-1.5 text-xs font-mono text-right border rounded focus:outline-none ${inputCls}`}
-                    />
+                    <select
+                      value={itemGroup}
+                      onChange={(e) => applyItemGroupChange(e.target.value)}
+                      className={`flex-1 min-w-0 h-6 px-1.5 text-xs border rounded focus:outline-none ${inputCls}`}
+                    >
+                      <option value="">-- Select Group --</option>
+                      {itemGroups.map((g) => (
+                        <option key={g} value={g}>{g}</option>
+                      ))}
+                    </select>
                   </div>
+
+                  {!isNonGroup && (
+                    <div className="flex items-center">
+                      <label className={`w-28 text-right pr-2 font-semibold shrink-0 text-[11px] ${labelCls}`}>
+                        Purity
+                      </label>
+                      <input
+                        type="number"
+                        step={0.1}
+                        value={purity || ''}
+                        onChange={(e) => {
+                          const p = parseFloat(e.target.value) || 0;
+                          setPurity(p);
+                          if (p > 0) setPurchaseRate(resolveAutoRate(category || itemGroup, p));
+                        }}
+                        className={`flex-1 min-w-0 h-6 px-1.5 text-xs font-mono text-right border rounded focus:outline-none ${inputCls}`}
+                      />
+                    </div>
+                  )}
 
                   <div className="flex items-center">
                     <label className={`w-28 text-right pr-2 font-semibold shrink-0 text-[11px] ${labelCls}`}>
@@ -1296,7 +1493,7 @@ export const ItemCreationView: React.FC<ItemCreationViewProps> = ({
                         onChange={(e) => {
                           const v = Math.max(0, parseFloat(e.target.value) || 0);
                           setLossWt(v);
-                          setLossPct(grossWt > 0 ? roundTo((v / grossWt) * 100, 2) : 0);
+                          setLossPct(netWt > 0 ? roundTo((v / netWt) * 100, 2) : 0);
                         }}
                         className={`flex-1 min-w-0 h-6 px-1.5 text-xs font-mono text-right border rounded focus:outline-none ${inputCls}`}
                         title="Gold loss in grams (automatically deducts from Final Weight & Valuation)"
@@ -1672,6 +1869,15 @@ export const ItemCreationView: React.FC<ItemCreationViewProps> = ({
                         <span>Read</span>
                       </button>
                     )}
+                    <label className={`flex items-center space-x-1.5 text-[11px] font-semibold cursor-pointer ${labelCls}`}>
+                      <input
+                        type="checkbox"
+                        checked={addAsLoosePool}
+                        onChange={(e) => setAddAsLoosePool(e.target.checked)}
+                        className="rounded border-slate-300 accent-[#97144d] cursor-pointer"
+                      />
+                      <span>Barcode Source Pool</span>
+                    </label>
                   </div>
                 </div>
               </div>
@@ -1735,6 +1941,14 @@ export const ItemCreationView: React.FC<ItemCreationViewProps> = ({
             >
               Save
             </button>
+            <button
+              type="button"
+              onClick={handleModifyExistingItem}
+              className="px-3.5 py-1.5 rounded-lg text-xs font-bold bg-amber-600 hover:bg-amber-700 text-white shadow-sm transition cursor-pointer"
+              title="Modify selected Master Item / Opening Stock record in place"
+            >
+              Modify
+            </button>
             {activeTab === 'item_definition' && (
               <button
                 type="button"
@@ -1748,12 +1962,24 @@ export const ItemCreationView: React.FC<ItemCreationViewProps> = ({
             <button
               type="button"
               onClick={() => {
+                if (editingStockId && onDeleteItem) {
+                  onDeleteItem(editingStockId);
+                }
+                if (itemCode.trim()) {
+                  setMasterItems((prev) => {
+                    const next = prev.filter((m) => m.code !== itemCode.trim());
+                    localDb.saveTable('erp_master_items', next, effectiveTenantId);
+                    return next;
+                  });
+                  cloudService.deleteMasterItem(itemCode.trim(), effectiveTenantId);
+                }
                 if (tags.length > 0 && selectedTagId) {
                   setDeletedTagIds((prev) => [...prev, selectedTagId]);
                   setSessionTags((prev) => prev.filter((t) => t.id !== selectedTagId));
-                  setSavedNotice('Removed tag from preview');
-                  setTimeout(() => setSavedNotice(null), 1800);
                 }
+                resetItemDetails();
+                setSavedNotice('Item deleted cleanly');
+                setTimeout(() => setSavedNotice(null), 1800);
               }}
               className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold border transition cursor-pointer ${subBtnCls}`}
             >
@@ -1816,8 +2042,14 @@ export const ItemCreationView: React.FC<ItemCreationViewProps> = ({
       </div>
 
       {/* [V] ITEM LOOKUP MODAL */}
-      {showItemLookupModal && (
-        <div className={modalOverlayCls}>
+      {showItemLookupModal && renderChildSubModal(
+        <div
+          data-modal-layer="true"
+          className={modalOverlayCls}
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget) setShowItemLookupModal(false);
+          }}
+        >
           <div className={`w-full max-w-md rounded-xl shadow-2xl p-3 space-y-2 ${modalBoxCls}`}>
             <div className={`flex items-center justify-between border-b pb-1.5 ${isDark ? 'border-white/10' : 'border-slate-200'}`}>
               <span className={`text-xs font-bold ${isDark ? 'text-rose-400' : 'text-[#97144d]'}`}>
@@ -1858,8 +2090,14 @@ export const ItemCreationView: React.FC<ItemCreationViewProps> = ({
       )}
 
       {/* [N] ITEM TYPE MODAL */}
-      {showItemTypeModal && (
-        <div className={modalOverlayCls}>
+      {showItemTypeModal && renderChildSubModal(
+        <div
+          data-modal-layer="true"
+          className={modalOverlayCls}
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget) setShowItemTypeModal(false);
+          }}
+        >
           <div className={`w-full max-w-sm rounded-xl shadow-2xl p-3 space-y-2 text-xs ${modalBoxCls}`}>
             <div className={`flex items-center justify-between border-b pb-1.5 ${isDark ? 'border-white/10' : 'border-slate-200'}`}>
               <span className={`font-bold ${isDark ? 'text-rose-400' : 'text-[#97144d]'}`}>Item Type Master [N]</span>
@@ -1924,8 +2162,14 @@ export const ItemCreationView: React.FC<ItemCreationViewProps> = ({
       )}
 
       {/* [N] ITEM GROUP MODAL */}
-      {showItemGroupModal && (
-        <div className={modalOverlayCls}>
+      {showItemGroupModal && renderChildSubModal(
+        <div
+          data-modal-layer="true"
+          className={modalOverlayCls}
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget) setShowItemGroupModal(false);
+          }}
+        >
           <div className={`w-full max-w-sm rounded-xl shadow-2xl p-3 space-y-2 text-xs ${modalBoxCls}`}>
             <div className={`flex items-center justify-between border-b pb-1.5 ${isDark ? 'border-white/10' : 'border-slate-200'}`}>
               <span className={`font-bold ${isDark ? 'text-rose-400' : 'text-[#97144d]'}`}>Item Group Master [N]</span>
@@ -1962,9 +2206,13 @@ export const ItemCreationView: React.FC<ItemCreationViewProps> = ({
                 type="button"
                 onClick={() => {
                   if (newGroupName.trim()) {
-                    setItemGroups([newGroupName.trim(), ...itemGroups]);
-                    setItemGroup(newGroupName.trim());
-                    setPurity(newGroupPurity);
+                    const nextGroups = [newGroupName.trim(), ...itemGroups];
+                    setItemGroups(nextGroups);
+                    localDb.saveTable('erp_item_groups', nextGroups, effectiveTenantId);
+                    applyItemGroupChange(newGroupName.trim());
+                    if (newGroupName.trim().toLowerCase() !== 'non') {
+                      setPurity(newGroupPurity);
+                    }
                     setNewGroupName('');
                     setShowItemGroupModal(false);
                   }
@@ -1979,8 +2227,14 @@ export const ItemCreationView: React.FC<ItemCreationViewProps> = ({
       )}
 
       {/* [N] DESIGN MODAL */}
-      {showDesignModal && (
-        <div className={modalOverlayCls}>
+      {showDesignModal && renderChildSubModal(
+        <div
+          data-modal-layer="true"
+          className={modalOverlayCls}
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget) setShowDesignModal(false);
+          }}
+        >
           <div className={`w-full max-w-sm rounded-xl shadow-2xl p-3 space-y-2 text-xs ${modalBoxCls}`}>
             <div className={`flex items-center justify-between border-b pb-1.5 ${isDark ? 'border-white/10' : 'border-slate-200'}`}>
               <span className={`font-bold ${isDark ? 'text-rose-400' : 'text-[#97144d]'}`}>Design Category [N]</span>
@@ -2015,8 +2269,14 @@ export const ItemCreationView: React.FC<ItemCreationViewProps> = ({
       )}
 
       {/* [N] LOCATION MODAL */}
-      {showLocationModal && (
-        <div className={modalOverlayCls}>
+      {showLocationModal && renderChildSubModal(
+        <div
+          data-modal-layer="true"
+          className={modalOverlayCls}
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget) setShowLocationModal(false);
+          }}
+        >
           <div className={`w-full max-w-xs rounded-xl shadow-2xl p-3 space-y-2 text-xs ${modalBoxCls}`}>
             <div className={`flex items-center justify-between border-b pb-1 ${isDark ? 'border-white/10' : 'border-slate-200'}`}>
               <span className={`font-bold ${isDark ? 'text-rose-400' : 'text-[#97144d]'}`}>Add Stock Location</span>
@@ -2051,8 +2311,14 @@ export const ItemCreationView: React.FC<ItemCreationViewProps> = ({
       )}
 
       {/* [N] SHELF TRAY MODAL */}
-      {showTrayModal && (
-        <div className={modalOverlayCls}>
+      {showTrayModal && renderChildSubModal(
+        <div
+          data-modal-layer="true"
+          className={modalOverlayCls}
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget) setShowTrayModal(false);
+          }}
+        >
           <div className={`w-full max-w-xs rounded-xl shadow-2xl p-3 space-y-2 text-xs ${modalBoxCls}`}>
             <div className={`flex items-center justify-between border-b pb-1 ${isDark ? 'border-white/10' : 'border-slate-200'}`}>
               <span className={`font-bold ${isDark ? 'text-rose-400' : 'text-[#97144d]'}`}>Add Shelf Tray</span>

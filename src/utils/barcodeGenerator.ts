@@ -1,8 +1,9 @@
 import { StockItem, PurchaseRecord } from '../types/erp';
+import { addWeightSafe, subtractWeightSafe } from './calculations';
 
 export interface InwardStockLot {
   lotId: string;
-  sourceType: 'Purchase' | 'Loose Stock';
+  sourceType: 'Purchase' | 'Loose Stock' | 'Opening Stock' | 'URD';
   voucherNo: string;
   supplierName: string;
   inwardDate: string;
@@ -23,6 +24,34 @@ export interface InwardStockLot {
   linkedTags: string[];
 }
 
+export interface BarcodeGenerationOptions {
+  purity?: number;
+  startSeq?: number;
+  includePurityCode?: boolean;
+  tenantId?: string;
+  persistSequence?: boolean;
+}
+
+const SEQ_STORAGE_KEY_PREFIX = 'swarna_barcode_seq_';
+
+function readPersistedSerialCounter(tenantId: string, prefixKey: string): number {
+  try {
+    if (typeof localStorage === 'undefined') return 1001;
+    const raw = localStorage.getItem(`${SEQ_STORAGE_KEY_PREFIX}${tenantId}_${prefixKey}`);
+    const parsed = Number(raw);
+    return Number.isFinite(parsed) && parsed >= 1001 ? parsed : 1001;
+  } catch {
+    return 1001;
+  }
+}
+
+function writePersistedSerialCounter(tenantId: string, prefixKey: string, nextSeq: number): void {
+  try {
+    if (typeof localStorage === 'undefined') return;
+    localStorage.setItem(`${SEQ_STORAGE_KEY_PREFIX}${tenantId}_${prefixKey}`, String(nextSeq));
+  } catch {}
+}
+
 /**
  * Derives a compact 2-3 char uppercase prefix for barcode tags from an item name/category.
  */
@@ -31,7 +60,7 @@ export function buildBarcodePrefix(itemName: string, category = 'Gold'): string 
     .replace(/[^a-zA-Z0-9\s]/g, ' ')
     .trim()
     .split(/\s+/)
-    .filter((w) => w.length > 0 && !/^(22k|24k|18k|916|999|gold|silver)$/i.test(w));
+    .filter((w) => w.length > 0 && !/^(22k|24k|20k|18k|916|833|750|999|gold|silver|non)$/i.test(w));
 
   if (words.length >= 2) {
     return `${words[0][0]}${words[1][0]}`.toUpperCase();
@@ -42,45 +71,103 @@ export function buildBarcodePrefix(itemName: string, category = 'Gold'): string 
   return (category || 'JW').slice(0, 2).toUpperCase();
 }
 
+export function formatPurityCode(purity?: number, category = 'Gold'): string {
+  if ((category || '').toLowerCase() === 'non') return 'NON';
+  const p = Number(purity) || 0;
+  if (p <= 0) return '916';
+  return String(Math.round(p * 10)).slice(0, 3);
+}
+
 /**
- * Generates N guaranteed-unique barcode strings that do not collide with any existing tag numbers.
+ * Generates N strictly serial, collision-free barcode strings.
+ * Follows item name prefix, optional purity suffix, and persisted monotonic counter so sold/deleted
+ * tags are never blindly reused while respecting custom start sequences.
  */
 export function generateUniqueBarcodes(
   itemName: string,
   category: string,
   count: number,
-  existingTags: Iterable<string>
+  existingTags: Iterable<string>,
+  options?: BarcodeGenerationOptions
 ): string[] {
   const used = new Set<string>();
-  for (const t of existingTags) {
-    const clean = (t || '').trim().toUpperCase();
-    if (clean) used.add(clean);
-  }
-
   const prefix = buildBarcodePrefix(itemName, category);
   const yearSuffix = String(new Date().getFullYear()).slice(-2);
-  let seq = 1001;
+  const puritySegment =
+    options?.includePurityCode && options?.purity !== undefined
+      ? `-${formatPurityCode(options.purity, category)}`
+      : '';
+  const seriesPrefix = `${prefix}${yearSuffix}${puritySegment}-`;
+
+  let highestSeenForSeries = 1000;
+  for (const t of existingTags) {
+    const clean = (t || '').trim().toUpperCase();
+    if (!clean) continue;
+    used.add(clean);
+    if (clean.startsWith(seriesPrefix.toUpperCase())) {
+      const tailMatch = clean.slice(seriesPrefix.length).match(/(\d+)$/);
+      if (tailMatch) {
+        const num = parseInt(tailMatch[1], 10);
+        if (Number.isFinite(num) && num > highestSeenForSeries) {
+          highestSeenForSeries = num;
+        }
+      }
+    }
+  }
+
+  const tenantId = options?.tenantId || 'default';
+  const persistedNext = options?.startSeq
+    ? options.startSeq
+    : options?.persistSequence
+      ? readPersistedSerialCounter(tenantId, seriesPrefix)
+      : 1001;
+
+  let seq = options?.startSeq
+    ? options.startSeq
+    : Math.max(persistedNext, highestSeenForSeries + 1);
   const result: string[] = [];
 
   for (let i = 0; i < Math.max(1, count); i++) {
     let candidate = '';
     do {
-      candidate = `${prefix}${yearSuffix}-${String(seq).padStart(4, '0')}`;
+      candidate = `${seriesPrefix}${String(seq).padStart(4, '0')}`;
       seq++;
-    } while (used.has(candidate));
-    used.add(candidate);
+    } while (used.has(candidate.toUpperCase()));
+    used.add(candidate.toUpperCase());
     result.push(candidate);
+  }
+
+  if (options?.persistSequence) {
+    writePersistedSerialCounter(tenantId, seriesPrefix, seq);
   }
 
   return result;
 }
 
 /**
- * Collects all inwarded stock lots directly from recorded Purchase Invoices & loose vault stock.
+ * Rearranges an array of tags into strict serial order (used when user confirms rearrange after row delete).
+ */
+export function buildRearrangedSerialTags(
+  itemName: string,
+  category: string,
+  count: number,
+  externalUsedTags: Iterable<string>,
+  options?: BarcodeGenerationOptions
+): string[] {
+  if (count <= 0) return [];
+  return generateUniqueBarcodes(itemName, category, count, externalUsedTags, {
+    ...options,
+    persistSequence: false,
+  });
+}
+
+/**
+ * Collects all inwarded stock lots directly from recorded Purchase Invoices & loose/opening vault stock.
  */
 export function collectInwardStockLots(
   purchases: PurchaseRecord[],
-  stockItems: StockItem[]
+  stockItems: StockItem[],
+  includeUrd = false
 ): InwardStockLot[] {
   const taggedBySourceInv = new Map<string, string[]>();
   stockItems.forEach((s) => {
@@ -136,8 +223,8 @@ export function collectInwardStockLots(
       const linkedTags = linkedStockRows.map((s) => s.tag_no!).filter(Boolean);
 
       const taggedQty = linkedStockRows.reduce((s, x) => s + (Number(x.qty) || 0), 0);
-      const taggedGross = linkedStockRows.reduce((s, x) => s + (Number(x.gross_wt) || 0), 0);
-      const taggedNet = linkedStockRows.reduce((s, x) => s + (Number(x.net_wt) || 0), 0);
+      const taggedGross = linkedStockRows.reduce((s, x) => addWeightSafe(s, Number(x.gross_wt) || 0), 0);
+      const taggedNet = linkedStockRows.reduce((s, x) => addWeightSafe(s, Number(x.net_wt) || 0), 0);
 
       const baseQty = Math.max(1, Number(it.qty) || 1);
       const remQty = matchingLoose
@@ -148,12 +235,12 @@ export function collectInwardStockLots(
       const remGross = matchingLoose
         ? Math.max(0, Number(matchingLoose.gross_wt) || 0)
         : linkedTags.length > 0
-          ? Number(Math.max(0, (Number(it.gross_wt) || 0) - taggedGross).toFixed(3))
+          ? subtractWeightSafe(Number(it.gross_wt) || 0, taggedGross)
           : Number(it.gross_wt) || 0;
       const remNet = matchingLoose
         ? Math.max(0, Number(matchingLoose.net_wt) || 0)
         : linkedTags.length > 0
-          ? Number(Math.max(0, (Number(it.net_wt) || 0) - taggedNet).toFixed(3))
+          ? subtractWeightSafe(Number(it.net_wt) || 0, taggedNet)
           : Number(it.net_wt) || 0;
 
       lots.push({
@@ -181,26 +268,36 @@ export function collectInwardStockLots(
     });
   });
 
-  // Also include any loose non-URD inward stock items that did not come directly from purchases array
+  // Opening Stock / Loose Vault Stock (never hidden, directly serves Barcode Creation & Stock Transfer)
   stockItems
-    .filter((s) => !s.is_urd && (s.is_loose || !s.tag_no) && !coveredLooseKeys.has(s.id) && (s.qty || 0) > 0)
+    .filter(
+      (s) =>
+        (!s.is_urd || includeUrd) &&
+        (s.is_loose || !s.tag_no) &&
+        !coveredLooseKeys.has(s.id) &&
+        ((s.qty || 0) > 0 || (s.net_wt || 0) > 0)
+    )
     .forEach((s) => {
       lots.push({
         lotId: `inward-stk-${s.id}`,
-        sourceType: 'Loose Stock',
-        voucherNo: s.source_invoice_no || 'LOOSE-INWARD',
-        supplierName: s.supplier_name || 'Opening / Direct Inward',
+        sourceType: s.is_urd
+          ? 'URD'
+          : (s.source_invoice_no || '').startsWith('OP')
+            ? 'Opening Stock'
+            : 'Loose Stock',
+        voucherNo: s.source_invoice_no || 'OPENING-POOL',
+        supplierName: s.supplier_name || (s.is_urd ? 'URD Customer Purchase' : 'Opening / Loose Vault'),
         inwardDate: s.inward_date || new Date().toISOString().slice(0, 10),
         stockId: s.id,
         itemName: s.item_name,
         category: s.category || 'Gold',
         qty: Math.max(1, s.qty || 1),
         grossWt: s.gross_wt,
-        blackBeats: 0,
-        stoneWt: Math.max(0, Number((s.gross_wt - s.net_wt).toFixed(3))),
+        blackBeats: Number(s.black_b) || 0,
+        stoneWt: Number(s.stone_wt) ?? Math.max(0, subtractWeightSafe(s.gross_wt, s.net_wt)),
         netWt: s.net_wt,
-        purity: s.purity || 91.6,
-        wastagePct: 0,
+        purity: s.category === 'Non' ? 0 : s.purity || 91.6,
+        wastagePct: Number(s.wastage_pct) || 0,
         ratePerGm: s.rate_per_gm || 0,
         huid: s.huid || '',
         imageUrl: s.image_url,

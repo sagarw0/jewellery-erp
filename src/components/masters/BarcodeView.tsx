@@ -1,4 +1,5 @@
 import React, { useState, useMemo, useEffect, useRef } from 'react';
+import { createPortal } from 'react-dom';
 import {
   Barcode,
   Printer,
@@ -12,23 +13,26 @@ import {
   ArrowUp,
   ArrowDown,
   RotateCcw,
-  Sliders,
-  ChevronDown,
-  Tag as TagIcon,
   RefreshCw,
-  Search,
   Check,
   GripVertical,
-  ExternalLink,
   Layers,
   Sparkles,
   ArrowRight,
-  Camera,
   Upload,
-  Eye,
   PackageCheck,
+  Download,
+  AlertTriangle,
+  ArrowLeftRight,
+  Search,
 } from 'lucide-react';
-import { PurchaseRecord, StockItem } from '../../types/erp';
+import {
+  BarcodeGridRow,
+  GridColumnConfig,
+  PurchaseRecord,
+  StockItem,
+  StockMovementRecord,
+} from '../../types/erp';
 import { useTheme } from '../../context/ThemeContext';
 import {
   BulkBarcodePrintSheetModal,
@@ -41,17 +45,38 @@ import {
 } from '../common/BarcodeImageCaptureModal';
 import { AutocompleteOption, SmartAutocompleteInput } from '../common/SmartAutocompleteInput';
 import {
+  buildRearrangedSerialTags,
   collectInwardStockLots,
   generateUniqueBarcodes,
   InwardStockLot,
 } from '../../utils/barcodeGenerator';
+import {
+  BARCODE_SYSTEM_FIELDS,
+  buildStockItemFromBarcodeRow,
+  DEFAULT_BARCODE_GRID_COLUMNS,
+  mergeAndDeduplicateColumns,
+  recomputeBarcodeRowDerivedFields,
+} from '../../utils/barcodeGridRegistry';
+import {
+  addWeightSafe,
+  calculateStandardNetWeight,
+  roundTo,
+  subtractWeightSafe,
+} from '../../utils/calculations';
+import { localDb } from '../../db/database';
+import { cloudService } from '../../lib/supabase';
+import { resolveActiveTenantId } from '../../utils/tenantEngine';
+
+export type { GridColumnConfig, BarcodeGridRow };
 
 export interface BarcodeViewProps {
   stockItems: StockItem[];
   purchases?: PurchaseRecord[];
   onClose: () => void;
   goldRate?: number;
+  silverRate?: number;
   onSaveStockItem?: (item: StockItem) => void;
+  onUpdateStockItem?: (item: StockItem) => void;
   onSaveBarcodeBatch?: (
     items: StockItem[],
     replacedLooseIds?: string[],
@@ -64,230 +89,103 @@ export interface BarcodeViewProps {
   ) => void;
   onUpdateStockItemImage?: (stockIdOrTagNo: string, imageUrl: string | undefined) => void;
   onNavigateToSingleBarcode?: () => void;
+  tenantId?: string;
+  branchLabel?: string;
   companyName?: string;
   huidLicense?: string;
 }
 
-export interface GridColumnConfig {
-  key: string;
-  label: string;
-  width: number;
-  visible: boolean;
-  align: 'left' | 'right' | 'center';
-  isNumeric?: boolean;
-}
-
-const DEFAULT_COLUMNS: GridColumnConfig[] = [
-  { key: 'tag', label: 'Tag / Barcode', width: 105, visible: true, align: 'left' },
-  { key: 'photo', label: 'Image / Upload', width: 115, visible: true, align: 'center' },
-  { key: 'gross_wt', label: 'GrossWt', width: 75, visible: true, align: 'right', isNumeric: true },
-  { key: 'black_b', label: 'Black.B', width: 65, visible: true, align: 'right', isNumeric: true },
-  { key: 'qty', label: 'Qty', width: 45, visible: true, align: 'right', isNumeric: true },
-  { key: 'net_wt', label: 'NetWt', width: 75, visible: true, align: 'right', isNumeric: true },
-  { key: 'purity', label: 'Purity', width: 60, visible: true, align: 'right', isNumeric: true },
-  { key: 'stone_wt', label: 'StoneWt', width: 65, visible: true, align: 'right', isNumeric: true },
-  { key: 'mkg_gm', label: 'Mkg/Gm', width: 70, visible: true, align: 'right', isNumeric: true },
-  { key: 'making_pct', label: 'MakingPercent', width: 85, visible: true, align: 'right', isNumeric: true },
-  { key: 'size', label: 'Size', width: 55, visible: true, align: 'center' },
-  { key: 'hallmark_charges', label: 'HallM.Charges', width: 85, visible: true, align: 'right', isNumeric: true },
-  { key: 'huid', label: 'HUID', width: 75, visible: true, align: 'center' },
-  { key: 'manual_tag', label: 'Manual Tag', width: 80, visible: true, align: 'left' },
-  // Extra columns that can be toggled on:
-  { key: 'item_name', label: 'Item Name', width: 150, visible: false, align: 'left' },
-  { key: 'diamond_wt', label: 'Diamond(cts)', width: 85, visible: false, align: 'right', isNumeric: true },
-  { key: 'location', label: 'Location', width: 90, visible: false, align: 'left' },
-  { key: 'shelf_tray', label: 'Shelf Tray', width: 85, visible: false, align: 'left' },
-  { key: 'description', label: 'Description', width: 120, visible: false, align: 'left' },
-  { key: 'hsn_code', label: 'HSN Code', width: 75, visible: false, align: 'center' },
-  { key: 'salesman', label: 'Salesman', width: 90, visible: false, align: 'left' },
-  { key: 'category', label: 'Category', width: 90, visible: false, align: 'left' },
-  { key: 'wastage_pct', label: 'Wastage %', width: 75, visible: false, align: 'right', isNumeric: true },
-  { key: 'stone_rate', label: 'Stone Rate', width: 80, visible: false, align: 'right', isNumeric: true },
-  { key: 'diamond_rate', label: 'Diamond Rate', width: 85, visible: false, align: 'right', isNumeric: true },
-];
-
-export interface BarcodeGridRow {
-  id: string;
-  tag: string;
-  item_name?: string;
-  qty: string | number;
-  gross_wt: string | number;
-  net_wt: string | number;
-  purity: string | number;
-  black_b: string | number;
-  stone_wt: string | number;
-  diamond_wt: string | number;
-  mkg_gm: string | number;
-  making_pct: string | number;
-  size: string;
-  hallmark_charges: string | number;
-  huid: string;
-  manual_tag: string;
-  image_url?: string;
-  source_stock_id?: string;
-  source_invoice_no?: string;
-  supplier_name?: string;
-  location?: string;
-  shelf_tray?: string;
-  description?: string;
-  hsn_code?: string;
-  salesman?: string;
-  category?: string;
-  wastage_pct?: string | number;
-  stone_rate?: string | number;
-  diamond_rate?: string | number;
-}
-
-// Preset Catalog Lookup items
-const CATALOG_ITEMS = [
-  'A-ring Jod',
-  'Jents Angathi',
-  'Ledies Angathi',
-  'Bebi Angathi',
-  'Chain Tops',
-  'Ledies Pendant',
-  'Chandrakor',
-  'Akkasaheb Doral',
-  'Dorale Vati',
-  'Disine Vati Jod',
-  'Shimpla Vati Jod',
-  'Badam Peti',
-  'Gents Bali',
-  'Fancy Ring Jod',
-  'Kudak Jod',
-  'Springbali Jod',
-];
-
-const ITEM_BATCH_PRESETS: Record<
-  string,
-  { prefix: string; purity: number; gross: number; blackB: number; stone: number; mkgGm: number; size: string; huidBase: string }
-> = {
-  'A-ring Jod': { prefix: 'A-R', purity: 91.6, gross: 6.5, blackB: 0, stone: 0.25, mkgGm: 420, size: '18', huidBase: 'AR10' },
-  'Jents Angathi': { prefix: 'J-A', purity: 91.6, gross: 8.2, blackB: 0, stone: 0, mkgGm: 410, size: '22', huidBase: 'JA20' },
-  'Ledies Angathi': { prefix: 'L-A', purity: 91.6, gross: 4.8, blackB: 0, stone: 0.35, mkgGm: 460, size: '14', huidBase: 'LA30' },
-  'Bebi Angathi': { prefix: 'B-A', purity: 91.6, gross: 2.5, blackB: 0, stone: 0, mkgGm: 390, size: '10', huidBase: 'BA40' },
-  'Chain Tops': { prefix: 'C-T', purity: 91.6, gross: 5.4, blackB: 0, stone: 0.2, mkgGm: 490, size: 'Std', huidBase: 'CT50' },
-  'Ledies Pendant': { prefix: 'L-P', purity: 91.6, gross: 7.0, blackB: 0, stone: 0.4, mkgGm: 470, size: 'Std', huidBase: 'LP60' },
-  Chandrakor: { prefix: 'C-K', purity: 91.6, gross: 14.5, blackB: 0.3, stone: 0.4, mkgGm: 500, size: '18"', huidBase: 'CK70' },
-  'Akkasaheb Doral': { prefix: 'A-D', purity: 91.6, gross: 18.2, blackB: 0.5, stone: 0.3, mkgGm: 490, size: '20"', huidBase: 'AD80' },
-  'Dorale Vati': { prefix: 'D-V', purity: 91.6, gross: 9.8, blackB: 0.2, stone: 0, mkgGm: 450, size: 'Std', huidBase: 'DV90' },
-  'Disine Vati Jod': { prefix: 'D-J', purity: 91.6, gross: 11.2, blackB: 0.25, stone: 0.15, mkgGm: 470, size: 'Std', huidBase: 'DJ10' },
-  'Shimpla Vati Jod': { prefix: 'S-V', purity: 91.6, gross: 10.5, blackB: 0.2, stone: 0, mkgGm: 460, size: 'Std', huidBase: 'SV11' },
-  'Badam Peti': { prefix: 'B-P', purity: 91.6, gross: 24.65, blackB: 0.2, stone: 0.6, mkgGm: 480, size: '16"', huidBase: 'BP13' },
-  'Gents Bali': { prefix: 'G-B', purity: 91.6, gross: 3.8, blackB: 0, stone: 0, mkgGm: 400, size: '14mm', huidBase: 'GB14' },
-  'Fancy Ring Jod': { prefix: 'F-R', purity: 91.6, gross: 7.6, blackB: 0, stone: 0.45, mkgGm: 510, size: '17', huidBase: 'FR15' },
-  'Kudak Jod': { prefix: 'K-J', purity: 91.6, gross: 4.2, blackB: 0, stone: 0.2, mkgGm: 440, size: 'Std', huidBase: 'KJ16' },
-  'Springbali Jod': { prefix: 'S-B', purity: 91.6, gross: 5.8, blackB: 0, stone: 0, mkgGm: 450, size: '20mm', huidBase: 'SB17' },
-};
-
-const buildBatchRowsForItem = (itemName: string): BarcodeGridRow[] => {
-  const clean = itemName.trim();
-  const preset = ITEM_BATCH_PRESETS[clean] || {
-    prefix: clean.slice(0, 2).toUpperCase().replace(/[^A-Z]/g, 'T') + '-T',
-    purity: 91.6,
-    gross: 8.5,
-    blackB: 0,
-    stone: 0.2,
-    mkgGm: 450,
-    size: 'Std',
-    huidBase: 'HM91',
-  };
-  const net1 = parseFloat(Math.max(0, preset.gross - preset.blackB - preset.stone).toFixed(3));
-  const gross2 = parseFloat((preset.gross + 1.15).toFixed(3));
-  const net2 = parseFloat(Math.max(0, gross2 - preset.blackB - preset.stone).toFixed(3));
-  return [
-    {
-      id: `row-${Date.now()}-1`,
-      tag: `${preset.prefix}01042`,
-      qty: 1,
-      gross_wt: preset.gross,
-      net_wt: net1,
-      purity: preset.purity,
-      black_b: preset.blackB,
-      stone_wt: preset.stone,
-      diamond_wt: 0,
-      mkg_gm: preset.mkgGm,
-      making_pct: 0,
-      size: preset.size,
-      hallmark_charges: 45,
-      huid: `${preset.huidBase}42`,
-      manual_tag: 'M-01',
-    },
-    {
-      id: `row-${Date.now()}-2`,
-      tag: `${preset.prefix}01043`,
-      qty: 1,
-      gross_wt: gross2,
-      net_wt: net2,
-      purity: preset.purity,
-      black_b: preset.blackB,
-      stone_wt: preset.stone,
-      diamond_wt: 0,
-      mkg_gm: preset.mkgGm,
-      making_pct: 0,
-      size: preset.size,
-      hallmark_charges: 45,
-      huid: `${preset.huidBase}43`,
-      manual_tag: 'M-02',
-    },
-  ];
-};
+const TRANSFER_REQUIRED_KEYS = new Set([
+  'tag',
+  'item_name',
+  'gross_wt',
+  'black_b',
+  'net_wt',
+  'purity',
+  'mkg_gm',
+  'huid',
+  'vat_pct',
+]);
 
 export const BarcodeView: React.FC<BarcodeViewProps> = ({
   stockItems,
   purchases = [],
   onClose,
   goldRate = 11120,
+  silverRate = 135,
   onSaveStockItem,
+  onUpdateStockItem,
   onSaveBarcodeBatch,
   onUpdateStockItemImage,
   onNavigateToSingleBarcode,
+  tenantId,
+  branchLabel = 'All Branches',
   companyName,
   huidLicense,
 }) => {
   const { isDark } = useTheme();
+  const effectiveTenantId = tenantId || resolveActiveTenantId();
+  const colStorageKey = `SWARNA_BARCODE_COLUMNS_${effectiveTenantId}`;
 
-  // Active top tab
-  const [activeTab, setActiveTab] = useState<'multiple_opening_stock' | 'transfer_loose' | 'barcode_printing'>('multiple_opening_stock');
+  // Active Top Tab
+  const [activeTab, setActiveTab] = useState<
+    'multiple_opening_stock' | 'transfer_loose' | 'barcode_printing'
+  >('multiple_opening_stock');
 
-  // Filter Bar state (starts unselected until user chooses an item or inward lot)
+  // Header & Filter Bar State
+  const todayIso = new Date().toISOString().slice(0, 10);
   const [selectedItem, setSelectedItem] = useState('');
-  const [fromDate, setFromDate] = useState('2026-11-25');
-  const [toDate, setToDate] = useState('2026-11-25');
+  const [fromDate, setFromDate] = useState(todayIso);
+  const [toDate, setToDate] = useState(todayIso);
+  const [transferDate, setTransferDate] = useState(todayIso);
+  const [billNo, setBillNo] = useState(`ST-${todayIso.slice(2, 4)}-${String(Date.now()).slice(-4)}`);
+  const [manualNo, setManualNo] = useState('');
   const [useWeightMachine, setUseWeightMachine] = useState(false);
   const [downloadURD, setDownloadURD] = useState(false);
   const [showInwardPanel, setShowInwardPanel] = useState(true);
 
-  // Column Configuration State (loaded from localStorage or default, ensuring Photo column exists)
+  // Print Status Filter for Barcode Printing / Management Tab
+  const [printStatusFilter, setPrintStatusFilter] = useState<'all' | 'printed' | 'non_printed'>('all');
+
+  // Per-organization Column Configuration State (54 system fields, duplicate-free DB mapping)
   const [columns, setColumns] = useState<GridColumnConfig[]>(() => {
     try {
-      const saved = localStorage.getItem('SWARNA_BARCODE_COLUMNS');
-      if (saved) {
-        const parsed: GridColumnConfig[] = JSON.parse(saved);
-        if (Array.isArray(parsed) && parsed.length > 0) {
-          const hasPhoto = parsed.some((c) => c.key === 'photo');
-          if (!hasPhoto) {
-            const next = [...parsed];
-            next.splice(1, 0, DEFAULT_COLUMNS[1]);
-            return next;
-          }
-          return parsed;
-        }
+      const tenantSaved = localStorage.getItem(colStorageKey);
+      if (tenantSaved) {
+        return mergeAndDeduplicateColumns(JSON.parse(tenantSaved));
+      }
+      const legacySaved = localStorage.getItem('SWARNA_BARCODE_COLUMNS');
+      if (legacySaved) {
+        return mergeAndDeduplicateColumns(JSON.parse(legacySaved));
       }
     } catch {}
-    return DEFAULT_COLUMNS;
+    return DEFAULT_BARCODE_GRID_COLUMNS;
   });
 
-  // Drag and drop states for table header columns
+  // Load persisted organization grid config from cloud on mount/tenant switch
+  useEffect(() => {
+    let active = true;
+    cloudService.getGridConfig('barcode_grid', effectiveTenantId).then((remote) => {
+      if (!active || !remote) return;
+      if (Array.isArray(remote) && remote.length > 0) {
+        setColumns(mergeAndDeduplicateColumns(remote));
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, [effectiveTenantId]);
+
   const [draggedHeaderKey, setDraggedHeaderKey] = useState<string | null>(null);
   const [dragOverHeaderKey, setDragOverHeaderKey] = useState<string | null>(null);
-
-  // Drag and drop states for modal column list
   const [draggedModalIdx, setDraggedModalIdx] = useState<number | null>(null);
   const [dragOverModalIdx, setDragOverModalIdx] = useState<number | null>(null);
 
   const [showColumnModal, setShowColumnModal] = useState(false);
+  const [columnSearch, setColumnSearch] = useState('');
+  const [columnGroupFilter, setColumnGroupFilter] = useState<string>('All');
   const [savedNotice, setSavedNotice] = useState<string | null>(null);
+  const [validationError, setValidationError] = useState<string | null>(null);
   const [selectedPrintRowIds, setSelectedPrintRowIds] = useState<string[]>([]);
   const [showBulkPrintModal, setShowBulkPrintModal] = useState(false);
   const [imageModalState, setImageModalState] = useState<{
@@ -296,30 +194,32 @@ export const BarcodeView: React.FC<BarcodeViewProps> = ({
     mode: BarcodeImageModalMode;
   }>({ isOpen: false, rowIndex: 0, mode: 'choose' });
 
-  // Active row & cell selection
+  // Delete Row Serial Rearrange Confirmation Dialog
+  const [deleteConfirmModal, setDeleteConfirmModal] = useState<{
+    isOpen: boolean;
+    rowIndex: number;
+    tagNo: string;
+  } | null>(null);
+
+  // Active row & cell selection (includes button cells like 'photo' Upload!)
   const [activeRowIndex, setActiveRowIndex] = useState(0);
   const [activeCellKey, setActiveCellKey] = useState<string>('tag');
+  const cellRefs = useRef<{ [key: string]: HTMLElement | null }>({});
 
-  // Input elements refs for 4-way arrow keys & Tab/Enter navigation
-  const cellRefs = useRef<{ [key: string]: HTMLInputElement | null }>({});
-
-  // Grid Data (starts empty prior to user selecting an item or generating inward barcodes)
   const [gridRows, setGridRows] = useState<BarcodeGridRow[]>([]);
-
-  // Active lot context when queueing rows individually
   const [selectedLotId, setSelectedLotId] = useState<string>('');
 
-  // Inward stock collected directly from Purchase Invoices and loose stock (never fabricated presets)
+  // Inward / Opening / Loose / (Optional URD) lots from Purchase Invoices & Opening Vault Stock
   const inwardLots = useMemo(
-    () => collectInwardStockLots(purchases, stockItems),
-    [purchases, stockItems]
+    () => collectInwardStockLots(purchases, stockItems, downloadURD),
+    [purchases, stockItems, downloadURD]
   );
 
-  // Live queue consumption per inward lot (automatically reduces Qty & Weight as soon as added to queue)
+  // Compute real-time remaining Qty & Weight per lot using safe decimal subtraction
   const inwardLotsWithRemaining = useMemo(() => {
     const cleanName = (s: string) => s.replace(/\s*\([A-Z0-9-]+\)\s*$/i, '').trim().toLowerCase();
     return inwardLots.map((lot) => {
-      const queuedForLot = gridRows.filter((r: any) => {
+      const queuedForLot = gridRows.filter((r) => {
         if (r.source_lot_id && r.source_lot_id === lot.lotId) return true;
         if (lot.stockId && r.source_stock_id && r.source_stock_id === lot.stockId) return true;
         if (!r.source_lot_id && !r.source_stock_id && r.source_invoice_no === lot.voucherNo) {
@@ -327,16 +227,21 @@ export const BarcodeView: React.FC<BarcodeViewProps> = ({
         }
         return false;
       });
-      const queuedQty = queuedForLot.reduce((s, r) => s + Math.max(1, parseInt(String(r.qty), 10) || 1), 0);
-      const queuedGross = Number(
-        queuedForLot.reduce((s, r) => s + (parseFloat(String(r.gross_wt)) || 0), 0).toFixed(3)
+      const queuedQty = queuedForLot.reduce(
+        (s, r) => s + Math.max(1, parseInt(String(r.qty), 10) || 1),
+        0
       );
-      const queuedNet = Number(
-        queuedForLot.reduce((s, r) => s + (parseFloat(String(r.net_wt)) || 0), 0).toFixed(3)
+      const queuedGross = queuedForLot.reduce(
+        (s, r) => addWeightSafe(s, parseFloat(String(r.gross_wt)) || 0),
+        0
+      );
+      const queuedNet = queuedForLot.reduce(
+        (s, r) => addWeightSafe(s, parseFloat(String(r.net_wt)) || 0),
+        0
       );
       const remainingQty = Math.max(0, lot.qty - queuedQty);
-      const remainingGrossWt = Number(Math.max(0, lot.grossWt - queuedGross).toFixed(3));
-      const remainingNetWt = Number(Math.max(0, lot.netWt - queuedNet).toFixed(3));
+      const remainingGrossWt = subtractWeightSafe(lot.grossWt, queuedGross);
+      const remainingNetWt = subtractWeightSafe(lot.netWt, queuedNet);
       return {
         ...lot,
         queuedQty,
@@ -349,18 +254,71 @@ export const BarcodeView: React.FC<BarcodeViewProps> = ({
     });
   }, [inwardLots, gridRows]);
 
+  // Top Opening Stock Balance Summary (scoped to selected lot or selected item, or all pending inward lots)
+  const openingBalanceStats = useMemo(() => {
+    const matchingLots = selectedLotId
+      ? inwardLotsWithRemaining.filter((l) => l.lotId === selectedLotId)
+      : selectedItem.trim()
+        ? inwardLotsWithRemaining.filter(
+            (l) =>
+              l.itemName.toLowerCase().includes(selectedItem.trim().toLowerCase()) ||
+              l.voucherNo.toLowerCase().includes(selectedItem.trim().toLowerCase())
+          )
+        : inwardLotsWithRemaining.filter((l) => !l.isBarcoded && (l.qty > 0 || l.netWt > 0));
+
+    const availableWt = matchingLots.reduce((s, l) => addWeightSafe(s, l.netWt), 0);
+    const availableGrossWt = matchingLots.reduce((s, l) => addWeightSafe(s, l.grossWt), 0);
+    const availableQty = matchingLots.reduce((s, l) => s + Math.max(0, l.qty), 0);
+
+    const queuedWt = gridRows.reduce(
+      (s, r) => addWeightSafe(s, parseFloat(String(r.net_wt)) || 0),
+      0
+    );
+    const queuedGrossWt = gridRows.reduce(
+      (s, r) => addWeightSafe(s, parseFloat(String(r.gross_wt)) || 0),
+      0
+    );
+    const queuedAttachWt = gridRows.reduce((s, r) => {
+      const bb = parseFloat(String(r.black_b)) || 0;
+      const st = parseFloat(String(r.stone_wt)) || 0;
+      const bg = parseFloat(String(r.bag_wt)) || 0;
+      return addWeightSafe(s, roundTo(bb + st + bg, 3));
+    }, 0);
+    const queuedQty = gridRows.reduce(
+      (s, r) => s + Math.max(0, parseInt(String(r.qty), 10) || 0),
+      0
+    );
+
+    const remainingWt = subtractWeightSafe(availableWt, queuedWt);
+    const remainingQty = Math.max(0, availableQty - queuedQty);
+    const exceedsWt = availableWt > 0 && queuedWt > availableWt + 0.005;
+    const exceedsQty = availableQty > 0 && queuedQty > availableQty;
+
+    return {
+      availableWt,
+      availableGrossWt,
+      availableQty,
+      queuedWt,
+      queuedGrossWt,
+      queuedAttachWt,
+      queuedQty,
+      remainingWt,
+      remainingQty,
+      exceedsWt,
+      exceedsQty,
+      hasActivePool: matchingLots.length > 0 && (availableWt > 0 || availableQty > 0),
+    };
+  }, [inwardLotsWithRemaining, selectedLotId, selectedItem, gridRows]);
+
   const totalRemainingLooseNet = useMemo(
     () =>
-      Number(
-        inwardLotsWithRemaining
-          .filter((l) => !l.isBarcoded && l.remainingNetWt > 0)
-          .reduce((s, l) => s + l.remainingNetWt, 0)
-          .toFixed(3)
-      ),
+      inwardLotsWithRemaining
+        .filter((l) => !l.isBarcoded && l.remainingNetWt > 0)
+        .reduce((s, l) => addWeightSafe(s, l.remainingNetWt), 0),
     [inwardLotsWithRemaining]
   );
 
-  // Group multi-item Purchase Invoices so multi-item stocks show total weight clearly
+  // Multi-item Purchase Groups
   const multiItemVoucherGroups = useMemo(() => {
     const map = new Map<string, typeof inwardLotsWithRemaining>();
     inwardLotsWithRemaining
@@ -378,8 +336,8 @@ export const BarcodeView: React.FC<BarcodeViewProps> = ({
         lots,
         itemCount: lots.length,
         totalQty: lots.reduce((s, l) => s + l.remainingQty, 0),
-        totalGrossWt: Number(lots.reduce((s, l) => s + l.remainingGrossWt, 0).toFixed(3)),
-        totalNetWt: Number(lots.reduce((s, l) => s + l.remainingNetWt, 0).toFixed(3)),
+        totalGrossWt: lots.reduce((s, l) => addWeightSafe(s, l.remainingGrossWt), 0),
+        totalNetWt: lots.reduce((s, l) => addWeightSafe(s, l.remainingNetWt), 0),
       }));
   }, [inwardLotsWithRemaining]);
 
@@ -394,17 +352,34 @@ export const BarcodeView: React.FC<BarcodeViewProps> = ({
     return tags;
   }, [stockItems, gridRows]);
 
-  // Persist columns whenever modified
-  useEffect(() => {
-    localStorage.setItem('SWARNA_BARCODE_COLUMNS', JSON.stringify(columns));
-  }, [columns]);
+  // Persist organization column configuration to LocalDB & Supabase
+  const persistColumns = (nextCols: GridColumnConfig[]) => {
+    const deduped = mergeAndDeduplicateColumns(nextCols);
+    try {
+      localStorage.setItem(colStorageKey, JSON.stringify(deduped));
+      localStorage.setItem('SWARNA_BARCODE_COLUMNS', JSON.stringify(deduped));
+    } catch {}
+    localDb.saveTable('erp_grid_configs', { barcode_grid: deduped }, effectiveTenantId);
+    cloudService.saveGridConfig('barcode_grid', deduped, 'STAFF', effectiveTenantId);
+  };
 
-  // Sync print checkboxes when rows change
   useEffect(() => {
-    setSelectedPrintRowIds(gridRows.map((r) => r.id));
-  }, [gridRows.length]);
+    try {
+      localStorage.setItem(colStorageKey, JSON.stringify(columns));
+    } catch {}
+  }, [columns, colStorageKey]);
 
-  // Keyboard shortcut listener for F6 (Attachment / Photo Studio)
+  // Preserve user selection flags safely when rows change
+  useEffect(() => {
+    setSelectedPrintRowIds((prev) => {
+      const validIds = new Set(gridRows.map((r) => r.id));
+      const kept = prev.filter((id) => validIds.has(id));
+      const newIds = gridRows.map((r) => r.id).filter((id) => !kept.includes(id));
+      return [...kept, ...newIds];
+    });
+  }, [gridRows]);
+
+  // Keyboard F6 (Photo Studio) & Child Modal Escape Isolation
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'F6') {
@@ -416,63 +391,83 @@ export const BarcodeView: React.FC<BarcodeViewProps> = ({
             mode: gridRows[activeRowIndex]?.image_url ? 'preview' : 'choose',
           });
         }
+      } else if (e.key === 'Escape') {
+        if (deleteConfirmModal?.isOpen) {
+          e.stopPropagation();
+          setDeleteConfirmModal(null);
+        } else if (showColumnModal) {
+          e.stopPropagation();
+          setShowColumnModal(false);
+        }
       }
     };
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [gridRows, activeRowIndex]);
+    window.addEventListener('keydown', handleKeyDown, true);
+    return () => window.removeEventListener('keydown', handleKeyDown, true);
+  }, [gridRows, activeRowIndex, deleteConfirmModal, showColumnModal]);
 
-  // Safe Cell Value Change Handler (prevents string concatenation crashes and enables smooth typing)
+  // Visible columns (in Transfer tab ensure required columns are visible alongside any extra columns)
+  const visibleColumns = useMemo(() => {
+    if (activeTab === 'transfer_loose') {
+      const configuredVisible = columns.filter((c) => c.visible || TRANSFER_REQUIRED_KEYS.has(c.key));
+      // Keep stable configured order
+      return configuredVisible;
+    }
+    return columns.filter((c) => c.visible);
+  }, [columns, activeTab]);
+
+  // Cell Value Change with Standardized NetWt & Over-Allocation Check
   const handleCellChange = (rowIndex: number, field: string, rawVal: string) => {
- setGridRows((prev) => {
- const updated = [...prev];
- const prevRow = updated[rowIndex];
- if (!prevRow) return prev;
-
- const row: any = { ...prevRow, [field]: rawVal };
-
- // Automatically recalculate net weight if weight fields change
- if (['gross_wt', 'black_b', 'stone_wt', 'diamond_wt'].includes(field)) {
- const gross = parseFloat(String(field === 'gross_wt' ? rawVal : row.gross_wt)) || 0;
- const bb = parseFloat(String(field === 'black_b' ? rawVal : row.black_b)) || 0;
- const stone = parseFloat(String(field === 'stone_wt' ? rawVal : row.stone_wt)) || 0;
- const dia = parseFloat(String(field === 'diamond_wt' ? rawVal : row.diamond_wt)) || 0;
- const calcNet = gross - bb - stone - dia * 0.2;
- row.net_wt = calcNet > 0 ? parseFloat(calcNet.toFixed(3)) : 0;
- }
-
- updated[rowIndex] = row;
- return updated;
- });
+    setValidationError(null);
+    setGridRows((prev) => {
+      const updated = [...prev];
+      const prevRow = updated[rowIndex];
+      if (!prevRow) return prev;
+      const rawUpdated: BarcodeGridRow = { ...prevRow, [field]: rawVal };
+      updated[rowIndex] = recomputeBarcodeRowDerivedFields(rawUpdated, field);
+      return updated;
+    });
   };
 
-  // Focus a specific cell by row index and column key, selecting its text
   const focusCell = (rIdx: number, colKey: string) => {
- setActiveRowIndex(rIdx);
- setActiveCellKey(colKey);
- const refKey = `${rIdx}_${colKey}`;
- requestAnimationFrame(() => {
- const el = cellRefs.current[refKey];
- if (el) {
- el.focus();
- el.select();
- }
- });
+    setActiveRowIndex(rIdx);
+    setActiveCellKey(colKey);
+    const refKey = `${rIdx}_${colKey}`;
+    requestAnimationFrame(() => {
+      const el = cellRefs.current[refKey];
+      if (el) {
+        el.focus();
+        if (el instanceof HTMLInputElement) {
+          el.select();
+        }
+      }
+    });
   };
 
-  // Get Weight from RS232 scale for active row
   const handleGetWeight = () => {
     if (gridRows.length === 0) {
-      alert('Please select an Item first before reading weighing scale data.');
+      setValidationError('Please select an Item or Inward Lot first before reading scale weight.');
       return;
     }
-    const simulated = parseFloat((Math.random() * 8 + 3).toFixed(3));
+    const simulated = roundTo(Math.random() * 8 + 3, 3);
     handleCellChange(activeRowIndex, 'gross_wt', String(simulated));
-    alert(`⚖️ Digital Scale: Synchronized Gross Weight ${simulated}g to row #${activeRowIndex + 1} (${gridRows[activeRowIndex]?.tag})`);
+    setSavedNotice(
+      `⚖️ Digital Scale: Synchronized Gross Weight ${simulated}g to row #${activeRowIndex + 1} (${gridRows[activeRowIndex]?.tag})`
+    );
+    setTimeout(() => setSavedNotice(null), 2600);
   };
 
-  // Add a new row to grid with collision-free unique tag generation & automatic deduction from selected inward lot
   const handleAddRow = (focusFirstCell = true) => {
+    setValidationError(null);
+    if (
+      openingBalanceStats.hasActivePool &&
+      (openingBalanceStats.remainingQty <= 0 && openingBalanceStats.remainingWt <= 0.001)
+    ) {
+      setValidationError(
+        `Cannot exceed Opening Stock balance! Remaining Qty: ${openingBalanceStats.remainingQty}, Remaining Wt: ${openingBalanceStats.remainingWt.toFixed(3)}g.`
+      );
+      return;
+    }
+
     setGridRows((prev) => {
       const existingPool = new Set<string>(allExistingTags);
       prev.forEach((r) => {
@@ -485,145 +480,231 @@ export const BarcodeView: React.FC<BarcodeViewProps> = ({
         );
       const itemTitle = activeLot?.itemName || selectedItem || 'Ornament';
       const catTitle = activeLot?.category || 'Gold';
-      const [uniqueTag] = generateUniqueBarcodes(itemTitle, catTitle, 1, existingPool);
-      const unitGross = activeLot && activeLot.remainingQty > 0
-        ? Number((activeLot.remainingGrossWt / activeLot.remainingQty).toFixed(3))
+      const purityVal = catTitle === 'Non' ? 0 : activeLot?.purity ?? 91.6;
+      const [uniqueTag] = generateUniqueBarcodes(itemTitle, catTitle, 1, existingPool, {
+        purity: purityVal,
+        includePurityCode: true,
+        tenantId: effectiveTenantId,
+        persistSequence: false,
+      });
+      const unitGross =
+        activeLot && activeLot.remainingQty > 0
+          ? roundTo(activeLot.remainingGrossWt / activeLot.remainingQty, 3)
+          : 0;
+      const unitBb = activeLot
+        ? roundTo(activeLot.blackBeats / Math.max(1, activeLot.qty), 3)
         : 0;
-      const unitNet = activeLot && activeLot.remainingQty > 0
-        ? Number((activeLot.remainingNetWt / activeLot.remainingQty).toFixed(3))
+      const unitStone = activeLot
+        ? roundTo(activeLot.stoneWt / Math.max(1, activeLot.qty), 3)
         : 0;
-      const newRow: BarcodeGridRow & { source_lot_id?: string } = {
+      const unitNet =
+        activeLot && activeLot.remainingQty > 0
+          ? roundTo(activeLot.remainingNetWt / activeLot.remainingQty, 3)
+          : calculateStandardNetWeight({ grossWt: unitGross, blackBeats: unitBb, stoneWt: unitStone });
+
+      const newRow: BarcodeGridRow = recomputeBarcodeRowDerivedFields({
         id: `row-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
         tag: uniqueTag,
         item_name: itemTitle,
         qty: 1,
         gross_wt: unitGross,
         net_wt: unitNet,
-        purity: activeLot?.purity || 91.6,
-        black_b: activeLot ? Number((activeLot.blackBeats / Math.max(1, activeLot.qty)).toFixed(3)) : 0,
-        stone_wt: activeLot ? Number((activeLot.stoneWt / Math.max(1, activeLot.qty)).toFixed(3)) : 0,
+        purity: purityVal,
+        black_b: unitBb,
+        stone_wt: unitStone,
         diamond_wt: 0,
-        mkg_gm: catTitle === 'Silver' ? 65 : 450,
+        mkg_gm: catTitle === 'Silver' ? 65 : catTitle === 'Non' ? 0 : 450,
         making_pct: 0,
+        vat_pct: 3,
         size: 'Std',
-        hallmark_charges: 45,
+        hallmark_charges: catTitle === 'Non' ? 0 : 45,
         huid: activeLot?.huid || '',
-        manual_tag: `M-${String(prev.length + 1).padStart(2, '0')}`,
+        manual_tag: manualNo || `M-${String(prev.length + 1).padStart(2, '0')}`,
         image_url: activeLot?.imageUrl,
         source_lot_id: activeLot?.lotId,
         source_stock_id: activeLot?.stockId,
         source_invoice_no: activeLot?.voucherNo,
         supplier_name: activeLot?.supplierName,
         category: catTitle,
-      };
+        item_group: catTitle,
+        entry_date: transferDate,
+        barcode_weight: unitNet,
+        grs_wt1: unitGross,
+        is_printed: false,
+      });
+
       const newRows = [...prev, newRow];
       if (focusFirstCell) {
         const nextIdx = newRows.length - 1;
-        const visibleCols = columns.filter((c) => c.visible && c.key !== 'photo');
-        const firstColKey = visibleCols[0]?.key || 'tag';
-        setTimeout(() => {
-          focusCell(nextIdx, firstColKey);
-        }, 35);
+        const firstColKey = visibleColumns[0]?.key || 'tag';
+        setTimeout(() => focusCell(nextIdx, firstColKey), 35);
       }
       return newRows;
     });
   };
 
-  // Delete active or specified row
-  const handleDeleteRow = (index?: number) => {
-    const targetIdx = index !== undefined ? index : activeRowIndex;
-    if (gridRows.length <= 1) {
-      setGridRows([]);
-      return;
-    }
-    setGridRows((prev) => prev.filter((_, idx) => idx !== targetIdx));
+  // Requirement 4.1: Delete Row Prompts User to Rearrange Tags
+  const executeDeleteRow = (targetIdx: number, rearrangeSerials: boolean) => {
+    setDeleteConfirmModal(null);
+    setValidationError(null);
+    setGridRows((prev) => {
+      const remaining = prev.filter((_, idx) => idx !== targetIdx);
+      if (remaining.length === 0) return [];
+      if (!rearrangeSerials) return remaining;
+
+      // Rearrange tags strictly in serial order respecting item + purity
+      const vaultUsedTags = new Set<string>();
+      stockItems.forEach((s) => {
+        if (s.tag_no) vaultUsedTags.add(s.tag_no.toUpperCase());
+      });
+      const first = remaining[0];
+      const rearranged = buildRearrangedSerialTags(
+        first.item_name || selectedItem || 'Ornament',
+        first.category || 'Gold',
+        remaining.length,
+        vaultUsedTags,
+        {
+          purity: Number(first.purity) || 91.6,
+          includePurityCode: true,
+          tenantId: effectiveTenantId,
+        }
+      );
+      return remaining.map((row, idx) => ({
+        ...row,
+        tag: rearranged[idx] || row.tag,
+        manual_tag: row.manual_tag?.startsWith('M-')
+          ? `M-${String(idx + 1).padStart(2, '0')}`
+          : row.manual_tag,
+      }));
+    });
     if (activeRowIndex >= gridRows.length - 1) {
       setActiveRowIndex(Math.max(0, gridRows.length - 2));
     }
   };
 
-  // Clear all grid rows and item filter
+  const handleDeleteRow = (index?: number) => {
+    const targetIdx = index !== undefined ? index : activeRowIndex;
+    const row = gridRows[targetIdx];
+    if (!row) return;
+    if (gridRows.length <= 1) {
+      setGridRows([]);
+      return;
+    }
+    setDeleteConfirmModal({
+      isOpen: true,
+      rowIndex: targetIdx,
+      tagNo: row.tag || `Row #${targetIdx + 1}`,
+    });
+  };
+
   const handleClear = () => {
     setSelectedItem('');
     setSelectedLotId('');
     setGridRows([]);
     setSelectedPrintRowIds([]);
+    setValidationError(null);
     setActiveRowIndex(0);
   };
 
-  // Generate unique per-piece rows from an inwarded lot (using remaining un-queued qty & weight)
+  // Build ALL pieces from an inward / opening / loose lot (no 25-item cap!)
   const buildUniqueRowsFromInwardLot = (
-    lot: InwardStockLot & { remainingQty?: number; remainingGrossWt?: number; remainingNetWt?: number },
+    lot: InwardStockLot & {
+      remainingQty?: number;
+      remainingGrossWt?: number;
+      remainingNetWt?: number;
+    },
     existingPool: Set<string>,
     maxPiecesToQueue?: number
-  ): (BarcodeGridRow & { source_lot_id?: string })[] => {
+  ): BarcodeGridRow[] => {
     const availQty = Math.max(0, lot.remainingQty ?? lot.qty ?? 1);
     const availGross = lot.remainingGrossWt ?? lot.grossWt ?? 0;
     const availNet = lot.remainingNetWt ?? lot.netWt ?? 0;
     if (availQty <= 0 && availNet <= 0) return [];
-    const targetCount = maxPiecesToQueue ? Math.min(availQty || 1, maxPiecesToQueue) : availQty || 1;
-    const pieceCount = Math.max(1, Math.min(25, Math.round(targetCount)));
-    const uniqueTags = generateUniqueBarcodes(lot.itemName, lot.category, pieceCount, existingPool);
+    const targetCount = maxPiecesToQueue
+      ? Math.min(availQty || 1, maxPiecesToQueue)
+      : availQty || 1;
+    const pieceCount = Math.max(1, Math.round(targetCount));
+    const uniqueTags = generateUniqueBarcodes(lot.itemName, lot.category, pieceCount, existingPool, {
+      purity: lot.purity,
+      includePurityCode: true,
+      tenantId: effectiveTenantId,
+      persistSequence: false,
+    });
     uniqueTags.forEach((t) => existingPool.add(t.toUpperCase()));
     const unitQtyDenominator = Math.max(1, availQty || 1);
-    const perGross = parseFloat((availGross / unitQtyDenominator).toFixed(3));
-    const perBlackB = parseFloat((lot.blackBeats / Math.max(1, lot.qty || 1)).toFixed(3));
-    const perStone = parseFloat((lot.stoneWt / Math.max(1, lot.qty || 1)).toFixed(3));
-    const perNet = parseFloat(Math.max(0, availNet / unitQtyDenominator).toFixed(3));
+    const perGross = roundTo(availGross / unitQtyDenominator, 3);
+    const perBlackB = roundTo(lot.blackBeats / Math.max(1, lot.qty || 1), 3);
+    const perStone = roundTo(lot.stoneWt / Math.max(1, lot.qty || 1), 3);
+    const perNet = roundTo(Math.max(0, availNet / unitQtyDenominator), 3);
 
-    return uniqueTags.map((tagNo, i) => ({
-      id: `inw-row-${lot.lotId}-${i}-${Date.now()}`,
-      tag: tagNo,
-      item_name: lot.itemName,
-      qty: 1,
-      gross_wt: perGross,
-      net_wt: perNet,
-      purity: lot.purity || 91.6,
-      black_b: perBlackB,
-      stone_wt: perStone,
-      diamond_wt: 0,
-      mkg_gm: lot.category === 'Silver' ? 65 : 450,
-      making_pct: 0,
-      size: 'Std',
-      hallmark_charges: 45,
-      huid: lot.huid || `HM${Math.floor(1000 + Math.random() * 8999)}`,
-      manual_tag: `${lot.voucherNo}-${i + 1}`,
-      image_url: lot.imageUrl,
-      source_lot_id: lot.lotId,
-      source_stock_id: lot.stockId,
-      source_invoice_no: lot.voucherNo,
-      supplier_name: lot.supplierName,
-      category: lot.category,
-      wastage_pct: lot.wastagePct,
-    }));
+    return uniqueTags.map((tagNo, i) =>
+      recomputeBarcodeRowDerivedFields({
+        id: `inw-row-${lot.lotId}-${i}-${Date.now()}`,
+        tag: tagNo,
+        item_name: lot.itemName,
+        qty: 1,
+        gross_wt: perGross,
+        net_wt: perNet,
+        purity: lot.category === 'Non' ? 0 : lot.purity || 91.6,
+        black_b: perBlackB,
+        stone_wt: perStone,
+        diamond_wt: 0,
+        mkg_gm: lot.category === 'Silver' ? 65 : lot.category === 'Non' ? 0 : 450,
+        making_pct: 0,
+        vat_pct: 3,
+        size: 'Std',
+        hallmark_charges: lot.category === 'Non' ? 0 : 45,
+        huid: lot.huid || `HM${Math.floor(1000 + Math.random() * 8999)}`,
+        manual_tag: manualNo || `${lot.voucherNo}-${i + 1}`,
+        image_url: lot.imageUrl,
+        source_lot_id: lot.lotId,
+        source_stock_id: lot.stockId,
+        source_invoice_no: lot.voucherNo,
+        supplier_name: lot.supplierName,
+        category: lot.category,
+        item_group: lot.category,
+        wastage_pct: lot.wastagePct,
+        entry_date: lot.inwardDate || transferDate,
+        barcode_weight: perNet,
+        grs_wt1: perGross,
+        is_printed: false,
+      })
+    );
   };
 
   const handleLoadInwardLot = (
-    lot: InwardStockLot & { remainingQty?: number; remainingGrossWt?: number; remainingNetWt?: number },
+    lot: InwardStockLot & {
+      remainingQty?: number;
+      remainingGrossWt?: number;
+      remainingNetWt?: number;
+    },
     piecesToAdd?: number
   ) => {
+    setValidationError(null);
     const pool = new Set<string>(allExistingTags);
     const newRows = buildUniqueRowsFromInwardLot(lot, pool, piecesToAdd);
     if (newRows.length === 0) {
-      setSavedNotice(`All items & weight from ${lot.itemName} are already in the barcode queue.`);
-      setTimeout(() => setSavedNotice(null), 2400);
+      setValidationError(`No remaining balance left in ${lot.itemName} to tag.`);
       return;
     }
     setSelectedLotId(lot.lotId);
     setSelectedItem(lot.itemName);
     if (piecesToAdd && gridRows.length > 0) {
       setGridRows((prev) => [...prev, ...newRows]);
-      setSelectedPrintRowIds((prev) => [...prev, ...newRows.map((r) => r.id)]);
     } else {
       setGridRows(newRows);
-      setSelectedPrintRowIds(newRows.map((r) => r.id));
     }
     setActiveRowIndex(0);
-    setSavedNotice(`Added ${newRows.length} item(s) to barcode queue (${newRows.reduce((s, r) => s + (Number(r.net_wt) || 0), 0).toFixed(3)}g Net deducted from inward lot)`);
-    setTimeout(() => setSavedNotice(null), 2800);
+    setSavedNotice(
+      `Queued ${newRows.length} serial barcode(s) • ${newRows
+        .reduce((s, r) => addWeightSafe(s, Number(r.net_wt) || 0), 0)
+        .toFixed(3)}g Net`
+    );
+    setTimeout(() => setSavedNotice(null), 2600);
   };
 
   const handleLoadVoucherGroup = (voucherNo: string) => {
+    setValidationError(null);
     const groupLots = inwardLotsWithRemaining.filter(
       (l) => l.voucherNo === voucherNo && !l.isBarcoded && l.remainingQty > 0
     );
@@ -633,21 +714,22 @@ export const BarcodeView: React.FC<BarcodeViewProps> = ({
     groupLots.forEach((lot) => {
       allGenerated.push(...buildUniqueRowsFromInwardLot(lot, pool));
     });
-    const totalW = allGenerated.reduce((s, r) => s + (Number(r.net_wt) || 0), 0).toFixed(3);
+    const totalW = allGenerated.reduce((s, r) => addWeightSafe(s, Number(r.net_wt) || 0), 0);
     setSelectedLotId(groupLots[0].lotId);
-    setSelectedItem(`${voucherNo} (${groupLots.length} items • ${totalW}g Net)`);
+    setSelectedItem(`${voucherNo} (${groupLots.length} items • ${totalW.toFixed(3)}g Net)`);
     setGridRows(allGenerated);
-    setSelectedPrintRowIds(allGenerated.map((r) => r.id));
     setActiveRowIndex(0);
-    setSavedNotice(`Loaded multi-item stock ${voucherNo}: ${allGenerated.length} barcode(s), Total Net ${totalW}g`);
-    setTimeout(() => setSavedNotice(null), 2800);
+    setSavedNotice(`Loaded ${allGenerated.length} barcode(s), Total Net ${totalW.toFixed(3)}g`);
+    setTimeout(() => setSavedNotice(null), 2600);
   };
 
   const handleGenerateAllPendingInward = () => {
-    const pending = inwardLotsWithRemaining.filter((l) => !l.isBarcoded && l.remainingQty > 0);
+    setValidationError(null);
+    const pending = inwardLotsWithRemaining.filter(
+      (l) => !l.isBarcoded && (l.remainingQty > 0 || l.remainingNetWt > 0.001)
+    );
     if (pending.length === 0) {
-      setSavedNotice('All inward lots already have barcodes queued/generated.');
-      setTimeout(() => setSavedNotice(null), 2400);
+      setValidationError('All pending inward / opening / loose lots are already queued or tagged.');
       return;
     }
     const pool = new Set<string>(allExistingTags);
@@ -656,12 +738,13 @@ export const BarcodeView: React.FC<BarcodeViewProps> = ({
       allGenerated.push(...buildUniqueRowsFromInwardLot(lot, pool));
     });
     setSelectedLotId(pending[0]?.lotId || '');
-    setSelectedItem(pending.length === 1 ? pending[0].itemName : `All Inward Stock (${pending.length} lots)`);
+    setSelectedItem(
+      pending.length === 1 ? pending[0].itemName : `All Inward Stock (${pending.length} lots)`
+    );
     setGridRows((prev) => [...prev, ...allGenerated]);
-    setSelectedPrintRowIds((prev) => [...prev, ...allGenerated.map((r) => r.id)]);
     setActiveRowIndex(0);
-    setSavedNotice(`Generated ${allGenerated.length} unique barcodes across ${pending.length} inward lot(s)`);
-    setTimeout(() => setSavedNotice(null), 2800);
+    setSavedNotice(`Generated ${allGenerated.length} serial barcodes across ${pending.length} lot(s)`);
+    setTimeout(() => setSavedNotice(null), 2600);
   };
 
   const handleAssignUniqueBarcodesToGrid = () => {
@@ -671,50 +754,139 @@ export const BarcodeView: React.FC<BarcodeViewProps> = ({
     });
     setGridRows((prev) =>
       prev.map((row) => {
-        const [uniqueTag] = generateUniqueBarcodes(row.item_name || selectedItem || 'Ornament', row.category || 'Gold', 1, pool);
+        const [uniqueTag] = generateUniqueBarcodes(
+          row.item_name || selectedItem || 'Ornament',
+          row.category || 'Gold',
+          1,
+          pool,
+          { purity: Number(row.purity) || 91.6, includePurityCode: true, tenantId: effectiveTenantId }
+        );
         pool.add(uniqueTag.toUpperCase());
         return { ...row, tag: uniqueTag };
       })
     );
-    setSavedNotice('Assigned collision-free unique barcodes to all grid rows');
+    setSavedNotice('Assigned collision-free serial barcodes to all grid rows');
     setTimeout(() => setSavedNotice(null), 2400);
   };
 
-  // Save tags into Stock Vault Inventory
+  // Export Transfer / Barcode Grid CSV ("Download" Action)
+  const handleDownloadCsv = () => {
+    if (gridRows.length === 0) {
+      handleGenerateAllPendingInward();
+      return;
+    }
+    const headers = ['NO', ...visibleColumns.filter((c) => c.key !== 'photo').map((c) => c.label)];
+    const csvRows = [
+      headers.join(','),
+      ...gridRows.map((row, idx) =>
+        [
+          idx + 1,
+          ...visibleColumns
+            .filter((c) => c.key !== 'photo')
+            .map((c) => `"${String((row as any)[c.key] ?? '').replace(/"/g, '""')}"`),
+        ].join(',')
+      ),
+    ];
+    const blob = new Blob([csvRows.join('\n')], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `Swarna-Barcode-${billNo || todayIso}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+    setSavedNotice('Downloaded Barcode / Transfer CSV.');
+    setTimeout(() => setSavedNotice(null), 2400);
+  };
+
+  // Record Stock Movement Audit Entry
+  const recordStockMovement = (mv: Omit<StockMovementRecord, 'id' | 'tenant_id' | 'created_at'>) => {
+    const entry: StockMovementRecord = {
+      id: `mv-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      tenant_id: effectiveTenantId,
+      created_at: new Date().toISOString(),
+      ...mv,
+    };
+    const prevMvs = localDb.getTable<StockMovementRecord[]>('erp_stock_movements', [], effectiveTenantId);
+    localDb.saveTable('erp_stock_movements', [entry, ...prevMvs], effectiveTenantId);
+    cloudService.saveStockMovement(entry, effectiveTenantId);
+  };
+
+  // Save tags into Vault Stock + Transactional Deduction from Source Opening/Loose Stock
   const handleSaveAll = () => {
+    setValidationError(null);
     const validRows = gridRows.filter(
       (r) => (Number(r.gross_wt) || 0) > 0 || (Number(r.net_wt) || 0) > 0 || r.tag
     );
     if (validRows.length === 0) {
-      alert('Please select an inward lot or item and enter weights before saving.');
+      setValidationError('Please select an inward/opening lot or enter weights before saving.');
       return;
     }
-    const barcodedStockItems: StockItem[] = validRows.map((r, idx) => {
-      const gWt = parseFloat(String(r.gross_wt)) || 0;
-      const nWt = parseFloat(String(r.net_wt)) || gWt;
-      const pur = parseFloat(String(r.purity)) || 91.6;
-      const fWt = parseFloat(((nWt * pur) / 100).toFixed(3));
-      const q = Math.max(1, parseInt(String(r.qty), 10) || 1);
-      const baseName = r.item_name || selectedItem || 'Ornament';
+
+    // Hard Opening Stock / Loose Stock cap enforcement
+    if (openingBalanceStats.hasActivePool) {
+      if (openingBalanceStats.exceedsQty) {
+        setValidationError(
+          `Blocked: Queued Quantity (${openingBalanceStats.queuedQty}) exceeds Available Opening Stock Quantity (${openingBalanceStats.availableQty}).`
+        );
+        return;
+      }
+      if (openingBalanceStats.exceedsWt) {
+        setValidationError(
+          `Blocked: Queued Net Weight (${openingBalanceStats.queuedWt.toFixed(3)}g) exceeds Available Opening Stock Weight (${openingBalanceStats.availableWt.toFixed(3)}g).`
+        );
+        return;
+      }
+    }
+
+    // Duplicate tag guard against vault & current batch
+    const seenBatchTags = new Set<string>();
+    const vaultTagSet = new Set(
+      stockItems.filter((s) => s.tag_no).map((s) => s.tag_no!.toUpperCase())
+    );
+    for (const r of validRows) {
+      const cleanTag = (r.tag || '').trim().toUpperCase();
+      if (!cleanTag) {
+        setValidationError('Every row must have a unique Tag / Barcode before saving.');
+        return;
+      }
+      if (seenBatchTags.has(cleanTag) || vaultTagSet.has(cleanTag)) {
+        setValidationError(`Duplicate Barcode Tag detected (${r.tag}). Click "Unique Barcodes" to regenerate serial tags.`);
+        return;
+      }
+      seenBatchTags.add(cleanTag);
+    }
+
+    // Advance persisted monotonic sequence counters
+    const firstValid = validRows[0];
+    generateUniqueBarcodes(
+      firstValid.item_name || selectedItem || 'Ornament',
+      firstValid.category || 'Gold',
+      validRows.length,
+      vaultTagSet,
+      {
+        purity: Number(firstValid.purity) || 91.6,
+        includePurityCode: true,
+        tenantId: effectiveTenantId,
+        persistSequence: true,
+      }
+    );
+
+    const barcodedStockItems: StockItem[] = validRows.map((r) => {
+      const fallbackRate =
+        (r.category || '').toLowerCase() === 'silver'
+          ? silverRate
+          : (r.category || '').toLowerCase() === 'non'
+            ? 0
+            : goldRate;
+      const stk = buildStockItemFromBarcodeRow(r, {
+        selectedItem,
+        goldRate,
+        defaultRatePerGm: fallbackRate,
+      });
       return {
-        id: `stk-bc-${r.id}-${idx}`,
-        item_name: baseName.includes(r.tag) ? baseName : `${baseName} (${r.tag})`,
-        qty: q,
-        gross_wt: gWt,
-        net_wt: nWt,
-        fine_wt: fWt,
-        purity: pur,
-        category: (r.category as string) || 'Gold',
-        tag_no: r.tag,
-        huid: r.huid,
-        is_urd: false,
-        is_loose: false,
-        rate_per_gm: goldRate || 7250,
-        total_value: Math.round(nWt * (goldRate || 7250)),
-        image_url: r.image_url,
-        source_invoice_no: r.source_invoice_no,
-        supplier_name: r.supplier_name,
-        inward_date: new Date().toISOString().slice(0, 10),
+        ...stk,
+        source_invoice_no:
+          activeTab === 'transfer_loose' ? billNo || stk.source_invoice_no : stk.source_invoice_no,
       };
     });
 
@@ -731,16 +903,20 @@ export const BarcodeView: React.FC<BarcodeViewProps> = ({
         netDeducted: 0,
       };
       cur.qtyDeducted += Math.max(1, parseInt(String(r.qty), 10) || 1);
-      cur.grossDeducted = Number((cur.grossDeducted + (parseFloat(String(r.gross_wt)) || 0)).toFixed(3));
-      cur.netDeducted = Number((cur.netDeducted + (parseFloat(String(r.net_wt)) || 0)).toFixed(3));
+      cur.grossDeducted = addWeightSafe(cur.grossDeducted, parseFloat(String(r.gross_wt)) || 0);
+      cur.netDeducted = addWeightSafe(cur.netDeducted, parseFloat(String(r.net_wt)) || 0);
       deductionMap.set(r.source_stock_id, cur);
     });
+
     const looseDeductions = Array.from(deductionMap.values());
     const replacedLooseIds = looseDeductions
       .filter((d) => {
         const src = stockItems.find((s) => s.id === d.stockId);
         if (!src) return true;
-        return (src.qty || 0) - d.qtyDeducted <= 0 && (src.net_wt || 0) - d.netDeducted <= 0.001;
+        return (
+          (src.qty || 0) - d.qtyDeducted <= 0 &&
+          subtractWeightSafe(src.net_wt || 0, d.netDeducted) <= 0.001
+        );
       })
       .map((d) => d.stockId);
 
@@ -750,92 +926,211 @@ export const BarcodeView: React.FC<BarcodeViewProps> = ({
       barcodedStockItems.forEach((stk) => onSaveStockItem(stk));
     }
 
+    barcodedStockItems.forEach((stk) => {
+      recordStockMovement({
+        movement_type: activeTab === 'transfer_loose' ? 'transfer_loose_to_barcode' : 'barcode_created',
+        voucher_no: activeTab === 'transfer_loose' ? billNo : stk.source_invoice_no || 'BATCH-TAG',
+        manual_no: manualNo || undefined,
+        item_name: stk.item_name,
+        before_qty: stk.qty,
+        after_qty: stk.qty,
+        delta_qty: stk.qty,
+        before_net_wt: 0,
+        after_net_wt: stk.net_wt,
+        delta_net_wt: stk.net_wt,
+        tags_affected: stk.tag_no ? [stk.tag_no] : [],
+        notes: `${activeTab === 'transfer_loose' ? 'Loose-to-Barcode Transfer' : 'Multiple Barcode Opening'} • ${stk.tag_no}`,
+      });
+    });
+
     setGridRows([]);
     setSelectedPrintRowIds([]);
     setSelectedLotId('');
-    setSavedNotice(`Saved ${barcodedStockItems.length} unique barcode(s) to Vault Stock & updated remaining inward stock`);
+    setSavedNotice(
+      `Saved ${barcodedStockItems.length} serial barcode(s) to Vault Stock & updated stock balance`
+    );
     setTimeout(() => setSavedNotice(null), 3000);
   };
 
-  // Summary Totals (Safely parsed as Numbers to prevent string concatenation)
+  // Reverse Stock Transfer: Barcode -> Loose Stock
+  const handleUntagBarcodeToLoose = (taggedItem: StockItem) => {
+    const looseReplacement: StockItem = {
+      ...taggedItem,
+      id: `stk-loose-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+      item_name: taggedItem.item_name.replace(/\s*\([A-Z0-9-]+\)\s*$/i, '').trim(),
+      tag_no: undefined,
+      is_loose: true,
+      is_printed: false,
+      source_invoice_no: taggedItem.source_invoice_no || `REV-${billNo}`,
+    };
+
+    if (onSaveBarcodeBatch) {
+      onSaveBarcodeBatch([looseReplacement], [taggedItem.id], []);
+    } else {
+      onSaveStockItem?.(looseReplacement);
+    }
+
+    recordStockMovement({
+      movement_type: 'transfer_barcode_to_loose',
+      voucher_no: `REV-${billNo}`,
+      source_stock_id: taggedItem.id,
+      item_name: taggedItem.item_name,
+      before_qty: taggedItem.qty || 1,
+      after_qty: 0,
+      delta_qty: -(taggedItem.qty || 1),
+      before_net_wt: taggedItem.net_wt || 0,
+      after_net_wt: 0,
+      delta_net_wt: -(taggedItem.net_wt || 0),
+      tags_affected: taggedItem.tag_no ? [taggedItem.tag_no] : [],
+      notes: `Reversed tagged barcode ${taggedItem.tag_no} back to Loose Vault Stock`,
+    });
+
+    setSavedNotice(
+      `Transferred ${taggedItem.tag_no} (${taggedItem.net_wt.toFixed(3)}g) back to Loose Stock.`
+    );
+    setTimeout(() => setSavedNotice(null), 2800);
+  };
+
+  // Mark printed tags in StockItems + gridRows after Thermal Print succeeds
+  const handleMarkTagsPrinted = (printedTagNos: string[]) => {
+    const tagSet = new Set(printedTagNos.map((t) => (t || '').toUpperCase()));
+    const nowIso = new Date().toISOString();
+
+    setGridRows((prev) =>
+      prev.map((r) =>
+        tagSet.has((r.tag || '').toUpperCase())
+          ? {
+              ...r,
+              is_printed: true,
+              printed_at: nowIso,
+              print_count: (r.print_count || 0) + 1,
+            }
+          : r
+      )
+    );
+
+    stockItems.forEach((s) => {
+      if (s.tag_no && tagSet.has(s.tag_no.toUpperCase())) {
+        const updated: StockItem = {
+          ...s,
+          is_printed: true,
+          printed_at: nowIso,
+          print_count: (s.print_count || 0) + 1,
+        };
+        onUpdateStockItem?.(updated);
+      }
+    });
+
+    setSavedNotice(`Marked ${printedTagNos.length} barcode(s) as Printed.`);
+    setTimeout(() => setSavedNotice(null), 2400);
+  };
+
+  // Summary Totals (Safely computed via precision weight helpers)
   const totals = useMemo(() => {
- let gross = 0;
- let net = 0;
- let fine = 0;
- let qty = 0;
+    let gross = 0;
+    let net = 0;
+    let fine = 0;
+    let attachWt = 0;
+    let qty = 0;
 
- gridRows.forEach((r) => {
- const g = parseFloat(String(r.gross_wt)) || 0;
- const n = parseFloat(String(r.net_wt)) || 0;
- const p = parseFloat(String(r.purity)) || 91.6;
- const q = parseInt(String(r.qty), 10) || 0;
+    gridRows.forEach((r) => {
+      const g = parseFloat(String(r.gross_wt)) || 0;
+      const n = parseFloat(String(r.net_wt)) || 0;
+      const p = parseFloat(String(r.purity)) || 0;
+      const bb = parseFloat(String(r.black_b)) || 0;
+      const st = parseFloat(String(r.stone_wt)) || 0;
+      const bg = parseFloat(String(r.bag_wt)) || 0;
+      const q = parseInt(String(r.qty), 10) || 0;
 
- gross += g;
- net += n;
- fine += (n * p) / 100;
- qty += q;
- });
+      gross = addWeightSafe(gross, g);
+      net = addWeightSafe(net, n);
+      attachWt = addWeightSafe(attachWt, roundTo(bb + st + bg, 3));
+      fine = addWeightSafe(fine, (n * p) / 100);
+      qty += q;
+    });
 
- return {
- gross: Number(gross.toFixed(3)),
- net: Number(net.toFixed(3)),
- attachWt: 0.000,
- fine: Number(fine.toFixed(3)),
- qty,
- };
+    return { gross, net, attachWt, fine, qty };
   }, [gridRows]);
 
-  // Column management: Toggle Visibility
+  // Column management actions
   const toggleColumnVisibility = (key: string) => {
- setColumns((prev) =>
- prev.map((c) => (c.key === key ? { ...c, visible: !c.visible } : c))
- );
+    setColumns((prev) => {
+      const next = prev.map((c) => (c.key === key ? { ...c, visible: !c.visible } : c));
+      persistColumns(next);
+      return next;
+    });
   };
 
-  // Column management: Move Up / Down by index
+  const updateColumnDisplayName = (key: string, nextLabel: string) => {
+    setColumns((prev) =>
+      prev.map((c) => (c.key === key ? { ...c, label: nextLabel } : c))
+    );
+  };
+
   const moveColumn = (index: number, direction: 'up' | 'down') => {
- const newIdx = direction === 'up' ? index - 1 : index + 1;
- if (newIdx < 0 || newIdx >= columns.length) return;
- setColumns((prev) => {
- const updated = [...prev];
- const temp = updated[index];
- updated[index] = updated[newIdx];
- updated[newIdx] = temp;
- return updated;
- });
+    const newIdx = direction === 'up' ? index - 1 : index + 1;
+    if (newIdx < 0 || newIdx >= columns.length) return;
+    setColumns((prev) => {
+      const updated = [...prev];
+      const temp = updated[index];
+      updated[index] = updated[newIdx];
+      updated[newIdx] = temp;
+      persistColumns(updated);
+      return updated;
+    });
   };
 
-  // Column management: Reorder via Drag-and-Drop in Table Header
   const handleReorderHeaderColumns = (sourceKey: string, targetKey: string) => {
- if (sourceKey === targetKey) return;
- setColumns((prev) => {
- const sourceIdx = prev.findIndex((c) => c.key === sourceKey);
- const targetIdx = prev.findIndex((c) => c.key === targetKey);
- if (sourceIdx === -1 || targetIdx === -1) return prev;
- const next = [...prev];
- const [moved] = next.splice(sourceIdx, 1);
- next.splice(targetIdx, 0, moved);
- return next;
- });
+    if (sourceKey === targetKey) return;
+    setColumns((prev) => {
+      const sourceIdx = prev.findIndex((c) => c.key === sourceKey);
+      const targetIdx = prev.findIndex((c) => c.key === targetKey);
+      if (sourceIdx === -1 || targetIdx === -1) return prev;
+      const next = [...prev];
+      const [moved] = next.splice(sourceIdx, 1);
+      next.splice(targetIdx, 0, moved);
+      persistColumns(next);
+      return next;
+    });
   };
 
-  // Column management: Reorder via Drag-and-Drop in Modal
   const handleReorderModalColumns = (fromIdx: number, toIdx: number) => {
- if (fromIdx === toIdx) return;
- setColumns((prev) => {
- const next = [...prev];
- const [moved] = next.splice(fromIdx, 1);
- next.splice(toIdx, 0, moved);
- return next;
- });
+    if (fromIdx === toIdx) return;
+    setColumns((prev) => {
+      const next = [...prev];
+      const [moved] = next.splice(fromIdx, 1);
+      next.splice(toIdx, 0, moved);
+      persistColumns(next);
+      return next;
+    });
   };
 
   const resetColumns = () => {
- setColumns(DEFAULT_COLUMNS);
- localStorage.removeItem('SWARNA_BARCODE_COLUMNS');
+    setColumns(DEFAULT_BARCODE_GRID_COLUMNS);
+    persistColumns(DEFAULT_BARCODE_GRID_COLUMNS);
   };
 
-  const visibleColumns = useMemo(() => columns.filter((c) => c.visible), [columns]);
+  // Vault barcoded items filtered by Printed / Non-Printed status
+  const vaultTaggedItems = useMemo(() => {
+    const tagged = stockItems.filter(
+      (s) => !s.is_urd && !s.is_loose && Boolean(s.tag_no) && (s.qty || 0) > 0
+    );
+    if (printStatusFilter === 'printed') return tagged.filter((s) => Boolean(s.is_printed));
+    if (printStatusFilter === 'non_printed') return tagged.filter((s) => !s.is_printed);
+    return tagged;
+  }, [stockItems, printStatusFilter]);
+
+  const printStatusCounts = useMemo(() => {
+    const tagged = stockItems.filter(
+      (s) => !s.is_urd && !s.is_loose && Boolean(s.tag_no) && (s.qty || 0) > 0
+    );
+    const printed = tagged.filter((s) => Boolean(s.is_printed)).length;
+    return {
+      total: tagged.length,
+      printed,
+      nonPrinted: tagged.length - printed,
+    };
+  }, [stockItems]);
 
   const thermalTags = useMemo<ThermalTagRecord[]>(() => {
     const rowTags: ThermalTagRecord[] = gridRows.map((r) => ({
@@ -843,7 +1138,7 @@ export const BarcodeView: React.FC<BarcodeViewProps> = ({
       tagNo: r.tag || 'TAG-NEW',
       itemName: r.item_name || selectedItem || 'Ornament',
       itemType: r.category || 'Gold',
-      purity: r.purity || 91.6,
+      purity: r.purity ?? 91.6,
       grossWt: parseFloat(String(r.gross_wt)) || 0,
       netWt: parseFloat(String(r.net_wt)) || 0,
       stoneWt: parseFloat(String(r.stone_wt)) || 0,
@@ -852,9 +1147,9 @@ export const BarcodeView: React.FC<BarcodeViewProps> = ({
       imageUrl: r.image_url,
     }));
 
-    const existingTagged: ThermalTagRecord[] = stockItems
-      .filter((s) => !s.is_urd && !s.is_loose && Boolean(s.tag_no) && (s.qty || 0) > 0 && (s.net_wt || 0) > 0 && !rowTags.some((r) => r.tagNo === s.tag_no))
-      .slice(0, 20)
+    const existingTagged: ThermalTagRecord[] = vaultTaggedItems
+      .filter((s) => !rowTags.some((r) => r.tagNo === s.tag_no))
+      .slice(0, 40)
       .map((s) => ({
         id: `stock-${s.id}`,
         tagNo: s.tag_no!,
@@ -868,14 +1163,14 @@ export const BarcodeView: React.FC<BarcodeViewProps> = ({
       }));
 
     return [...rowTags, ...existingTagged];
-  }, [gridRows, selectedItem, stockItems]);
+  }, [gridRows, selectedItem, vaultTaggedItems]);
 
-  // Autocomplete shows ONLY actually added/inwarded stock & tagged vault stock (ZERO non-added preset templates)
+  // Autocomplete shows ONLY added inward/opening/loose & vault stock (plus Item Name clean selection)
   const itemAutocompleteOptions = useMemo<AutocompleteOption<any>[]>(() => {
     const voucherGroupOpts: AutocompleteOption<any>[] = multiItemVoucherGroups.map((vg) => ({
       id: `vg-${vg.voucherNo}`,
-      label: `${vg.voucherNo} (${vg.itemCount} items — ${vg.supplierName})`,
-      sublabel: `Multi-Item Inward • ${vg.totalQty} pcs • Gross ${vg.totalGrossWt.toFixed(3)}g • Net ${vg.totalNetWt.toFixed(3)}g`,
+      label: `${vg.voucherNo}`,
+      sublabel: `Multi-Item (${vg.itemCount} items • ${vg.supplierName}) • ${vg.totalQty} pcs • Net ${vg.totalNetWt.toFixed(3)}g`,
       badge: 'Multi-Item Lot',
       meta: `${vg.totalNetWt.toFixed(3)}g`,
       searchText: `${vg.voucherNo} ${vg.supplierName} ${vg.lots.map((l) => l.itemName).join(' ')}`,
@@ -887,10 +1182,10 @@ export const BarcodeView: React.FC<BarcodeViewProps> = ({
       .map((lot) => ({
         id: lot.lotId,
         label: lot.itemName,
-        sublabel: `${lot.voucherNo} • ${lot.supplierName} • Rem ${lot.remainingQty} pc(s) • Gr ${lot.remainingGrossWt}g / Net ${lot.remainingNetWt}g`,
-        badge: 'Added Inward',
+        sublabel: `${lot.sourceType} • ${lot.voucherNo} • ${lot.purity}% • Rem ${lot.remainingQty} pc(s) • Net ${lot.remainingNetWt}g`,
+        badge: lot.sourceType === 'Opening Stock' ? 'Opening Pool' : lot.sourceType === 'URD' ? 'URD Loose' : 'Added Inward',
         meta: `${lot.remainingGrossWt}g`,
-        searchText: `${lot.itemName} ${lot.voucherNo} ${lot.supplierName} ${lot.category} ${lot.huid}`,
+        searchText: `${lot.itemName} ${lot.voucherNo} ${lot.supplierName} ${lot.category} ${lot.huid} ${lot.purity}K`,
         data: lot,
       }));
 
@@ -898,8 +1193,8 @@ export const BarcodeView: React.FC<BarcodeViewProps> = ({
       .filter((s) => !s.is_urd && Boolean(s.tag_no) && (s.qty || 0) > 0 && (s.net_wt || 0) > 0)
       .map((s) => ({
         id: `stkopt-${s.id}`,
-        label: s.item_name,
-        sublabel: `Tag: ${s.tag_no} • ${s.qty} pc(s) • HUID: ${s.huid || 'N/A'}`,
+        label: s.item_name.replace(/\s*\([A-Z0-9-]+\)\s*$/i, '').trim(),
+        sublabel: `Tag: ${s.tag_no} • ${s.purity}% • ${s.qty} pc(s) • ${s.is_printed ? 'Printed' : 'Non-Printed'}`,
         badge: 'Vault Stock',
         meta: `${s.net_wt}g`,
         searchText: `${s.item_name} ${s.tag_no || ''} ${s.huid || ''} ${s.category}`,
@@ -914,145 +1209,155 @@ export const BarcodeView: React.FC<BarcodeViewProps> = ({
       handleLoadVoucherGroup(opt.data.voucherNo);
       return;
     }
-    if (opt.badge?.startsWith('Added Inward')) {
+    if (opt.badge !== 'Vault Stock') {
       handleLoadInwardLot(opt.data);
       return;
     }
-    if (opt.badge === 'Vault Stock') {
-      const stk = opt.data as StockItem;
-      setSelectedItem(stk.item_name);
-      setSelectedLotId('');
-      const row: BarcodeGridRow = {
-        id: `row-stk-${stk.id}`,
-        tag: stk.tag_no || '',
-        item_name: stk.item_name,
-        qty: stk.qty || 1,
-        gross_wt: stk.gross_wt,
-        net_wt: stk.net_wt,
-        purity: stk.purity,
-        black_b: 0,
-        stone_wt: Math.max(0, Number((stk.gross_wt - stk.net_wt).toFixed(3))),
-        diamond_wt: 0,
-        mkg_gm: 450,
-        making_pct: 0,
-        size: 'Std',
-        hallmark_charges: 45,
-        huid: stk.huid || '',
-        manual_tag: stk.source_invoice_no || '',
-        image_url: stk.image_url,
-        category: stk.category,
-        source_invoice_no: stk.source_invoice_no,
-        supplier_name: stk.supplier_name,
-      };
-      setGridRows([row]);
-      setSelectedPrintRowIds([row.id]);
-      setActiveRowIndex(0);
-    }
+    const stk = opt.data as StockItem;
+    setSelectedItem(stk.item_name.replace(/\s*\([A-Z0-9-]+\)\s*$/i, '').trim());
+    setSelectedLotId('');
+    const row: BarcodeGridRow = recomputeBarcodeRowDerivedFields({
+      id: `row-stk-${stk.id}`,
+      tag: stk.tag_no || '',
+      item_name: stk.item_name.replace(/\s*\([A-Z0-9-]+\)\s*$/i, '').trim(),
+      qty: stk.qty || 1,
+      gross_wt: stk.gross_wt,
+      net_wt: stk.net_wt,
+      purity: stk.purity,
+      black_b: stk.black_b || 0,
+      stone_wt: stk.stone_wt || Math.max(0, subtractWeightSafe(stk.gross_wt, stk.net_wt)),
+      diamond_wt: stk.diamond_wt || 0,
+      mkg_gm: stk.making_per_gm || 450,
+      making_pct: stk.making_pct || 0,
+      vat_pct: 3,
+      size: stk.size || 'Std',
+      hallmark_charges: stk.hallmark_charges || 45,
+      huid: stk.huid || '',
+      manual_tag: stk.manual_tag || stk.source_invoice_no || '',
+      image_url: stk.image_url,
+      category: stk.category,
+      source_invoice_no: stk.source_invoice_no,
+      supplier_name: stk.supplier_name,
+      is_printed: stk.is_printed,
+    });
+    setGridRows([row]);
+    setActiveRowIndex(0);
   };
 
-  // Autofocus the first cell only when grid rows exist
+  // Autofocus first cell when rows initialize
   useEffect(() => {
     if (gridRows.length === 0) return;
     const firstCol = visibleColumns[0]?.key || 'tag';
-    const timer = setTimeout(() => {
-      focusCell(0, firstCol);
-    }, 120);
+    const timer = setTimeout(() => focusCell(0, firstCol), 110);
     return () => clearTimeout(timer);
-  }, []);
+  }, [gridRows.length]);
 
-  // Full 4-way arrow keys & Tab/Enter walking navigation
+  // Full 4-way arrow keys & Tab/Enter walking across ALL cells (INCLUDING Upload button!)
   const handleCellKeyDown = (
- e: React.KeyboardEvent<HTMLInputElement>,
- rIdx: number,
- colKey: string
+    e: React.KeyboardEvent<HTMLElement>,
+    rIdx: number,
+    colKey: string
   ) => {
- const colIdx = visibleColumns.findIndex((c) => c.key === colKey);
- if (colIdx === -1) return;
+    const colIdx = visibleColumns.findIndex((c) => c.key === colKey);
+    if (colIdx === -1) return;
 
- const input = e.currentTarget;
- const isAllSelected = input.selectionStart === 0 && input.selectionEnd === input.value.length;
- const isAtStart = input.selectionStart === 0;
- const isAtEnd = input.selectionStart === input.value.length;
+    const targetEl = e.currentTarget;
+    const isInputEl = targetEl instanceof HTMLInputElement;
+    const isAllSelected =
+      isInputEl &&
+      targetEl.selectionStart === 0 &&
+      targetEl.selectionEnd === targetEl.value.length;
+    const isAtStart = !isInputEl || targetEl.selectionStart === 0;
+    const isAtEnd = !isInputEl || targetEl.selectionStart === targetEl.value.length;
 
- // 1. Arrow Up: Move to row above
- if (e.key === 'ArrowUp') {
- e.preventDefault();
- if (rIdx > 0) {
- focusCell(rIdx - 1, colKey);
- }
- return;
- }
+    // On Upload button cell, Space opens Photo Modal; Tab / Enter navigates to next cell
+    if (colKey === 'photo' && (e.key === ' ' || e.code === 'Space')) {
+      e.preventDefault();
+      setImageModalState({
+        isOpen: true,
+        rowIndex: rIdx,
+        mode: gridRows[rIdx]?.image_url ? 'preview' : 'choose',
+      });
+      return;
+    }
 
- // 2. Arrow Down: Move to row below
- if (e.key === 'ArrowDown') {
- e.preventDefault();
- if (rIdx < gridRows.length - 1) {
- focusCell(rIdx + 1, colKey);
- } else {
- // If at bottom row, ArrowDown appends a new record down
- handleAddRow(true);
- }
- return;
- }
+    if (e.key === 'ArrowUp') {
+      e.preventDefault();
+      if (rIdx > 0) focusCell(rIdx - 1, colKey);
+      return;
+    }
 
- // 3. Arrow Left: Walk to previous cell horizontally
- if (e.key === 'ArrowLeft') {
- if (isAllSelected || isAtStart) {
- e.preventDefault();
- if (colIdx > 0) {
- focusCell(rIdx, visibleColumns[colIdx - 1].key);
- } else if (rIdx > 0) {
- // Wrap to last cell of previous row
- focusCell(rIdx - 1, visibleColumns[visibleColumns.length - 1].key);
- }
- }
- return;
- }
+    if (e.key === 'ArrowDown') {
+      e.preventDefault();
+      if (rIdx < gridRows.length - 1) focusCell(rIdx + 1, colKey);
+      else handleAddRow(true);
+      return;
+    }
 
- // 4. Arrow Right: Walk to next cell horizontally
- if (e.key === 'ArrowRight') {
- if (isAllSelected || isAtEnd) {
- e.preventDefault();
- if (colIdx < visibleColumns.length - 1) {
- focusCell(rIdx, visibleColumns[colIdx + 1].key);
- } else if (rIdx < gridRows.length - 1) {
- // Wrap to first cell of next row
- focusCell(rIdx + 1, visibleColumns[0].key);
- }
- }
- return;
- }
+    if (e.key === 'ArrowLeft') {
+      if (isAllSelected || isAtStart) {
+        e.preventDefault();
+        if (colIdx > 0) focusCell(rIdx, visibleColumns[colIdx - 1].key);
+        else if (rIdx > 0) focusCell(rIdx - 1, visibleColumns[visibleColumns.length - 1].key);
+      }
+      return;
+    }
 
- // 5. Shift + Tab: Walk backwards
- if (e.key === 'Tab' && e.shiftKey) {
- e.preventDefault();
- if (colIdx > 0) {
- focusCell(rIdx, visibleColumns[colIdx - 1].key);
- } else if (rIdx > 0) {
- focusCell(rIdx - 1, visibleColumns[visibleColumns.length - 1].key);
- }
- return;
- }
+    if (e.key === 'ArrowRight') {
+      if (isAllSelected || isAtEnd) {
+        e.preventDefault();
+        if (colIdx < visibleColumns.length - 1) focusCell(rIdx, visibleColumns[colIdx + 1].key);
+        else if (rIdx < gridRows.length - 1) focusCell(rIdx + 1, visibleColumns[0].key);
+      }
+      return;
+    }
 
- // 6. Enter or Tab: Walk forward; at last cell of last row, add new record down
- if (e.key === 'Enter' || e.key === 'Tab') {
- e.preventDefault();
- const isLastCol = colIdx === visibleColumns.length - 1;
- const isLastRow = rIdx === gridRows.length - 1;
+    if (e.key === 'Tab' && e.shiftKey) {
+      e.preventDefault();
+      if (colIdx > 0) focusCell(rIdx, visibleColumns[colIdx - 1].key);
+      else if (rIdx > 0) focusCell(rIdx - 1, visibleColumns[visibleColumns.length - 1].key);
+      return;
+    }
 
- if (!isLastCol) {
- // Walk to next cell in current row
- focusCell(rIdx, visibleColumns[colIdx + 1].key);
- } else if (!isLastRow) {
- // Walk to first cell of next row
- focusCell(rIdx + 1, visibleColumns[0].key);
- } else {
- // At last cell of last row -> ADD NEW RECORD DOWN
- handleAddRow(true);
- }
- return;
- }
+    if (e.key === 'Enter' || e.key === 'Tab') {
+      e.preventDefault();
+      const isLastCol = colIdx === visibleColumns.length - 1;
+      const isLastRow = rIdx === gridRows.length - 1;
+
+      if (!isLastCol) {
+        focusCell(rIdx, visibleColumns[colIdx + 1].key);
+      } else if (!isLastRow) {
+        focusCell(rIdx + 1, visibleColumns[0].key);
+      } else {
+        handleAddRow(true);
+      }
+    }
   };
+
+  // Filtered Column Modal entries
+  const filteredModalColumns = useMemo(() => {
+    const q = columnSearch.trim().toLowerCase();
+    return columns
+      .map((col, idx) => ({
+        col,
+        idx,
+        meta: BARCODE_SYSTEM_FIELDS.find((f) => String(f.key) === col.key),
+      }))
+      .filter(({ col, meta }) => {
+        if (columnGroupFilter !== 'All' && meta?.group !== columnGroupFilter) return false;
+        if (!q) return true;
+        return (
+          col.label.toLowerCase().includes(q) ||
+          (col.systemField || '').toLowerCase().includes(q) ||
+          (col.dbField || '').toLowerCase().includes(q) ||
+          col.key.toLowerCase().includes(q)
+        );
+      });
+  }, [columns, columnSearch, columnGroupFilter]);
+
+  const inputCls = isDark
+    ? 'border-white/20 bg-slate-800 text-white placeholder:text-slate-400'
+    : 'border-slate-300 bg-white text-slate-900 placeholder:text-slate-400';
 
   return (
     <div
@@ -1062,9 +1367,7 @@ export const BarcodeView: React.FC<BarcodeViewProps> = ({
           : 'bg-white border-slate-200 text-slate-900'
       }`}
     >
-      {/* ------------------------------------------------------------- */}
-      {/* 1. TOP TABS STRIP (Minimal Height: Tabs + Action Pills)       */}
-      {/* ------------------------------------------------------------- */}
+      {/* 1. TOP TABS & GRID SETTINGS BUTTON */}
       <div
         className={`flex flex-wrap items-center justify-between gap-2 border-b pb-2 mb-2 shrink-0 ${
           isDark ? 'border-white/10' : 'border-slate-200'
@@ -1078,8 +1381,8 @@ export const BarcodeView: React.FC<BarcodeViewProps> = ({
               activeTab === 'multiple_opening_stock'
                 ? 'bg-gradient-to-r from-[#97144d] to-[#831244] text-white shadow-xs font-bold'
                 : isDark
-                ? 'text-slate-300 bg-white/5 hover:bg-white/10 hover:text-white'
-                : 'text-slate-600 bg-slate-100/70 hover:bg-slate-200/80 hover:text-slate-900'
+                  ? 'text-slate-300 bg-white/5 hover:bg-white/10 hover:text-white'
+                  : 'text-slate-600 bg-slate-100/70 hover:bg-slate-200/80 hover:text-slate-900'
             }`}
           >
             <Barcode className="w-3.5 h-3.5" />
@@ -1093,12 +1396,12 @@ export const BarcodeView: React.FC<BarcodeViewProps> = ({
               activeTab === 'transfer_loose'
                 ? 'bg-gradient-to-r from-[#97144d] to-[#831244] text-white shadow-xs font-bold'
                 : isDark
-                ? 'text-slate-300 bg-white/5 hover:bg-white/10 hover:text-white'
-                : 'text-slate-600 bg-slate-100/70 hover:bg-slate-200/80 hover:text-slate-900'
+                  ? 'text-slate-300 bg-white/5 hover:bg-white/10 hover:text-white'
+                  : 'text-slate-600 bg-slate-100/70 hover:bg-slate-200/80 hover:text-slate-900'
             }`}
           >
-            <Layers className="w-3.5 h-3.5" />
-            <span>Stock Transfer Loose to Barcode</span>
+            <ArrowLeftRight className="w-3.5 h-3.5" />
+            <span>Stock Transfer (Loose ↔ Barcode)</span>
           </button>
 
           <button
@@ -1108,12 +1411,12 @@ export const BarcodeView: React.FC<BarcodeViewProps> = ({
               activeTab === 'barcode_printing'
                 ? 'bg-gradient-to-r from-[#97144d] to-[#831244] text-white shadow-xs font-bold'
                 : isDark
-                ? 'text-slate-300 bg-white/5 hover:bg-white/10 hover:text-white'
-                : 'text-slate-600 bg-slate-100/70 hover:bg-slate-200/80 hover:text-slate-900'
+                  ? 'text-slate-300 bg-white/5 hover:bg-white/10 hover:text-white'
+                  : 'text-slate-600 bg-slate-100/70 hover:bg-slate-200/80 hover:text-slate-900'
             }`}
           >
             <Printer className="w-3.5 h-3.5" />
-            <span>Thermal Tag View</span>
+            <span>Printed / Non-Printed Barcodes ({printStatusCounts.nonPrinted} Pending)</span>
           </button>
         </div>
 
@@ -1121,13 +1424,10 @@ export const BarcodeView: React.FC<BarcodeViewProps> = ({
           {savedNotice && (
             <span className="text-[11px] font-bold text-emerald-500 bg-emerald-500/15 border border-emerald-500/30 px-2 py-0.5 rounded-md flex items-center space-x-1">
               <CheckCircle2 className="w-3.5 h-3.5" />
-              <span>Saved!</span>
+              <span>{savedNotice}</span>
             </span>
           )}
 
-          {/* F6 shortcut still active silently via keyboard; single row-level Upload button kept below */}
-
-          {/* Configure Columns button */}
           <button
             type="button"
             onClick={() => setShowColumnModal(true)}
@@ -1136,34 +1436,104 @@ export const BarcodeView: React.FC<BarcodeViewProps> = ({
                 ? 'border-white/20 bg-white/5 hover:bg-white/10 text-slate-200'
                 : 'border-slate-300 bg-white hover:bg-slate-50 text-slate-800 hover:border-[#97144d]'
             }`}
-            title="Add, remove or drag table columns"
+            title="Additional Column Configuration & Upload Column Toggle"
           >
             <Settings2 className={`w-3.5 h-3.5 ${isDark ? 'text-rose-400' : 'text-[#97144d]'}`} />
             <span>Configure Columns</span>
-            <span className={`px-1.5 py-0.2 rounded-full text-[10px] font-mono font-bold ${
-              isDark ? 'bg-rose-500/20 text-rose-300' : 'bg-[#97144d]/10 text-[#97144d]'
-            }`}>
-              {visibleColumns.length}
+            <span
+              className={`px-1.5 py-0.2 rounded-full text-[10px] font-mono font-bold ${
+                isDark ? 'bg-rose-500/20 text-rose-300' : 'bg-[#97144d]/10 text-[#97144d]'
+              }`}
+            >
+              {visibleColumns.length}/{columns.length}
             </span>
           </button>
         </div>
       </div>
 
-      {/* ------------------------------------------------------------- */}
-      {/* 2. FILTER & CONTROLS BAR (Clean Single Row)                   */}
-      {/* ------------------------------------------------------------- */}
+      {/* Validation Error Banner */}
+      {validationError && (
+        <div
+          data-testid="barcode-validation-error"
+          className="mb-2 px-3 py-2 rounded-lg border border-rose-500/40 bg-rose-500/15 text-rose-500 font-bold text-[11px] flex items-center justify-between"
+        >
+          <span className="flex items-center space-x-1.5">
+            <AlertTriangle className="w-4 h-4 shrink-0" />
+            <span>{validationError}</span>
+          </span>
+          <button
+            type="button"
+            onClick={() => setValidationError(null)}
+            className="p-0.5 hover:bg-rose-500/20 rounded cursor-pointer"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
+
+      {/* 2. OPENING STOCK / TRANSFER BALANCE STRIP */}
+      {activeTab !== 'barcode_printing' && (
+        <div
+          data-testid="opening-stock-balance-bar"
+          className={`mb-2 px-3 py-2 rounded-xl border grid grid-cols-2 sm:grid-cols-3 md:grid-cols-6 gap-2 text-[11px] font-mono ${
+            isDark
+              ? 'bg-slate-900/90 border-white/15 text-slate-200'
+              : 'bg-gradient-to-r from-slate-50 via-amber-50/40 to-emerald-50/40 border-slate-200 text-slate-800'
+          }`}
+        >
+          <div>
+            <span className="block font-sans text-[10px] opacity-70">Available Opening Wt</span>
+            <strong className="text-xs">{openingBalanceStats.availableWt.toFixed(3)} g</strong>
+          </div>
+          <div>
+            <span className="block font-sans text-[10px] opacity-70">Available Opening Qty</span>
+            <strong className="text-xs">{openingBalanceStats.availableQty} Items</strong>
+          </div>
+          <div>
+            <span className="block font-sans text-[10px] opacity-70">Total Tagged Wt</span>
+            <strong className="text-xs text-indigo-500">{openingBalanceStats.queuedWt.toFixed(3)} g</strong>
+          </div>
+          <div>
+            <span className="block font-sans text-[10px] opacity-70">Total Tagged Qty</span>
+            <strong className="text-xs text-indigo-500">{openingBalanceStats.queuedQty} Items</strong>
+          </div>
+          <div>
+            <span className="block font-sans text-[10px] opacity-70">Remaining Weight</span>
+            <strong
+              className={`text-xs ${
+                openingBalanceStats.exceedsWt ? 'text-rose-500' : 'text-emerald-600'
+              }`}
+            >
+              {openingBalanceStats.remainingWt.toFixed(3)} g
+            </strong>
+          </div>
+          <div>
+            <span className="block font-sans text-[10px] opacity-70">Remaining Quantity</span>
+            <strong
+              className={`text-xs ${
+                openingBalanceStats.exceedsQty ? 'text-rose-500' : 'text-emerald-600'
+              }`}
+            >
+              {openingBalanceStats.remainingQty} Items
+            </strong>
+          </div>
+        </div>
+      )}
+
+      {/* 3. HEADER CONTROLS BAR (Supports BOTH Multiple Barcode & Full Stock Transfer Header Specs) */}
       <div
-        className={`flex flex-wrap items-center justify-between gap-2 px-2.5 py-1.5 rounded-xl border mb-2 shrink-0 text-xs ${
+        className={`flex flex-wrap items-center justify-between gap-2 px-2.5 py-2 rounded-xl border mb-2 shrink-0 text-xs ${
           isDark
             ? 'bg-white/[0.04] border-white/10 text-slate-200'
             : 'bg-slate-50 border-slate-200 text-slate-700'
         }`}
       >
-        <div className="flex flex-wrap items-center gap-2.5">
-          {/* Dynamic Global Item / Inward Search Autocomplete */}
+        <div className="flex flex-wrap items-center gap-2">
           <div className="flex items-center space-x-1.5 relative">
-            <span className="font-semibold text-[11px] shrink-0">Item / Inward:</span>
-            <div className="w-64">
+            <span className="font-semibold text-[11px] shrink-0">
+              {activeTab === 'transfer_loose' ? 'Select Item:' : 'Item / Opening:'}
+            </span>
+            <div className="w-60">
               <SmartAutocompleteInput
                 value={selectedItem}
                 onChange={(val) => {
@@ -1172,67 +1542,32 @@ export const BarcodeView: React.FC<BarcodeViewProps> = ({
                 }}
                 options={itemAutocompleteOptions}
                 onSelect={handleSelectAutocompleteItem}
-                placeholder="Search inward lot, tag, item & Enter..."
+                placeholder="Search item, opening/loose lot..."
                 showSearchIcon={true}
                 clearButton={true}
                 onClear={handleClear}
-                className={`w-full h-7 px-2 text-xs border rounded-lg font-semibold focus:outline-none focus:ring-1 focus:ring-[#97144d] ${
-                  isDark
-                    ? 'border-white/20 bg-slate-800 text-white placeholder:text-slate-400'
-                    : 'border-slate-300 bg-white text-slate-900 placeholder:text-slate-400'
-                }`}
+                className={`w-full h-7 px-2 text-xs border rounded-lg font-semibold focus:outline-none focus:ring-1 focus:ring-[#97144d] ${inputCls}`}
               />
             </div>
-
             <button
               type="button"
               onClick={() => {
                 if (!selectedItem.trim()) return;
                 const q = selectedItem.trim().toLowerCase();
                 const matchingLots = inwardLotsWithRemaining.filter(
-                  (l) => l.remainingQty > 0 && (l.itemName.toLowerCase().includes(q) || l.voucherNo.toLowerCase().includes(q))
+                  (l) =>
+                    l.remainingQty > 0 &&
+                    (l.itemName.toLowerCase().includes(q) || l.voucherNo.toLowerCase().includes(q))
                 );
-                if (matchingLots.length > 1) {
+                if (matchingLots.length > 0) {
                   const pool = new Set<string>(allExistingTags);
                   const rows = matchingLots.flatMap((lot) => buildUniqueRowsFromInwardLot(lot, pool));
+                  setSelectedLotId(matchingLots[0].lotId);
                   setGridRows(rows);
-                  setSelectedPrintRowIds(rows.map((r) => r.id));
                   setActiveRowIndex(0);
-                  setSavedNotice(`Loaded ${rows.length} added stock row(s) (${rows.reduce((s, r) => s + (Number(r.net_wt) || 0), 0).toFixed(3)}g Net)`);
-                } else if (matchingLots.length === 1) {
-                  handleLoadInwardLot(matchingLots[0]);
+                  setSavedNotice(`Loaded ${rows.length} row(s) (${rows.reduce((s, r) => addWeightSafe(s, Number(r.net_wt) || 0), 0).toFixed(3)}g Net)`);
                 } else {
-                  const stkMatches = stockItems.filter((s) => !s.is_urd && (s.qty || 0) > 0 && s.item_name.toLowerCase().includes(q));
-                  if (stkMatches.length > 0) {
-                    const rows: BarcodeGridRow[] = stkMatches.map((stk) => ({
-                      id: `row-stk-${stk.id}`,
-                      tag: stk.tag_no || '',
-                      item_name: stk.item_name,
-                      qty: stk.qty || 1,
-                      gross_wt: stk.gross_wt,
-                      net_wt: stk.net_wt,
-                      purity: stk.purity,
-                      black_b: 0,
-                      stone_wt: Math.max(0, Number((stk.gross_wt - stk.net_wt).toFixed(3))),
-                      diamond_wt: 0,
-                      mkg_gm: 450,
-                      making_pct: 0,
-                      size: 'Std',
-                      hallmark_charges: 45,
-                      huid: stk.huid || '',
-                      manual_tag: stk.source_invoice_no || '',
-                      image_url: stk.image_url,
-                      category: stk.category,
-                      source_invoice_no: stk.source_invoice_no,
-                      supplier_name: stk.supplier_name,
-                    }));
-                    setGridRows(rows);
-                    setSelectedPrintRowIds(rows.map((r) => r.id));
-                    setActiveRowIndex(0);
-                    setSavedNotice(`Loaded ${rows.length} added vault stock item(s)`);
-                  } else {
-                    setSavedNotice('No added/inwarded stock matches that name.');
-                  }
+                  setValidationError('No added/opening/inward stock matches that item.');
                 }
                 setTimeout(() => setSavedNotice(null), 2200);
               }}
@@ -1240,7 +1575,61 @@ export const BarcodeView: React.FC<BarcodeViewProps> = ({
             >
               Show
             </button>
+          </div>
 
+          {activeTab === 'transfer_loose' ? (
+            <>
+              <div className="flex items-center space-x-1 text-[11px]">
+                <span className="font-semibold">Date:</span>
+                <input
+                  type="date"
+                  value={transferDate}
+                  onChange={(e) => setTransferDate(e.target.value)}
+                  className={`h-7 px-1.5 rounded-lg border font-mono text-[11px] ${inputCls}`}
+                />
+              </div>
+              <div className="flex items-center space-x-1 text-[11px]">
+                <span className="font-semibold">Bill No.:</span>
+                <input
+                  type="text"
+                  value={billNo}
+                  onChange={(e) => setBillNo(e.target.value)}
+                  className={`w-28 h-7 px-2 rounded-lg border font-mono text-[11px] ${inputCls}`}
+                />
+              </div>
+              <div className="flex items-center space-x-1 text-[11px]">
+                <span className="font-semibold">ManualNo:</span>
+                <input
+                  type="text"
+                  value={manualNo}
+                  placeholder="Ref #"
+                  onChange={(e) => setManualNo(e.target.value)}
+                  className={`w-20 h-7 px-2 rounded-lg border font-mono text-[11px] ${inputCls}`}
+                />
+              </div>
+            </>
+          ) : (
+            <div
+              className={`flex items-center space-x-1.5 text-[11px] px-2.5 h-7 rounded-lg border shadow-2xs ${inputCls}`}
+            >
+              <Calendar className={`w-3.5 h-3.5 shrink-0 ${isDark ? 'text-rose-400' : 'text-[#97144d]'}`} />
+              <input
+                type="date"
+                value={fromDate}
+                onChange={(e) => setFromDate(e.target.value)}
+                className="h-5 px-0.5 text-[11px] bg-transparent border-0 font-mono focus:outline-none"
+              />
+              <span className="opacity-50 font-bold text-[10px]">TO</span>
+              <input
+                type="date"
+                value={toDate}
+                onChange={(e) => setToDate(e.target.value)}
+                className="h-5 px-0.5 text-[11px] bg-transparent border-0 font-mono focus:outline-none"
+              />
+            </div>
+          )}
+
+          {activeTab !== 'barcode_printing' && (
             <button
               type="button"
               onClick={() => setShowInwardPanel((s) => !s)}
@@ -1251,70 +1640,44 @@ export const BarcodeView: React.FC<BarcodeViewProps> = ({
               }`}
             >
               <PackageCheck className="w-3.5 h-3.5" />
-              <span>Added Inward ({inwardLotsWithRemaining.filter((l) => l.remainingQty > 0).length})</span>
+              <span>Pool ({inwardLotsWithRemaining.filter((l) => l.remainingQty > 0).length})</span>
             </button>
-          </div>
-
-          {/* Date Range */}
-          <div
-            className={`flex items-center space-x-1.5 text-[11px] px-2.5 h-7 rounded-lg border shadow-2xs ${
-              isDark
-                ? 'bg-slate-800 border-white/15 text-white'
-                : 'bg-white border-slate-300 text-slate-800'
-            }`}
-          >
-            <Calendar className={`w-3.5 h-3.5 shrink-0 ${isDark ? 'text-rose-400' : 'text-[#97144d]'}`} />
-            <input
-              type="date"
-              value={fromDate}
-              onChange={(e) => setFromDate(e.target.value)}
-              className="h-5 px-0.5 text-[11px] bg-transparent border-0 font-mono font-medium focus:outline-none"
-            />
-            <span className="opacity-50 font-bold text-[10px]">TO</span>
-            <input
-              type="date"
-              value={toDate}
-              onChange={(e) => setToDate(e.target.value)}
-              className="h-5 px-0.5 text-[11px] bg-transparent border-0 font-mono font-medium focus:outline-none"
-            />
-          </div>
+          )}
         </div>
 
-        {/* Right side controls: GetWt and Checkboxes */}
-        <div className="flex items-center space-x-3">
+        <div className="flex flex-wrap items-center gap-2.5">
           <button
             type="button"
             onClick={handleGetWeight}
-            className="h-7 px-3 rounded-lg bg-gradient-to-r from-amber-500 to-orange-600 hover:from-amber-600 hover:to-orange-700 text-white font-bold text-[11px] transition flex items-center space-x-1.5 cursor-pointer shadow-2xs active:scale-95"
-            title="Read weight from weighing machine for current row"
+            className="h-7 px-3 rounded-lg bg-gradient-to-r from-amber-500 to-orange-600 hover:from-amber-600 hover:to-orange-700 text-white font-bold text-[11px] transition flex items-center space-x-1.5 cursor-pointer shadow-2xs"
           >
             <Scale className="w-3.5 h-3.5" />
             <span>GetWt</span>
           </button>
 
-          <label className="flex items-center space-x-1.5 text-[11px] font-semibold cursor-pointer select-none">
+          <label className="flex items-center space-x-1.5 text-[11px] font-semibold cursor-pointer">
             <input
               type="checkbox"
               checked={useWeightMachine}
               onChange={(e) => setUseWeightMachine(e.target.checked)}
               className="w-3.5 h-3.5 rounded border-slate-300 accent-[#97144d] cursor-pointer"
             />
-            <span>Weight Machine</span>
+            <span>Use Weight Machine</span>
           </label>
 
-          <label className="flex items-center space-x-1.5 text-[11px] font-semibold cursor-pointer select-none">
+          <label className="flex items-center space-x-1.5 text-[11px] font-semibold cursor-pointer">
             <input
               type="checkbox"
               checked={downloadURD}
               onChange={(e) => setDownloadURD(e.target.checked)}
               className="w-3.5 h-3.5 rounded border-slate-300 accent-[#97144d] cursor-pointer"
             />
-            <span>Download URD</span>
+            <span>Download URD Item</span>
           </label>
         </div>
       </div>
 
-      {/* ALL INWARDED STOCK READY FOR BARCODING (Auto-reduces Qty & Weight as queued) */}
+      {/* 4. ADDED INWARD / OPENING POOL STRIP */}
       {showInwardPanel && inwardLotsWithRemaining.length > 0 && activeTab !== 'barcode_printing' && (
         <div
           className={`mb-2 px-3 py-2 rounded-xl border shrink-0 space-y-1.5 ${
@@ -1325,10 +1688,10 @@ export const BarcodeView: React.FC<BarcodeViewProps> = ({
             <div className="flex items-center space-x-2">
               <PackageCheck className="w-4 h-4 text-emerald-500" />
               <span className="font-bold text-[11.5px]">
-                Added Inward Stock Ready for Barcoding ({inwardLotsWithRemaining.filter((l) => l.remainingQty > 0).length} pending)
+                Opening &amp; Loose Inward Source Pool ({inwardLotsWithRemaining.filter((l) => l.remainingQty > 0).length} pending)
               </span>
-              <span className="text-[10px] opacity-70">
-                Queueing rows automatically deducts remaining qty &amp; weight below. Total Remaining: {totalRemainingLooseNet.toFixed(3)}g Net
+              <span className="text-[10px] opacity-75">
+                Remaining Total: {totalRemainingLooseNet.toFixed(3)}g Net
               </span>
             </div>
             <div className="flex flex-wrap items-center gap-1.5">
@@ -1338,10 +1701,9 @@ export const BarcodeView: React.FC<BarcodeViewProps> = ({
                   type="button"
                   onClick={() => handleLoadVoucherGroup(vg.voucherNo)}
                   className="px-2.5 py-1 rounded-lg bg-amber-600 hover:bg-amber-700 text-white font-bold text-[10.5px] flex items-center space-x-1 cursor-pointer shadow-2xs"
-                  title={`Load all ${vg.itemCount} items from ${vg.voucherNo}`}
                 >
                   <Layers className="w-3 h-3" />
-                  <span>Load {vg.voucherNo} ({vg.itemCount} items • {vg.totalGrossWt}g Gr / {vg.totalNetWt}g Net)</span>
+                  <span>Load {vg.voucherNo} ({vg.itemCount} items • {vg.totalNetWt}g Net)</span>
                 </button>
               ))}
               <button
@@ -1350,7 +1712,7 @@ export const BarcodeView: React.FC<BarcodeViewProps> = ({
                 className="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-[10.5px] flex items-center space-x-1 cursor-pointer shadow-2xs"
               >
                 <Sparkles className="w-3 h-3" />
-                <span>Generate All Inward Barcodes</span>
+                <span>Generate All Pending Barcodes</span>
               </button>
             </div>
           </div>
@@ -1359,17 +1721,21 @@ export const BarcodeView: React.FC<BarcodeViewProps> = ({
             {inwardLotsWithRemaining.map((lot) => (
               <div
                 key={lot.lotId}
-                className={`min-w-[245px] max-w-[280px] shrink-0 rounded-lg border p-2 flex flex-col justify-between gap-1.5 ${
+                className={`min-w-[240px] max-w-[270px] shrink-0 rounded-lg border p-2 flex flex-col justify-between gap-1.5 ${
                   lot.remainingQty === 0
-                    ? isDark ? 'bg-slate-900/40 border-emerald-500/30 opacity-75' : 'bg-emerald-50/40 border-emerald-200 opacity-80'
-                    : isDark ? 'bg-slate-900/90 border-white/15' : 'bg-white border-slate-200 shadow-2xs'
+                    ? isDark
+                      ? 'bg-slate-900/40 border-emerald-500/30 opacity-70'
+                      : 'bg-emerald-50/40 border-emerald-200 opacity-75'
+                    : isDark
+                      ? 'bg-slate-900/90 border-white/15'
+                      : 'bg-white border-slate-200 shadow-2xs'
                 }`}
               >
                 <div className="flex items-start justify-between gap-1.5">
                   <div className="min-w-0">
                     <div className="font-bold text-[11px] truncate">{lot.itemName}</div>
                     <div className="text-[10px] opacity-70 truncate">
-                      {lot.voucherNo} • {lot.supplierName}
+                      {lot.sourceType} • {lot.voucherNo} • {lot.purity}%
                     </div>
                   </div>
                   <span
@@ -1382,18 +1748,17 @@ export const BarcodeView: React.FC<BarcodeViewProps> = ({
                     }`}
                   >
                     {lot.remainingQty === 0
-                      ? (lot.queuedQty > 0 ? 'All Queued' : `${lot.linkedTags.length} Tagged`)
+                      ? 'Fully Queued'
                       : lot.queuedQty > 0
-                        ? `Queued ${lot.queuedQty}/${lot.qty}`
-                        : 'Pending Tag'}
+                        ? `${lot.queuedQty}/${lot.qty}`
+                        : 'Ready'}
                   </span>
                 </div>
 
                 <div className="flex items-center justify-between text-[10px] font-mono opacity-90">
-                  <span>Rem Qty: <strong>{lot.remainingQty}</strong>/{lot.qty}</span>
+                  <span>Rem: <strong>{lot.remainingQty}</strong>/{lot.qty}</span>
                   <span>Gr: <strong>{lot.remainingGrossWt}g</strong></span>
                   <span>Net: <strong>{lot.remainingNetWt}g</strong></span>
-                  <span>{lot.purity}%</span>
                 </div>
 
                 <div className="flex items-center gap-1">
@@ -1402,7 +1767,6 @@ export const BarcodeView: React.FC<BarcodeViewProps> = ({
                     disabled={lot.remainingQty <= 0 && lot.remainingNetWt <= 0}
                     onClick={() => handleLoadInwardLot(lot, 1)}
                     className="py-1 px-2 rounded bg-slate-700 hover:bg-slate-800 disabled:opacity-40 text-white font-bold text-[10px] cursor-pointer transition shrink-0"
-                    title="Queue 1 piece and reduce inward lot qty & weight"
                   >
                     +1 Pc
                   </button>
@@ -1413,7 +1777,7 @@ export const BarcodeView: React.FC<BarcodeViewProps> = ({
                     className="flex-1 py-1 px-2 rounded bg-[#97144d] hover:bg-[#831244] disabled:opacity-40 text-white font-bold text-[10.5px] flex items-center justify-center space-x-1 cursor-pointer transition"
                   >
                     <Barcode className="w-3 h-3" />
-                    <span>{lot.remainingQty > 0 ? `Queue Barcodes (${lot.remainingQty})` : 'Queued'}</span>
+                    <span>Queue All ({lot.remainingQty})</span>
                   </button>
                 </div>
               </div>
@@ -1422,423 +1786,568 @@ export const BarcodeView: React.FC<BarcodeViewProps> = ({
         </div>
       )}
 
-      {/* SELECTED MULTI-ITEM TOTAL WEIGHT & QUEUE SUMMARY BANNER */}
-      {gridRows.length > 0 && activeTab !== 'barcode_printing' && (
-        <div
-          className={`mb-2 px-3 py-1.5 rounded-lg border text-[11px] font-mono flex flex-wrap items-center justify-between gap-2 shrink-0 ${
-            isDark
-              ? 'bg-indigo-950/35 border-indigo-500/30 text-indigo-100'
-              : 'bg-indigo-50/70 border-indigo-200 text-indigo-950'
-          }`}
-        >
-          <span className="font-sans font-bold">
-            Selected Stock Queue: {selectedItem || `${gridRows.length} item(s)`} ({gridRows.length} row{gridRows.length > 1 ? 's' : ''} • {totals.qty} pc)
-          </span>
-          <div className="flex flex-wrap items-center gap-3">
-            <span>Total Gross Wt: <strong>{totals.gross.toFixed(3)} g</strong></span>
-            <span>Total Net Wt: <strong className="text-emerald-600">{totals.net.toFixed(3)} g</strong></span>
-            <span>Total Fine Wt: <strong className="text-amber-600">{totals.fine.toFixed(3)} g</strong></span>
-          </div>
-        </div>
-      )}
-
-      {/* Mode Banner for Transfer tab */}
+      {/* 5. STOCK TRANSFER WEIGHT DETAILS STRIP */}
       {activeTab === 'transfer_loose' && (
         <div
-          className={`mb-2 px-3 py-1.5 rounded-lg border text-[11px] font-medium flex items-center justify-between shrink-0 ${
+          data-testid="transfer-weight-details"
+          className={`mb-2 px-3 py-1.5 rounded-lg border text-[11px] font-mono flex flex-wrap items-center justify-between gap-2 shrink-0 ${
             isDark
-              ? 'bg-amber-500/10 border-amber-500/30 text-amber-200'
-              : 'bg-amber-50 border-amber-200 text-amber-900'
+              ? 'bg-amber-500/10 border-amber-500/30 text-amber-100'
+              : 'bg-amber-50 border-amber-200 text-amber-950'
           }`}
         >
-          <span><strong>Stock Transfer (Loose → Tagged Barcode):</strong> Assign gross & net weights from bulk loose inventory{selectedItem ? <> of <strong>{selectedItem}</strong></> : ''} to generate individual trackable HUID tags.</span>
-          <span className="font-mono font-bold text-amber-500">Available Loose: {totalRemainingLooseNet.toFixed(3)} g</span>
+          <div className="flex flex-wrap items-center gap-3">
+            <span>Qty: <strong>{totals.qty}</strong></span>
+            <span>GrossWt: <strong>{totals.gross.toFixed(3)}g</strong></span>
+            <span>attachWt: <strong>{totals.attachWt.toFixed(3)}g</strong></span>
+            <span>NetWt: <strong className="text-emerald-600">{totals.net.toFixed(3)}g</strong></span>
+            <span>Total Wt.: <strong>{openingBalanceStats.availableWt.toFixed(3)}g</strong></span>
+            <span>Total Tagged Wt.: <strong className="text-indigo-500">{totals.net.toFixed(3)}g</strong></span>
+            <span>Total Remain.Wt.: <strong className="text-emerald-600">{openingBalanceStats.remainingWt.toFixed(3)}g</strong></span>
+          </div>
         </div>
       )}
 
-      {/* THERMAL TAG VIEW TAB OR SPREADSHEET DATA GRID */}
+      {/* 6. PRINTED / NON-PRINTED MANAGEMENT TAB OR SPREADSHEET GRID */}
       {activeTab === 'barcode_printing' ? (
-        <div className="py-1">
-          {gridRows.length === 0 && !selectedItem.trim() ? (
-            <div
-              className={`border rounded-xl p-6 text-center space-y-2 ${
-                isDark
-                  ? 'bg-white/5 border-white/15 text-slate-300'
-                  : 'bg-slate-50 border-slate-200 text-slate-600'
-              }`}
-            >
-              <Printer className={`w-7 h-7 mx-auto ${isDark ? 'text-rose-400' : 'text-[#97144d]'}`} />
-              <p className="text-xs font-semibold">
-                Select an Item Name above to load & preview its Thermal Barcode Tags
-              </p>
-              <p className="text-[11px] opacity-75">
-                Pick from the Item dropdown above to display generated tags, HUID, and dumbbell label preview.
-              </p>
+        <div className="space-y-3 py-1">
+          {/* Printed / Non-Printed Filter Strip & Reverse Barcode->Loose Control */}
+          <div
+            className={`flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-xl border ${
+              isDark ? 'bg-white/[0.03] border-white/15' : 'bg-slate-50 border-slate-200'
+            }`}
+          >
+            <div className="flex flex-wrap items-center gap-1.5">
+              {[
+                { id: 'all' as const, label: `All Tagged (${printStatusCounts.total})` },
+                { id: 'non_printed' as const, label: `Non-Printed Pending (${printStatusCounts.nonPrinted})` },
+                { id: 'printed' as const, label: `Printed (${printStatusCounts.printed})` },
+              ].map((st) => (
+                <button
+                  key={st.id}
+                  type="button"
+                  onClick={() => setPrintStatusFilter(st.id)}
+                  className={`px-3 py-1 rounded-lg text-[11px] font-bold cursor-pointer transition ${
+                    printStatusFilter === st.id
+                      ? 'bg-[#97144d] text-white'
+                      : isDark
+                        ? 'bg-white/5 text-slate-300 hover:bg-white/10'
+                        : 'bg-white border border-slate-200 text-slate-700 hover:bg-slate-100'
+                  }`}
+                >
+                  {st.label}
+                </button>
+              ))}
             </div>
-          ) : (
-              <ThermalTagPreviewPanel
-                tags={thermalTags}
-                selectedTagId={gridRows[activeRowIndex]?.id || thermalTags[0]?.id}
-                onSelectTag={(tag) => {
-                  const idx = gridRows.findIndex((r) => r.id === tag.id);
-                  if (idx !== -1) setActiveRowIndex(idx);
-                }}
-                title="Thermal Dumbbell Label & Barcode View"
-                listTitle="Batch & Stock Tags"
-                compact={true}
-                companyName={companyName}
-                huidLicense={huidLicense}
-              />
-          )}
-        </div>
-      ) : (
-      <div
-        className={`flex-1 border rounded-xl overflow-hidden flex flex-col min-h-0 shadow-2xs ${
-          isDark ? 'border-white/15 bg-slate-900/70' : 'border-slate-300 bg-white'
-        }`}
-      >
-        <div className="flex-1 overflow-x-auto overflow-y-auto">
-          <table className="w-full border-collapse text-xs select-none whitespace-nowrap">
-            {/* Table Header with Drag and Drop Support */}
-            <thead className="sticky top-0 z-20 bg-gradient-to-r from-[#97144d] via-[#831244] to-[#7a0e3d] text-white border-b border-[#600b30] text-[11px] font-bold shadow-xs">
-              <tr>
-                <th className="w-8 px-1 py-2 text-center border-r border-white/15">
-                  <input
-                    type="checkbox"
-                    checked={gridRows.length > 0 && selectedPrintRowIds.length === gridRows.length}
-                    onChange={(e) =>
-                      setSelectedPrintRowIds(e.target.checked ? gridRows.map((r) => r.id) : [])
-                    }
-                    className="rounded accent-amber-400 cursor-pointer"
-                    title="Select all for Bulk Print"
-                  />
-                </th>
-                <th className="w-9 px-1.5 py-2 text-center border-r border-white/15 text-rose-200">
-                  #
-                </th>
-                {visibleColumns.map((col) => {
-                  const isBeingDragged = draggedHeaderKey === col.key;
-                  const isDragTarget = dragOverHeaderKey === col.key;
 
-                  return (
-                    <th
-                      key={col.key}
-                      draggable={true}
-                      onDragStart={(e) => {
-                        e.dataTransfer.setData('text/plain', col.key);
-                        e.dataTransfer.effectAllowed = 'move';
-                        setDraggedHeaderKey(col.key);
-                      }}
-                      onDragOver={(e) => {
-                        e.preventDefault();
-                        e.dataTransfer.dropEffect = 'move';
-                        if (dragOverHeaderKey !== col.key) {
-                          setDragOverHeaderKey(col.key);
-                        }
-                      }}
-                      onDragLeave={() => {
-                        if (dragOverHeaderKey === col.key) setDragOverHeaderKey(null);
-                      }}
-                      onDrop={(e) => {
-                        e.preventDefault();
-                        const sourceKey = e.dataTransfer.getData('text/plain') || draggedHeaderKey;
-                        if (sourceKey && sourceKey !== col.key) {
-                          handleReorderHeaderColumns(sourceKey, col.key);
-                        }
-                        setDraggedHeaderKey(null);
-                        setDragOverHeaderKey(null);
-                      }}
-                      onDragEnd={() => {
-                        setDraggedHeaderKey(null);
-                        setDragOverHeaderKey(null);
-                      }}
-                      style={{ minWidth: `${Math.max(58, (col.width || 70) - 8)}px` }}
-                      className={`px-2 py-2 border-r border-white/15 select-none cursor-grab active:cursor-grabbing transition-all ${
-                        col.align === 'right' ? 'text-right' : col.align === 'center' ? 'text-center' : 'text-left'
-                      } ${
-                        isBeingDragged
-                          ? 'opacity-40 bg-black/20'
-                          : isDragTarget
-                          ? 'bg-amber-400 text-slate-950 ring-2 ring-inset ring-white'
-                          : 'hover:bg-white/10'
-                      }`}
-                      title="Drag to change column position"
-                    >
-                      <div className={`flex items-center gap-1 ${
-                        col.align === 'right' ? 'justify-end' : col.align === 'center' ? 'justify-center' : 'justify-between'
-                      }`}>
-                        <span className="truncate">{col.label}</span>
-                        <GripVertical className="w-3 h-3 text-rose-200 opacity-75 hover:opacity-100 shrink-0" />
-                      </div>
-                    </th>
-                  );
-                })}
-                <th className="w-8 px-1 py-2 text-center text-rose-200 border-l border-white/15">✕</th>
-              </tr>
-            </thead>
-
-            {/* Table Body */}
-            <tbody>
-              {gridRows.length === 0 ? (
-                <tr>
-                  <td
-                    colSpan={visibleColumns.length + 3}
-                    className={`py-6 text-center text-xs ${isDark ? 'text-slate-400' : 'text-slate-500'}`}
-                  >
-                    Select an <strong>Inward Stock Lot</strong> above or search an <strong>Item</strong> to generate unique barcode tags (or click <strong>+ Add Row</strong>).
-                  </td>
-                </tr>
-              ) : (
-                gridRows.map((row, rIdx) => {
-                const isRowSelected = rIdx === activeRowIndex;
-                const isCheckedForPrint = selectedPrintRowIds.includes(row.id);
-                const isEven = rIdx % 2 === 0;
-
-                return (
-                  <tr
-                    key={row.id}
-                    onClick={() => setActiveRowIndex(rIdx)}
-                    className={`border-b transition-colors group ${
-                      isDark ? 'border-white/10' : 'border-slate-200'
-                    } ${
-                      isRowSelected
-                        ? isDark
-                          ? 'bg-sky-500/20'
-                          : 'bg-sky-50/70'
-                        : isEven
-                        ? isDark
-                          ? 'bg-slate-900 hover:bg-slate-800/70'
-                          : 'bg-white hover:bg-slate-50'
-                        : isDark
-                        ? 'bg-slate-800/40 hover:bg-slate-800/80'
-                        : 'bg-slate-50/60 hover:bg-slate-100/80'
-                    }`}
-                  >
-                    {/* Bulk Print Selection Checkbox */}
-                    <td
-                      className={`px-1 py-0.5 text-center border-r select-none ${
-                        isDark ? 'border-white/10' : 'border-slate-200'
-                      }`}
-                    >
-                      <input
-                        type="checkbox"
-                        checked={isCheckedForPrint}
-                        onChange={() =>
-                          setSelectedPrintRowIds((prev) =>
-                            prev.includes(row.id) ? prev.filter((x) => x !== row.id) : [...prev, row.id]
-                          )
-                        }
-                        onClick={(e) => e.stopPropagation()}
-                        className="rounded accent-[#97144d] cursor-pointer"
-                        title="Select for bulk print"
-                      />
-                    </td>
-
-                    {/* Row Index */}
-                    <td
-                      className={`px-1 py-0.5 text-center text-[10px] border-r font-mono select-none ${
-                        isDark ? 'border-white/10' : 'border-slate-200'
-                      } ${
-                        isRowSelected
-                          ? isDark
-                            ? 'bg-sky-600/40 text-white font-bold border-l-2 border-l-sky-400'
-                            : 'bg-sky-100 text-sky-900 font-bold border-l-2 border-l-[#0284c7]'
-                          : isDark
-                          ? 'text-slate-400'
-                          : 'text-slate-500'
-                      }`}
-                    >
-                      {rIdx + 1}
-                    </td>
-
-                    {/* Dynamic Columns */}
-                    {visibleColumns.map((col) => {
-                      const isCellActive = isRowSelected && activeCellKey === col.key;
-                      const val = (row as any)[col.key] ?? '';
-
-                      if (col.key === 'photo') {
-                        return (
-                          <td
-                            key={col.key}
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              setActiveRowIndex(rIdx);
-                            }}
-                            className={`px-1.5 py-0.5 border-r text-center ${
-                              isDark ? 'border-white/10' : 'border-slate-200'
-                            }`}
-                          >
-                            {row.image_url ? (
-                              <div className="flex items-center justify-center space-x-1.5">
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    setImageModalState({ isOpen: true, rowIndex: rIdx, mode: 'preview' })
-                                  }
-                                  className="relative group w-8 h-8 rounded-lg overflow-hidden border border-amber-500/40 cursor-pointer shrink-0 shadow-2xs"
-                                  title="Click thumbnail to view full-size image"
-                                >
-                                  <img
-                                    src={row.image_url}
-                                    alt={row.tag}
-                                    className="w-full h-full object-cover"
-                                  />
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    setGridRows((prev) =>
-                                      prev.map((gr, i) => (i === rIdx ? { ...gr, image_url: undefined } : gr))
-                                    );
-                                    if (row.tag) onUpdateStockItemImage?.(row.tag, undefined);
-                                  }}
-                                  className="p-1 rounded text-rose-500 hover:bg-rose-500/15 cursor-pointer"
-                                  title="Delete Picture"
-                                >
-                                  <Trash2 className="w-3 h-3" />
-                                </button>
-                              </div>
-                            ) : (
-                              <div className="flex items-center justify-center">
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    setImageModalState({ isOpen: true, rowIndex: rIdx, mode: 'choose' })
-                                  }
-                                  className="px-2.5 py-1 rounded-lg bg-[#97144d] hover:bg-[#831244] text-white text-[10.5px] font-bold flex items-center space-x-1 cursor-pointer shadow-2xs"
-                                  title="Upload or Capture Item Photo"
-                                >
-                                  <Upload className="w-3 h-3" />
-                                  <span>Upload</span>
-                                </button>
-                              </div>
-                            )}
-                          </td>
-                        );
-                      }
-
-                      return (
-                        <td
-                          key={col.key}
-                          onClick={() => {
-                            setActiveRowIndex(rIdx);
-                            setActiveCellKey(col.key);
-                          }}
-                          className={`relative p-0 h-8 border-r ${
-                            isDark ? 'border-white/10' : 'border-slate-200'
-                          } ${isCellActive ? 'z-20 cell-active-td bg-[#0284c7]' : ''}`}
-                        >
-                          <input
-                            ref={(el) => {
-                              cellRefs.current[`${rIdx}_${col.key}`] = el;
-                            }}
-                            type="text"
-                            inputMode={col.isNumeric ? 'decimal' : 'text'}
-                            value={val}
-                            onChange={(e) => handleCellChange(rIdx, col.key, e.target.value)}
-                            onFocus={() => {
-                              setActiveRowIndex(rIdx);
-                              setActiveCellKey(col.key);
-                            }}
-                            onKeyDown={(e) => handleCellKeyDown(e, rIdx, col.key)}
-                            className={`erp-grid-cell-input ${
-                              isCellActive ? 'cell-active' : ''
-                            } absolute inset-0 w-full h-full block border-0 focus:outline-none font-mono text-xs transition-none px-2 box-border ${
-                              isCellActive
-                                ? 'bg-[#0284c7] text-white font-bold placeholder-white/70'
-                                : isDark
-                                ? 'bg-transparent text-slate-100 hover:bg-white/10'
-                                : 'bg-transparent text-slate-900 hover:bg-slate-200/40'
-                            } ${
-                              col.align === 'right' ? 'text-right' : col.align === 'center' ? 'text-center' : 'text-left'
-                            } ${
-                              !isCellActive && col.key === 'net_wt'
-                                ? isDark
-                                  ? 'font-bold text-emerald-400'
-                                  : 'font-bold text-emerald-700'
-                                : ''
-                            }`}
-                          />
-                        </td>
-                      );
-                    })}
-
-                    {/* Delete Row Action */}
-                    <td className="px-1 py-0.5 text-center">
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          handleDeleteRow(rIdx);
-                        }}
-                        className="text-slate-400 hover:text-rose-600 transition cursor-pointer p-1 rounded"
-                        title="Delete row"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
-                    </td>
-                  </tr>
-                );
-              }))}
-            </tbody>
-          </table>
-        </div>
-
-        {/* ------------------------------------------------------------- */}
-        {/* 4. SUMMARY FOOTER ROW (Gross, Net, Attach, Fine, Qty)         */}
-        {/* ------------------------------------------------------------- */}
-        <div
-          className={`border-t px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-xs font-mono font-semibold shrink-0 tabular-nums ${
-            isDark
-              ? 'bg-white/[0.04] border-white/10 text-slate-200'
-              : 'bg-slate-50 border-slate-200 text-slate-800'
-          }`}
-        >
-          <div className="flex flex-wrap items-center gap-2 sm:gap-3">
-            <span className={`px-2.5 py-1 rounded-lg border shadow-2xs ${isDark ? 'bg-slate-900 border-white/15' : 'bg-white border-slate-300'}`}>
-              Gross Wt.{' '}
-              <span className={`font-bold ml-1 ${isDark ? 'text-white' : 'text-slate-950'}`}>{totals.gross.toFixed(3)}</span>
-            </span>
-            <span className={`px-2.5 py-1 rounded-lg border shadow-2xs ${isDark ? 'bg-emerald-950/50 border-emerald-500/30' : 'bg-emerald-50 border-emerald-200'}`}>
-              Net. Wt{' '}
-              <span className={`font-bold ml-1 ${isDark ? 'text-emerald-300' : 'text-emerald-800'}`}>{totals.net.toFixed(3)}</span>
-            </span>
-            <span className={`px-2.5 py-1 rounded-lg border shadow-2xs ${isDark ? 'bg-slate-900 border-white/15' : 'bg-white border-slate-300'}`}>
-              Attach Wt{' '}
-              <span className={`font-bold ml-1 ${isDark ? 'text-slate-300' : 'text-slate-700'}`}>{totals.attachWt.toFixed(3)}</span>
-            </span>
-            <span className={`px-2.5 py-1 rounded-lg border shadow-2xs ${isDark ? 'bg-amber-950/40 border-amber-500/30' : 'bg-amber-50 border-amber-200'}`}>
-              Fine{' '}
-              <span className={`font-bold ml-1 ${isDark ? 'text-amber-300' : 'text-amber-800'}`}>{totals.fine.toFixed(3)}</span>
-            </span>
-            <span className={`px-2.5 py-1 rounded-lg border shadow-2xs ${isDark ? 'bg-indigo-950/40 border-indigo-500/30' : 'bg-indigo-50 border-indigo-200'}`}>
-              Qty <span className={`font-bold ml-1 ${isDark ? 'text-indigo-300' : 'text-indigo-800'}`}>{totals.qty}</span>
-            </span>
+            <button
+              type="button"
+              onClick={() => {
+                const pendingTags = vaultTaggedItems
+                  .filter((s) => !s.is_printed && s.tag_no)
+                  .map((s) => s.tag_no!);
+                if (pendingTags.length === 0) {
+                  setSavedNotice('No non-printed barcodes pending right now.');
+                  setTimeout(() => setSavedNotice(null), 2200);
+                  return;
+                }
+                setShowBulkPrintModal(true);
+              }}
+              className="px-3 py-1 rounded-lg bg-indigo-700 hover:bg-indigo-800 text-white font-bold text-[11px] flex items-center space-x-1 cursor-pointer"
+            >
+              <Printer className="w-3.5 h-3.5" />
+              <span>Print All Non-Printed ({printStatusCounts.nonPrinted})</span>
+            </button>
           </div>
 
-          <div className="flex items-center space-x-2">
+          {/* Vault Tagged Inventory List with Printed Status & Reverse Barcode -> Loose Action */}
+          <div
+            className={`max-h-52 overflow-y-auto rounded-xl border ${
+              isDark ? 'border-white/15 bg-slate-900/50' : 'border-slate-200 bg-white'
+            }`}
+          >
+            <table className="w-full text-xs border-collapse">
+              <thead
+                className={`sticky top-0 text-[10.5px] font-bold ${
+                  isDark ? 'bg-slate-800 text-slate-200' : 'bg-slate-100 text-slate-700'
+                }`}
+              >
+                <tr>
+                  <th className="px-2.5 py-1.5 text-left">Tag No</th>
+                  <th className="px-2.5 py-1.5 text-left">Item Name</th>
+                  <th className="px-2.5 py-1.5 text-right">Purity</th>
+                  <th className="px-2.5 py-1.5 text-right">Gross Wt</th>
+                  <th className="px-2.5 py-1.5 text-right">Net Wt</th>
+                  <th className="px-2.5 py-1.5 text-center">Print Status</th>
+                  <th className="px-2.5 py-1.5 text-right">Reverse Transfer</th>
+                </tr>
+              </thead>
+              <tbody>
+                {vaultTaggedItems.length === 0 ? (
+                  <tr>
+                    <td colSpan={7} className="py-5 text-center opacity-70">
+                      No barcodes match the "{printStatusFilter}" filter.
+                    </td>
+                  </tr>
+                ) : (
+                  vaultTaggedItems.map((stk) => (
+                    <tr
+                      key={stk.id}
+                      className={`border-t ${isDark ? 'border-white/10' : 'border-slate-100'}`}
+                    >
+                      <td className="px-2.5 py-1.5 font-mono font-bold text-[#97144d]">
+                        {stk.tag_no}
+                      </td>
+                      <td className="px-2.5 py-1.5">{stk.item_name}</td>
+                      <td className="px-2.5 py-1.5 text-right font-mono">{stk.purity}%</td>
+                      <td className="px-2.5 py-1.5 text-right font-mono">{stk.gross_wt.toFixed(3)}g</td>
+                      <td className="px-2.5 py-1.5 text-right font-mono font-bold text-emerald-600">
+                        {stk.net_wt.toFixed(3)}g
+                      </td>
+                      <td className="px-2.5 py-1.5 text-center">
+                        <span
+                          className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                            stk.is_printed
+                              ? 'bg-emerald-500/15 text-emerald-600 border border-emerald-500/30'
+                              : 'bg-amber-500/15 text-amber-600 border border-amber-500/30'
+                          }`}
+                        >
+                          {stk.is_printed ? `Printed (${stk.print_count || 1}x)` : 'Non-Printed'}
+                        </span>
+                      </td>
+                      <td className="px-2.5 py-1.5 text-right">
+                        <button
+                          type="button"
+                          onClick={() => handleUntagBarcodeToLoose(stk)}
+                          className={`px-2 py-0.5 rounded border text-[10.5px] font-semibold cursor-pointer ${
+                            isDark
+                              ? 'border-amber-500/40 text-amber-300 hover:bg-amber-500/20'
+                              : 'border-amber-300 text-amber-800 hover:bg-amber-50'
+                          }`}
+                          title="Move tagged barcode back to Loose Vault Stock"
+                        >
+                          To Loose Stock
+                        </button>
+                      </td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+          </div>
+
+          <ThermalTagPreviewPanel
+            tags={thermalTags}
+            selectedTagId={gridRows[activeRowIndex]?.id || thermalTags[0]?.id}
+            onSelectTag={(tag) => {
+              const idx = gridRows.findIndex((r) => r.id === tag.id);
+              if (idx !== -1) setActiveRowIndex(idx);
+            }}
+            onBulkPrinted={handleMarkTagsPrinted}
+            title="Thermal Dumbbell Label & Barcode View"
+            listTitle="Filtered & Batch Tags"
+            compact={true}
+            companyName={companyName}
+            huidLicense={huidLicense}
+          />
+        </div>
+      ) : (
+        <div
+          className={`flex-1 border rounded-xl overflow-hidden flex flex-col min-h-0 shadow-2xs ${
+            isDark ? 'border-white/15 bg-slate-900/70' : 'border-slate-300 bg-white'
+          }`}
+        >
+          <div className="flex-1 overflow-x-auto overflow-y-auto">
+            <table className="w-full border-collapse text-xs select-none whitespace-nowrap">
+              <thead className="sticky top-0 z-20 bg-gradient-to-r from-[#97144d] via-[#831244] to-[#7a0e3d] text-white border-b border-[#600b30] text-[11px] font-bold shadow-xs">
+                <tr>
+                  <th className="w-8 px-1 py-2 text-center border-r border-white/15">
+                    <input
+                      type="checkbox"
+                      checked={gridRows.length > 0 && selectedPrintRowIds.length === gridRows.length}
+                      onChange={(e) =>
+                        setSelectedPrintRowIds(e.target.checked ? gridRows.map((r) => r.id) : [])
+                      }
+                      className="rounded accent-amber-400 cursor-pointer"
+                      title="Select all for Bulk Print"
+                    />
+                  </th>
+                  <th className="w-9 px-1.5 py-2 text-center border-r border-white/15 text-rose-200">
+                    NO
+                  </th>
+                  {visibleColumns.map((col) => {
+                    const isBeingDragged = draggedHeaderKey === col.key;
+                    const isDragTarget = dragOverHeaderKey === col.key;
+                    return (
+                      <th
+                        key={col.key}
+                        draggable={true}
+                        onDragStart={(e) => {
+                          e.dataTransfer.setData('text/plain', col.key);
+                          e.dataTransfer.effectAllowed = 'move';
+                          setDraggedHeaderKey(col.key);
+                        }}
+                        onDragOver={(e) => {
+                          e.preventDefault();
+                          e.dataTransfer.dropEffect = 'move';
+                          if (dragOverHeaderKey !== col.key) setDragOverHeaderKey(col.key);
+                        }}
+                        onDragLeave={() => {
+                          if (dragOverHeaderKey === col.key) setDragOverHeaderKey(null);
+                        }}
+                        onDrop={(e) => {
+                          e.preventDefault();
+                          const sourceKey = e.dataTransfer.getData('text/plain') || draggedHeaderKey;
+                          if (sourceKey && sourceKey !== col.key) {
+                            handleReorderHeaderColumns(sourceKey, col.key);
+                          }
+                          setDraggedHeaderKey(null);
+                          setDragOverHeaderKey(null);
+                        }}
+                        onDragEnd={() => {
+                          setDraggedHeaderKey(null);
+                          setDragOverHeaderKey(null);
+                        }}
+                        style={{ minWidth: `${Math.max(58, (col.width || 70) - 8)}px` }}
+                        className={`px-2 py-2 border-r border-white/15 select-none cursor-grab active:cursor-grabbing transition-all ${
+                          col.align === 'right'
+                            ? 'text-right'
+                            : col.align === 'center'
+                              ? 'text-center'
+                              : 'text-left'
+                        } ${
+                          isBeingDragged
+                            ? 'opacity-40 bg-black/20'
+                            : isDragTarget
+                              ? 'bg-amber-400 text-slate-950 ring-2 ring-inset ring-white'
+                              : 'hover:bg-white/10'
+                        }`}
+                        title={`System Field: ${col.systemField || col.key} → DB: ${col.dbField || col.key} (Drag to reorder)`}
+                      >
+                        <div
+                          className={`flex items-center gap-1 ${
+                            col.align === 'right'
+                              ? 'justify-end'
+                              : col.align === 'center'
+                                ? 'justify-center'
+                                : 'justify-between'
+                          }`}
+                        >
+                          <span className="truncate">{col.key === 'vat_pct' && activeTab === 'transfer_loose' ? 'GST' : col.label}</span>
+                          <GripVertical className="w-3 h-3 text-rose-200 opacity-75 shrink-0" />
+                        </div>
+                      </th>
+                    );
+                  })}
+                  <th className="w-8 px-1 py-2 text-center text-rose-200 border-l border-white/15">✕</th>
+                </tr>
+              </thead>
+
+              <tbody>
+                {gridRows.length === 0 ? (
+                  <tr>
+                    <td
+                      colSpan={visibleColumns.length + 3}
+                      className={`py-6 text-center text-xs ${isDark ? 'text-slate-400' : 'text-slate-500'}`}
+                    >
+                      Select an <strong>Opening / Loose / Inward Stock Lot</strong> above or click{' '}
+                      <strong>+ Add Row</strong> to begin serial barcode creation.
+                    </td>
+                  </tr>
+                ) : (
+                  gridRows.map((row, rIdx) => {
+                    const isRowSelected = rIdx === activeRowIndex;
+                    const isCheckedForPrint = selectedPrintRowIds.includes(row.id);
+                    const isEven = rIdx % 2 === 0;
+
+                    return (
+                      <tr
+                        key={row.id}
+                        onClick={() => setActiveRowIndex(rIdx)}
+                        className={`border-b transition-colors ${
+                          isDark ? 'border-white/10' : 'border-slate-200'
+                        } ${
+                          isRowSelected
+                            ? isDark
+                              ? 'bg-sky-500/20'
+                              : 'bg-sky-50/70'
+                            : isEven
+                              ? isDark
+                                ? 'bg-slate-900 hover:bg-slate-800/70'
+                                : 'bg-white hover:bg-slate-50'
+                              : isDark
+                                ? 'bg-slate-800/40 hover:bg-slate-800/80'
+                                : 'bg-slate-50/60 hover:bg-slate-100/80'
+                        }`}
+                      >
+                        <td className={`px-1 py-0.5 text-center border-r ${isDark ? 'border-white/10' : 'border-slate-200'}`}>
+                          <input
+                            type="checkbox"
+                            checked={isCheckedForPrint}
+                            onChange={() =>
+                              setSelectedPrintRowIds((prev) =>
+                                prev.includes(row.id)
+                                  ? prev.filter((x) => x !== row.id)
+                                  : [...prev, row.id]
+                              )
+                            }
+                            onClick={(e) => e.stopPropagation()}
+                            className="rounded accent-[#97144d] cursor-pointer"
+                          />
+                        </td>
+
+                        <td
+                          className={`px-1 py-0.5 text-center text-[10px] border-r font-mono ${
+                            isDark ? 'border-white/10' : 'border-slate-200'
+                          } ${
+                            isRowSelected
+                              ? isDark
+                                ? 'bg-sky-600/40 text-white font-bold border-l-2 border-l-sky-400'
+                                : 'bg-sky-100 text-sky-900 font-bold border-l-2 border-l-[#0284c7]'
+                              : isDark
+                                ? 'text-slate-400'
+                                : 'text-slate-500'
+                          }`}
+                        >
+                          {rIdx + 1}
+                        </td>
+
+                        {visibleColumns.map((col) => {
+                          const isCellActive = isRowSelected && activeCellKey === col.key;
+                          const val = (row as any)[col.key] ?? '';
+
+                          if (col.key === 'photo') {
+                            return (
+                              <td
+                                key={col.key}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setActiveRowIndex(rIdx);
+                                  setActiveCellKey('photo');
+                                }}
+                                className={`px-1.5 py-0.5 border-r text-center ${
+                                  isDark ? 'border-white/10' : 'border-slate-200'
+                                } ${isCellActive ? 'ring-2 ring-inset ring-sky-400 bg-sky-500/15' : ''}`}
+                              >
+                                {row.image_url ? (
+                                  <div className="flex items-center justify-center space-x-1.5">
+                                    <button
+                                      ref={(el) => {
+                                        cellRefs.current[`${rIdx}_${col.key}`] = el;
+                                      }}
+                                      type="button"
+                                      data-cell={`barcode:${rIdx}:photo`}
+                                      onFocus={() => {
+                                        setActiveRowIndex(rIdx);
+                                        setActiveCellKey(col.key);
+                                      }}
+                                      onKeyDown={(e) => handleCellKeyDown(e, rIdx, col.key)}
+                                      onClick={() =>
+                                        setImageModalState({
+                                          isOpen: true,
+                                          rowIndex: rIdx,
+                                          mode: 'preview',
+                                        })
+                                      }
+                                      className="relative group w-8 h-8 rounded-lg overflow-hidden border border-amber-500/40 cursor-pointer shrink-0 focus:outline-none focus:ring-2 focus:ring-sky-400"
+                                      title="Click or Space to preview full-size • Tab/Enter to navigate next"
+                                    >
+                                      <img
+                                        src={row.image_url}
+                                        alt={row.tag}
+                                        className="w-full h-full object-cover"
+                                      />
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setGridRows((prev) =>
+                                          prev.map((gr, i) =>
+                                            i === rIdx ? { ...gr, image_url: undefined } : gr
+                                          )
+                                        );
+                                        if (row.tag) onUpdateStockItemImage?.(row.tag, undefined);
+                                      }}
+                                      className="p-1 rounded text-rose-500 hover:bg-rose-500/15 cursor-pointer"
+                                      title="Delete Picture"
+                                    >
+                                      <Trash2 className="w-3 h-3" />
+                                    </button>
+                                  </div>
+                                ) : (
+                                  <div className="flex items-center justify-center">
+                                    <button
+                                      ref={(el) => {
+                                        cellRefs.current[`${rIdx}_${col.key}`] = el;
+                                      }}
+                                      type="button"
+                                      data-cell={`barcode:${rIdx}:photo`}
+                                      onFocus={() => {
+                                        setActiveRowIndex(rIdx);
+                                        setActiveCellKey(col.key);
+                                      }}
+                                      onKeyDown={(e) => handleCellKeyDown(e, rIdx, col.key)}
+                                      onClick={() =>
+                                        setImageModalState({
+                                          isOpen: true,
+                                          rowIndex: rIdx,
+                                          mode: 'choose',
+                                        })
+                                      }
+                                      className={`px-2.5 py-1 rounded-lg bg-[#97144d] hover:bg-[#831244] text-white text-[10.5px] font-bold flex items-center space-x-1 cursor-pointer shadow-2xs focus:outline-none ${
+                                        isCellActive ? 'ring-2 ring-amber-300' : ''
+                                      }`}
+                                      title="Click or Space/F6 to Upload/Capture • Tab/Enter moves to next field"
+                                    >
+                                      <Upload className="w-3 h-3" />
+                                      <span>Upload</span>
+                                    </button>
+                                  </div>
+                                )}
+                              </td>
+                            );
+                          }
+
+                          return (
+                            <td
+                              key={col.key}
+                              onClick={() => {
+                                setActiveRowIndex(rIdx);
+                                setActiveCellKey(col.key);
+                              }}
+                              className={`relative p-0 h-8 border-r ${
+                                isDark ? 'border-white/10' : 'border-slate-200'
+                              } ${isCellActive ? 'z-20 cell-active-td bg-[#0284c7]' : ''}`}
+                            >
+                              <input
+                                ref={(el) => {
+                                  cellRefs.current[`${rIdx}_${col.key}`] = el;
+                                }}
+                                data-cell={`barcode:${rIdx}:${col.key}`}
+                                type="text"
+                                inputMode={col.isNumeric ? 'decimal' : 'text'}
+                                value={val}
+                                onChange={(e) => handleCellChange(rIdx, col.key, e.target.value)}
+                                onFocus={() => {
+                                  setActiveRowIndex(rIdx);
+                                  setActiveCellKey(col.key);
+                                }}
+                                onKeyDown={(e) => handleCellKeyDown(e, rIdx, col.key)}
+                                className={`erp-grid-cell-input ${
+                                  isCellActive ? 'cell-active' : ''
+                                } absolute inset-0 w-full h-full block border-0 focus:outline-none font-mono text-xs px-2 box-border ${
+                                  isCellActive
+                                    ? 'bg-[#0284c7] text-white font-bold placeholder-white/70'
+                                    : isDark
+                                      ? 'bg-transparent text-slate-100 hover:bg-white/10'
+                                      : 'bg-transparent text-slate-900 hover:bg-slate-200/40'
+                                } ${
+                                  col.align === 'right'
+                                    ? 'text-right'
+                                    : col.align === 'center'
+                                      ? 'text-center'
+                                      : 'text-left'
+                                } ${
+                                  !isCellActive && col.key === 'net_wt'
+                                    ? isDark
+                                      ? 'font-bold text-emerald-400'
+                                      : 'font-bold text-emerald-700'
+                                    : ''
+                                }`}
+                              />
+                            </td>
+                          );
+                        })}
+
+                        <td className="px-1 py-0.5 text-center">
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              handleDeleteRow(rIdx);
+                            }}
+                            className="text-slate-400 hover:text-rose-600 transition cursor-pointer p-1 rounded"
+                            title="Delete row (prompts serial tag rearrange)"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </td>
+                      </tr>
+                    );
+                  })
+                )}
+              </tbody>
+            </table>
+          </div>
+
+          {/* Summary Footer Row */}
+          <div
+            className={`border-t px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-xs font-mono font-semibold shrink-0 tabular-nums ${
+              isDark
+                ? 'bg-white/[0.04] border-white/10 text-slate-200'
+                : 'bg-slate-50 border-slate-200 text-slate-800'
+            }`}
+          >
+            <div className="flex flex-wrap items-center gap-2 sm:gap-3">
+              <span className={`px-2.5 py-1 rounded-lg border shadow-2xs ${isDark ? 'bg-slate-900 border-white/15' : 'bg-white border-slate-300'}`}>
+                Gross Wt. <span className="font-bold ml-1">{totals.gross.toFixed(3)}</span>
+              </span>
+              <span className={`px-2.5 py-1 rounded-lg border shadow-2xs ${isDark ? 'bg-emerald-950/50 border-emerald-500/30' : 'bg-emerald-50 border-emerald-200'}`}>
+                Net. Wt <span className="font-bold ml-1 text-emerald-600">{totals.net.toFixed(3)}</span>
+              </span>
+              <span className={`px-2.5 py-1 rounded-lg border shadow-2xs ${isDark ? 'bg-slate-900 border-white/15' : 'bg-white border-slate-300'}`}>
+                Attach Wt <span className="font-bold ml-1">{totals.attachWt.toFixed(3)}</span>
+              </span>
+              <span className={`px-2.5 py-1 rounded-lg border shadow-2xs ${isDark ? 'bg-amber-950/40 border-amber-500/30' : 'bg-amber-50 border-amber-200'}`}>
+                Fine <span className="font-bold ml-1 text-amber-600">{totals.fine.toFixed(3)}</span>
+              </span>
+              <span className={`px-2.5 py-1 rounded-lg border shadow-2xs ${isDark ? 'bg-indigo-950/40 border-indigo-500/30' : 'bg-indigo-50 border-indigo-200'}`}>
+                Qty <span className="font-bold ml-1 text-indigo-600">{totals.qty}</span>
+              </span>
+            </div>
+
             <button
               type="button"
               onClick={() => handleAddRow(true)}
-              className="px-3 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs flex items-center space-x-1 cursor-pointer shadow-xs active:scale-95 transition"
+              className="px-3 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs flex items-center space-x-1 cursor-pointer shadow-xs"
             >
               <Plus className="w-3.5 h-3.5" />
               <span>Add Row</span>
             </button>
           </div>
         </div>
-      </div>
       )}
 
-      {/* ------------------------------------------------------------- */}
-      {/* 5. BOTTOM ACTION BUTTONS                                      */}
-      {/* ------------------------------------------------------------- */}
+      {/* 7. BOTTOM ACTION BAR (Includes All 8 Transfer Buttons: GetWt, Download, Save, Delete, Clear, Close, Print Barcode, GS) */}
       <div className="pt-2.5 flex flex-wrap items-center justify-between gap-2 shrink-0">
         <div className="flex flex-wrap items-center gap-1.5">
           <button
             type="button"
+            onClick={handleGetWeight}
+            className="px-3 py-1.5 rounded-lg text-xs font-bold bg-amber-500 hover:bg-amber-600 text-slate-950 shadow-xs transition cursor-pointer flex items-center space-x-1"
+          >
+            <Scale className="w-3.5 h-3.5" />
+            <span>GetWt</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={handleDownloadCsv}
+            className={`px-3 py-1.5 rounded-lg text-xs font-semibold border shadow-2xs transition cursor-pointer flex items-center space-x-1 ${
+              isDark
+                ? 'bg-sky-500/15 text-sky-300 border-sky-500/30 hover:bg-sky-500/25'
+                : 'bg-sky-50 text-sky-800 border-sky-200 hover:bg-sky-100'
+            }`}
+            title={downloadURD ? 'Load Pending URD/Inward Items or Export CSV' : 'Download Transfer / Barcode CSV'}
+          >
+            <Download className="w-3.5 h-3.5" />
+            <span>Download</span>
+          </button>
+
+          <button
+            type="button"
             onClick={handleSaveAll}
-            className="px-4 py-1.5 rounded-lg text-xs font-bold bg-[#97144d] hover:bg-[#831244] text-white shadow-xs transition cursor-pointer flex items-center space-x-1.5 active:scale-95"
+            className="px-4 py-1.5 rounded-lg text-xs font-bold bg-[#97144d] hover:bg-[#831244] text-white shadow-xs transition cursor-pointer flex items-center space-x-1.5"
           >
             <Check className="w-3.5 h-3.5" />
             <span>Save</span>
@@ -1887,8 +2396,7 @@ export const BarcodeView: React.FC<BarcodeViewProps> = ({
             type="button"
             onClick={handleAssignUniqueBarcodesToGrid}
             disabled={gridRows.length === 0}
-            className="px-3 py-1.5 rounded-lg text-xs font-bold bg-emerald-600 hover:bg-emerald-700 disabled:opacity-40 text-white shadow-xs transition cursor-pointer flex items-center space-x-1.5 active:scale-95"
-            title="Assign unique non-colliding barcodes to every row"
+            className="px-3 py-1.5 rounded-lg text-xs font-bold bg-emerald-600 hover:bg-emerald-700 disabled:opacity-40 text-white shadow-xs transition cursor-pointer flex items-center space-x-1.5"
           >
             <RefreshCw className="w-3.5 h-3.5" />
             <span>Unique Barcodes</span>
@@ -1903,244 +2411,348 @@ export const BarcodeView: React.FC<BarcodeViewProps> = ({
                 setActiveTab('barcode_printing');
               }
             }}
-            className="px-3.5 py-1.5 rounded-lg text-xs font-bold bg-indigo-700 hover:bg-indigo-800 text-white shadow-xs transition cursor-pointer flex items-center space-x-1.5 active:scale-95"
+            className="px-3.5 py-1.5 rounded-lg text-xs font-bold bg-indigo-700 hover:bg-indigo-800 text-white shadow-xs transition cursor-pointer flex items-center space-x-1.5"
           >
             <Printer className="w-3.5 h-3.5" />
             <span>
               {gridRows.length > 0 && selectedPrintRowIds.length > 0
-                ? `Bulk Print (${selectedPrintRowIds.length})`
-                : activeTab === 'barcode_printing'
-                ? 'Thermal Preview Active'
+                ? `Print Barcode (${selectedPrintRowIds.length})`
                 : 'Print Barcode'}
             </span>
           </button>
 
           <button
             type="button"
-            onClick={() => alert(`📊 GS (Gold Scheme Summary):\nGross Wt: ${totals.gross}g\nFine Gold: ${totals.fine}g\nActive Rate: ₹${goldRate}/g`)}
+            onClick={() => setShowColumnModal(true)}
             className={`px-3 py-1.5 rounded-lg text-xs font-bold border shadow-2xs transition cursor-pointer flex items-center space-x-1 ${
               isDark
                 ? 'bg-amber-500/15 text-amber-300 border-amber-500/30 hover:bg-amber-500/25'
                 : 'bg-amber-50 text-amber-900 border-amber-300 hover:bg-amber-100'
             }`}
-            title="Gold Scheme Summary"
+            title="GS: Additional Column Configuration & Grid Settings"
           >
-            <Sparkles className="w-3.5 h-3.5 text-amber-500" />
+            <Settings2 className="w-3.5 h-3.5 text-amber-500" />
             <span>GS</span>
           </button>
         </div>
 
-        <div className="flex items-center space-x-2">
-          <button
-            type="button"
-            onClick={() => {
-              if (onNavigateToSingleBarcode) onNavigateToSingleBarcode();
-              else alert('Navigating to Single Item Master barcode screen.');
-            }}
-            className="px-4 py-1.5 rounded-lg text-xs font-bold bg-gradient-to-r from-[#97144d] to-[#831244] hover:from-[#831244] hover:to-[#600b30] text-white shadow-xs transition cursor-pointer flex items-center space-x-1.5 active:scale-95"
-          >
-            <span>Create Single Barcode</span>
-            <ArrowRight className="w-3.5 h-3.5" />
-          </button>
-        </div>
+        <button
+          type="button"
+          onClick={() => {
+            if (onNavigateToSingleBarcode) onNavigateToSingleBarcode();
+          }}
+          className="px-4 py-1.5 rounded-lg text-xs font-bold bg-gradient-to-r from-[#97144d] to-[#831244] hover:from-[#831244] hover:to-[#600b30] text-white shadow-xs transition cursor-pointer flex items-center space-x-1.5"
+        >
+          <span>Create Single Barcode</span>
+          <ArrowRight className="w-3.5 h-3.5" />
+        </button>
       </div>
 
- {/* ------------------------------------------------------------- */}
- {/* MODAL: CONFIGURE COLUMNS (Drag and Drop List + Up/Down) */}
- {/* ------------------------------------------------------------- */}
- {showColumnModal && (
- <div className="fixed inset-0 z-[100] flex items-center justify-center p-3 bg-black/60 animate-in fade-in duration-150">
- <div className={`w-full max-w-lg border rounded-xl shadow-2xl overflow-hidden flex flex-col max-h-[85vh] ${
-   isDark ? 'bg-[#0b1324] border-white/20 text-white' : 'bg-white border-slate-300 text-slate-900'
- }`}>
- {/* Modal Header */}
- <div className="px-4 py-2.5 bg-gradient-to-r from-[#97144d] via-[#831244] to-[#600b30] text-white flex items-center justify-between shrink-0">
- <div className="flex items-center space-x-2">
- <Settings2 className="w-4 h-4 text-amber-300" />
- <span className="text-xs font-bold text-white tracking-wide">
- Configure Table Columns & Grid Layout
- </span>
- <span className="px-2 py-0.5 rounded-full bg-white/20 text-[10px] font-mono font-bold text-amber-200">
- {columns.filter((c) => c.visible).length}/{columns.length} Active
- </span>
- </div>
- <button
- type="button"
- onClick={() => setShowColumnModal(false)}
- className="p-1 rounded-lg text-rose-200 hover:text-white hover:bg-white/15 transition cursor-pointer"
- >
- <X className="w-4 h-4" />
- </button>
- </div>
+      {/* MODAL 1: ADDITIONAL COLUMN CONFIGURATION (All 54 System Fields, No Duplicate Mapping, Upload Toggle) */}
+      {showColumnModal &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            data-modal-layer="true"
+            className="fixed inset-0 z-[125] flex items-center justify-center p-3 bg-black/60 backdrop-blur-[2px] animate-in fade-in duration-150"
+            onMouseDown={(e) => {
+              if (e.target === e.currentTarget) setShowColumnModal(false);
+            }}
+          >
+            <div
+              className={`w-full max-w-2xl border rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[88vh] ${
+                isDark
+                  ? 'bg-[#0b1324] border-white/20 text-white'
+                  : 'bg-white border-slate-300 text-slate-900'
+              }`}
+            >
+              <div className="px-4 py-2.5 bg-gradient-to-r from-[#97144d] via-[#831244] to-[#600b30] text-white flex items-center justify-between shrink-0">
+                <div className="flex items-center space-x-2">
+                  <Settings2 className="w-4 h-4 text-amber-300" />
+                  <div>
+                    <span className="text-xs font-bold tracking-wide block">
+                      Additional Column Configuration (Org: {branchLabel})
+                    </span>
+                    <span className="text-[10px] text-rose-100 opacity-90">
+                      Configure all {columns.length} unique system fields, custom display names &amp; Upload column visibility
+                    </span>
+                  </div>
+                </div>
+                <div className="flex items-center space-x-2">
+                  <span className="px-2 py-0.5 rounded-full bg-white/20 text-[10px] font-mono font-bold text-amber-200">
+                    {columns.filter((c) => c.visible).length}/{columns.length} Visible
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setShowColumnModal(false)}
+                    className="p-1 rounded-lg text-rose-200 hover:text-white hover:bg-white/15 cursor-pointer"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+              </div>
 
- {/* Modal Body */}
- <div className="p-3 space-y-2.5 overflow-y-auto flex-1">
- <div className={`text-[11px] ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
- <span>Check/uncheck fields to show or hide. <strong>Drag items up/down</strong> or click arrows to change column order.</span>
- </div>
+              <div className="p-3 space-y-2.5 overflow-y-auto flex-1">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="relative flex-1 min-w-[200px]">
+                    <Search className="w-3.5 h-3.5 absolute left-2.5 top-2 text-slate-400" />
+                    <input
+                      data-ignore-dirty="true"
+                      type="text"
+                      value={columnSearch}
+                      onChange={(e) => setColumnSearch(e.target.value)}
+                      placeholder="Search system field, display name, or DB field..."
+                      className={`w-full pl-8 pr-2.5 py-1.5 rounded-lg border text-xs ${inputCls}`}
+                    />
+                  </div>
+                  <select
+                    data-ignore-dirty="true"
+                    value={columnGroupFilter}
+                    onChange={(e) => setColumnGroupFilter(e.target.value)}
+                    className={`px-2.5 py-1.5 rounded-lg border text-xs ${inputCls}`}
+                  >
+                    <option value="All">All Field Groups ({columns.length})</option>
+                    <option value="Core">Core</option>
+                    <option value="Weight">Weight</option>
+                    <option value="Stone & Diamond">Stone &amp; Diamond</option>
+                    <option value="Making & Pricing">Making &amp; Pricing</option>
+                    <option value="Purchase Info">Purchase Info</option>
+                    <option value="Metadata">Metadata</option>
+                  </select>
+                </div>
 
- {/* Quick Presets */}
- <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
- <span className={`font-semibold ${isDark ? 'text-slate-300' : 'text-slate-700'}`}>Quick Presets:</span>
- <button
- type="button"
- onClick={resetColumns}
- className={`px-2.5 py-0.5 rounded border cursor-pointer font-medium ${
-   isDark ? 'border-white/20 hover:bg-white/10 text-slate-200' : 'border-slate-200 hover:bg-slate-100 text-slate-700'
- }`}
- >
- Standard (Photo Match)
- </button>
- <button
- type="button"
- onClick={() => setColumns((prev) => prev.map((c) => ({ ...c, visible: true })))}
- className={`px-2.5 py-0.5 rounded border cursor-pointer font-medium ${
-   isDark ? 'border-white/20 hover:bg-white/10 text-slate-200' : 'border-slate-200 hover:bg-slate-100 text-slate-700'
- }`}
- >
- Show All Columns
- </button>
- <button
- type="button"
- onClick={() =>
- setColumns((prev) =>
- prev.map((c) => ({
- ...c,
- visible: ['tag', 'gross_wt', 'net_wt', 'purity', 'qty', 'mkg_gm'].includes(c.key),
- }))
- )
- }
- className={`px-2.5 py-0.5 rounded border cursor-pointer font-medium ${
-   isDark ? 'border-white/20 hover:bg-white/10 text-slate-200' : 'border-slate-200 hover:bg-slate-100 text-slate-700'
- }`}
- >
- Compact
- </button>
- </div>
+                <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                  <span className="font-semibold opacity-75">Presets:</span>
+                  <button
+                    type="button"
+                    onClick={resetColumns}
+                    className={`px-2.5 py-0.5 rounded border cursor-pointer font-medium ${inputCls}`}
+                  >
+                    Standard
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const next = columns.map((c) => ({ ...c, visible: true }));
+                      setColumns(next);
+                      persistColumns(next);
+                    }}
+                    className={`px-2.5 py-0.5 rounded border cursor-pointer font-medium ${inputCls}`}
+                  >
+                    Show All ({columns.length})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const transferCols = columns.map((c) => ({
+                        ...c,
+                        visible: TRANSFER_REQUIRED_KEYS.has(c.key),
+                      }));
+                      setColumns(transferCols);
+                      persistColumns(transferCols);
+                    }}
+                    className={`px-2.5 py-0.5 rounded border cursor-pointer font-medium ${inputCls}`}
+                  >
+                    Stock Transfer Columns
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => toggleColumnVisibility('photo')}
+                    className={`px-2.5 py-0.5 rounded border cursor-pointer font-bold ${
+                      columns.find((c) => c.key === 'photo')?.visible
+                        ? 'bg-emerald-500/15 text-emerald-500 border-emerald-500/30'
+                        : 'bg-rose-500/15 text-rose-500 border-rose-500/30'
+                    }`}
+                  >
+                    Upload Column: {columns.find((c) => c.key === 'photo')?.visible ? 'Active' : 'Hidden'}
+                  </button>
+                </div>
 
- {/* Draggable Column Items List */}
- <div className={`space-y-1 max-h-64 overflow-y-auto pr-1 border rounded-lg p-2 ${
-   isDark ? 'border-white/15 bg-white/[0.03]' : 'border-slate-200 bg-slate-50'
- }`}>
- {columns.map((col, idx) => {
- const isBeingDragged = draggedModalIdx === idx;
- const isDragTarget = dragOverModalIdx === idx;
+                <div
+                  className={`space-y-1 max-h-72 overflow-y-auto pr-1 border rounded-lg p-2 ${
+                    isDark ? 'border-white/15 bg-white/[0.03]' : 'border-slate-200 bg-slate-50'
+                  }`}
+                >
+                  {filteredModalColumns.map(({ col, idx }) => {
+                    const isBeingDragged = draggedModalIdx === idx;
+                    const isDragTarget = dragOverModalIdx === idx;
+                    return (
+                      <div
+                        key={col.key}
+                        draggable={true}
+                        onDragStart={(e) => {
+                          setDraggedModalIdx(idx);
+                          e.dataTransfer.setData('text/plain', String(idx));
+                        }}
+                        onDragOver={(e) => {
+                          e.preventDefault();
+                          if (dragOverModalIdx !== idx) setDragOverModalIdx(idx);
+                        }}
+                        onDrop={(e) => {
+                          e.preventDefault();
+                          if (draggedModalIdx !== null && draggedModalIdx !== idx) {
+                            handleReorderModalColumns(draggedModalIdx, idx);
+                          }
+                          setDraggedModalIdx(null);
+                          setDragOverModalIdx(null);
+                        }}
+                        onDragEnd={() => {
+                          setDraggedModalIdx(null);
+                          setDragOverModalIdx(null);
+                        }}
+                        className={`flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg text-xs border ${
+                          isBeingDragged
+                            ? 'opacity-40 border-dashed border-amber-500'
+                            : isDragTarget
+                              ? 'border-amber-500 ring-1 ring-amber-500'
+                              : col.visible
+                                ? isDark
+                                  ? 'bg-slate-800 border-white/15 text-white'
+                                  : 'bg-white border-slate-200 text-slate-900'
+                                : isDark
+                                  ? 'opacity-60 border-transparent bg-white/5'
+                                  : 'opacity-65 border-transparent bg-slate-100/60'
+                        }`}
+                      >
+                        <div className="flex items-center space-x-2 flex-1 min-w-0">
+                          <GripVertical className="w-3.5 h-3.5 text-slate-400 shrink-0 cursor-grab" />
+                          <input
+                            type="checkbox"
+                            checked={col.visible}
+                            onChange={() => toggleColumnVisibility(col.key)}
+                            className="rounded accent-[#97144d] cursor-pointer shrink-0"
+                          />
+                          <input
+                            type="text"
+                            data-ignore-dirty="true"
+                            value={col.label}
+                            onChange={(e) => updateColumnDisplayName(col.key, e.target.value)}
+                            className={`w-36 px-1.5 py-0.5 rounded border text-xs font-semibold ${inputCls}`}
+                            title="Customize display header name"
+                          />
+                          <span className="text-[10px] font-mono opacity-65 truncate">
+                            {col.systemField} → {col.dbField}
+                          </span>
+                        </div>
 
- return (
- <div
- key={col.key}
- draggable={true}
- onDragStart={(e) => {
- setDraggedModalIdx(idx);
- e.dataTransfer.setData('text/plain', String(idx));
- e.dataTransfer.effectAllowed = 'move';
- }}
- onDragOver={(e) => {
- e.preventDefault();
- e.dataTransfer.dropEffect = 'move';
- if (dragOverModalIdx !== idx) setDragOverModalIdx(idx);
- }}
- onDragLeave={() => {
- if (dragOverModalIdx === idx) setDragOverModalIdx(null);
- }}
- onDrop={(e) => {
- e.preventDefault();
- if (draggedModalIdx !== null && draggedModalIdx !== idx) {
- handleReorderModalColumns(draggedModalIdx, idx);
- }
- setDraggedModalIdx(null);
- setDragOverModalIdx(null);
- }}
- onDragEnd={() => {
- setDraggedModalIdx(null);
- setDragOverModalIdx(null);
- }}
- className={`flex items-center justify-between px-2.5 py-1.5 rounded-lg text-xs transition cursor-grab active:cursor-grabbing border ${
- isBeingDragged
- ? 'opacity-40 border-dashed border-amber-500 bg-amber-500/10'
- : isDragTarget
- ? 'border-amber-500 bg-amber-500/20 ring-2 ring-amber-500'
- : col.visible
- ? isDark
-   ? 'bg-slate-800 border-white/15 shadow-2xs font-semibold text-white'
-   : 'bg-white border-slate-200 shadow-2xs font-semibold text-slate-900'
- : isDark
- ? 'opacity-50 hover:opacity-80 border-transparent bg-white/5'
- : 'opacity-50 hover:opacity-80 border-transparent bg-slate-100/50'
- }`}
- >
- <div className="flex items-center space-x-2.5 flex-1 min-w-0">
- <GripVertical className="w-3.5 h-3.5 text-slate-400 shrink-0 cursor-grab" />
- <input
- type="checkbox"
- checked={col.visible}
- onChange={() => toggleColumnVisibility(col.key)}
- className="rounded border-slate-300 accent-[#97144d] cursor-pointer"
- />
- <span className="truncate">
- {col.label}
- </span>
- {col.isNumeric && (
- <span className="text-[10px] font-mono text-slate-400 ml-1">123</span>
- )}
- </div>
+                        <div className="flex items-center space-x-1 shrink-0">
+                          <button
+                            type="button"
+                            disabled={idx === 0}
+                            onClick={() => moveColumn(idx, 'up')}
+                            className="p-1 rounded disabled:opacity-20 cursor-pointer hover:bg-white/10"
+                            title="Move Column Up"
+                          >
+                            <ArrowUp className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            disabled={idx === columns.length - 1}
+                            onClick={() => moveColumn(idx, 'down')}
+                            className="p-1 rounded disabled:opacity-20 cursor-pointer hover:bg-white/10"
+                            title="Move Column Down"
+                          >
+                            <ArrowDown className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
 
- {/* Reorder Buttons (Move Up / Move Down) */}
- <div className="flex items-center space-x-1 shrink-0">
- <button
- type="button"
- disabled={idx === 0}
- onClick={() => moveColumn(idx, 'up')}
- className={`p-1 rounded disabled:opacity-20 cursor-pointer ${isDark ? 'hover:bg-white/10' : 'hover:bg-slate-200'}`}
- title="Move Column Up"
- >
- <ArrowUp className="w-3.5 h-3.5" />
- </button>
- <button
- type="button"
- disabled={idx === columns.length - 1}
- onClick={() => moveColumn(idx, 'down')}
- className={`p-1 rounded disabled:opacity-20 cursor-pointer ${isDark ? 'hover:bg-white/10' : 'hover:bg-slate-200'}`}
- title="Move Column Down"
- >
- <ArrowDown className="w-3.5 h-3.5" />
- </button>
- </div>
- </div>
- );
- })}
- </div>
- </div>
+              <div
+                className={`px-4 py-2.5 border-t flex items-center justify-between shrink-0 ${
+                  isDark ? 'bg-[#080f1d] border-white/10' : 'bg-slate-50 border-slate-200'
+                }`}
+              >
+                <button
+                  type="button"
+                  onClick={resetColumns}
+                  className="px-3 py-1 text-xs flex items-center space-x-1 cursor-pointer opacity-80 hover:opacity-100"
+                >
+                  <RotateCcw className="w-3 h-3" />
+                  <span>Reset Default</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    persistColumns(columns);
+                    setShowColumnModal(false);
+                    setSavedNotice('Grid configuration saved for organization.');
+                    setTimeout(() => setSavedNotice(null), 2200);
+                  }}
+                  className="px-4 py-1.5 rounded-lg text-xs font-bold bg-[#97144d] text-white hover:bg-[#831244] shadow-xs cursor-pointer flex items-center space-x-1"
+                >
+                  <Check className="w-3.5 h-3.5" />
+                  <span>Apply &amp; Save Config</span>
+                </button>
+              </div>
+            </div>
+          </div>,
+          document.body
+        )}
 
- {/* Modal Footer */}
- <div className={`px-4 py-2.5 border-t flex items-center justify-between shrink-0 ${
-   isDark ? 'bg-[#080f1d] border-white/10' : 'bg-slate-50 border-slate-200'
- }`}>
- <button
- type="button"
- onClick={resetColumns}
- className={`px-3 py-1 text-xs flex items-center space-x-1 cursor-pointer ${
-   isDark ? 'text-slate-300 hover:text-white' : 'text-slate-600 hover:text-slate-900'
- }`}
- >
- <RotateCcw className="w-3 h-3" />
- <span>Reset to Default</span>
- </button>
+      {/* MODAL 2: ROW DELETE SERIAL REARRANGE PROMPT */}
+      {deleteConfirmModal?.isOpen &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            data-modal-layer="true"
+            className="fixed inset-0 z-[130] flex items-center justify-center p-4 bg-black/60 backdrop-blur-[2px]"
+            onMouseDown={(e) => {
+              if (e.target === e.currentTarget) setDeleteConfirmModal(null);
+            }}
+          >
+            <div
+              className={`w-full max-w-md rounded-2xl border shadow-2xl p-4 space-y-3 ${
+                isDark
+                  ? 'bg-[#0f172a] border-white/20 text-white'
+                  : 'bg-white border-slate-200 text-slate-900'
+              }`}
+            >
+              <div className="flex items-start space-x-3">
+                <div className="p-2 rounded-xl bg-amber-500/15 text-amber-500 border border-amber-500/30 shrink-0">
+                  <AlertTriangle className="w-5 h-5" />
+                </div>
+                <div className="space-y-1">
+                  <h3 className="text-sm font-bold">
+                    Delete Barcode Row ({deleteConfirmModal.tagNo})
+                  </h3>
+                  <p className={`text-xs leading-relaxed ${isDark ? 'text-slate-300' : 'text-slate-600'}`}>
+                    Do you want to rearrange the barcode numbers/tags after deleting this row?
+                  </p>
+                </div>
+              </div>
+              <div className="flex flex-wrap justify-end gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => setDeleteConfirmModal(null)}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-semibold border cursor-pointer ${inputCls}`}
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  onClick={() => executeDeleteRow(deleteConfirmModal.rowIndex, false)}
+                  className="px-3 py-1.5 rounded-lg text-xs font-bold bg-slate-600 hover:bg-slate-700 text-white cursor-pointer"
+                >
+                  No, Keep Existing Tags
+                </button>
+                <button
+                  type="button"
+                  onClick={() => executeDeleteRow(deleteConfirmModal.rowIndex, true)}
+                  className="px-3 py-1.5 rounded-lg text-xs font-bold bg-[#97144d] hover:bg-[#831244] text-white cursor-pointer"
+                >
+                  Yes, Rearrange Tags Serially
+                </button>
+              </div>
+            </div>
+          </div>,
+          document.body
+        )}
 
- <button
- type="button"
- onClick={() => setShowColumnModal(false)}
- className="px-4 py-1.5 rounded-lg text-xs font-bold bg-[#97144d] text-white hover:bg-[#831244] shadow-xs transition cursor-pointer flex items-center space-x-1"
- >
- <Check className="w-3.5 h-3.5" />
- <span>Apply & Save Layout</span>
- </button>
- </div>
- </div>
- </div>
- )}
-
-      {/* MODAL: BARCODE ITEM PHOTO UPLOAD / CAPTURE / PREVIEW */}
+      {/* MODAL 3: BARCODE ITEM PHOTO UPLOAD / CAPTURE / PREVIEW */}
       <BarcodeImageCaptureModal
         isOpen={imageModalState.isOpen}
         onClose={() => setImageModalState((s) => ({ ...s, isOpen: false }))}
@@ -2170,11 +2782,18 @@ export const BarcodeView: React.FC<BarcodeViewProps> = ({
         }}
       />
 
-      {/* MODAL: BULK THERMAL BARCODE PRINT SHEET */}
+      {/* MODAL 4: BULK THERMAL BARCODE PRINT SHEET */}
       <BulkBarcodePrintSheetModal
         isOpen={showBulkPrintModal}
         onClose={() => setShowBulkPrintModal(false)}
-        tags={thermalTags.filter((t) => selectedPrintRowIds.includes(t.id))}
+        tags={
+          activeTab === 'barcode_printing'
+            ? thermalTags.filter((_, idx) =>
+                vaultTaggedItems.some((v) => !v.is_printed && `stock-${v.id}` === thermalTags[idx]?.id)
+              )
+            : thermalTags.filter((t) => selectedPrintRowIds.includes(t.id))
+        }
+        onAfterPrint={handleMarkTagsPrinted}
         companyName={companyName}
         huidLicense={huidLicense}
       />

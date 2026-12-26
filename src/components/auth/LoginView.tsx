@@ -201,6 +201,11 @@ export const LoginView: React.FC<LoginViewProps> = ({
       return;
     }
 
+    if (activeTenant.plan_status === 'Suspended' || activeTenant.status === 'Inactive') {
+      setErrorMsg(`Organization "${activeTenant.company_name}" access is suspended.`);
+      return;
+    }
+
     const staffMatch = staffUsers.find((u) => u.code.toUpperCase() === codeClean);
     const demoMatch = activeTenant.is_demo
       ? DEMO_USERS.find((u) => u.code.toUpperCase() === codeClean)
@@ -210,8 +215,8 @@ export const LoginView: React.FC<LoginViewProps> = ({
       setErrorMsg(`Invalid Employee Code for ${activeTenant.company_name}. Authorized tenant credentials required.`);
       return;
     }
-    if (staffMatch && staffMatch.status === 'Suspended') {
-      setErrorMsg('Account Suspended. Contact Showroom Owner to restore access.');
+    if (staffMatch && (String(staffMatch.status) === 'Suspended' || String(staffMatch.status) === 'Inactive')) {
+      setErrorMsg('Account Suspended / Inactive. Contact Showroom Super Admin to activate access.');
       return;
     }
 
@@ -221,23 +226,39 @@ export const LoginView: React.FC<LoginViewProps> = ({
       return;
     }
 
+    const resolvedBranchCheck = activeBranchesList.find(
+      (b) => String(b.id) === String(staffMatch?.branchId ?? branchId)
+    );
+    if (resolvedBranchCheck && resolvedBranchCheck.status === 'Inactive') {
+      setErrorMsg(`Assigned branch "${resolvedBranchCheck.name}" is currently marked Inactive.`);
+      return;
+    }
+
     setIsLoading(true);
     setTimeout(() => {
       setIsLoading(false);
       const userName = staffMatch ? staffMatch.name : (demoMatch?.name || 'Staff Member');
       const userRole: UserRole = staffMatch ? staffMatch.role : (demoMatch?.role || 'Cashier');
+      const userRoles: UserRole[] =
+        staffMatch?.roles && staffMatch.roles.length > 0 ? staffMatch.roles : [userRole];
       const assignedBranchId = staffMatch?.branchId ?? demoMatch?.branchId ?? branchId;
       const isBranchRestricted = userRole === 'Cashier' || userRole === 'Karagir' || userRole === 'Vendor';
       const fallbackBrId = activeBranchesList[0]?.id || 'mumbai';
       const bId: BranchId = isBranchRestricted
         ? (assignedBranchId !== 'all' ? assignedBranchId : fallbackBrId)
-        : (userRole === 'Owner' ? branchId : (demoMatch ? demoMatch.branchId : assignedBranchId));
+        : (userRole === 'Owner' || userRole === 'Super Admin'
+            ? branchId
+            : (demoMatch ? demoMatch.branchId : assignedBranchId));
 
       const matchedBranch = activeBranchesList.find((b) => b.id === bId);
       onLoginSuccess({
         code: codeClean,
         name: userName,
         role: userRole,
+        roles: userRoles,
+        module_permissions: staffMatch?.module_permissions,
+        isOwner: staffMatch?.isOwner || codeClean === 'OWNER-01',
+        status: staffMatch?.status || 'Active',
         branch: matchedBranch ? `${matchedBranch.name} (${matchedBranch.license || matchedBranch.code})` : branch,
         branchId: bId,
         tenantId: activeTenant.id,
@@ -317,8 +338,12 @@ export const LoginView: React.FC<LoginViewProps> = ({
       setErrorMsg(`Mobile number not registered in ${activeTenant.company_name} Vendor / Karagir Master.`);
       return;
     }
-    if (chosen.type === 'vendor' && chosen.vendor.portal_access_enabled === false) {
-      setErrorMsg('Portal access is disabled for this vendor by Showroom Admin.');
+    if (chosen.type === 'vendor' && (chosen.vendor.portal_access_enabled === false || (chosen.vendor as any).status === 'Inactive')) {
+      setErrorMsg('Portal access is disabled or inactive for this vendor.');
+      return;
+    }
+    if (chosen.type === 'karagir' && (chosen.karagir.status === 'Inactive' || (chosen.karagir as any).portal_access_enabled === false)) {
+      setErrorMsg('Portal access is disabled or inactive for this Karagir.');
       return;
     }
 
