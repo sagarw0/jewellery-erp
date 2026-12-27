@@ -589,7 +589,7 @@ export const ThermalTagPreviewPanel: React.FC<ThermalTagPreviewPanelProps> = ({
                     <span>{t.tagNo}</span>
                     <span className={isDark ? 'text-amber-300' : 'text-amber-600'}>{t.huid || 'NO-HUID'}</span>
                   </div>
-                  <div className={`text-[10px] truncate ${mutedText}`}>{t.itemName}</div>
+                  <div className={`text-[10.5px] font-semibold leading-snug break-words ${mutedText}`}>{t.itemName}</div>
                   <div className="text-[10px] font-mono text-emerald-500 flex justify-between mt-0.5">
                     <span>Gr: {formatWeight(t.grossWt)}</span>
                     <span>Net: {formatWeight(t.netWt)}</span>

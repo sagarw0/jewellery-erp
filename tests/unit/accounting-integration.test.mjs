@@ -1264,8 +1264,10 @@ try {
   assert.equal(openWithLoss.diamondGrams, 0.2);
   assert.equal(openWithLoss.nonMetalDeductionWt, 1.45);
   assert.equal(openWithLoss.netWt, 13.55);
+  assert.equal(openWithLoss.netWtAfterLoss, 13.1);
   assert.equal(openWithLoss.totalBagWt, 0.5);
-  assert.equal(openWithLoss.finalWt, 13.1);
+  assert.equal(openWithLoss.fineWt, 12);
+  assert.equal(openWithLoss.finalWt, 12);
   assert.equal(openWithLoss.lossValueReduction, 4500);
   assert.equal(openWithLoss.metalValue, 131000);
   assert.equal(openWithLoss.grossMakingAmt, 10480);
@@ -1277,6 +1279,14 @@ try {
     openWithLoss.computedTotalValue < openNoLoss.computedTotalValue,
     'Gold loss must reduce Opening Stock total valuation'
   );
+
+  // Verify Opening Stock Final Wt recalculates on Purity basis (18K 75%, 22K 91.6%, Wastage, Non group)
+  const open18kPurity = calcEng.calculateOpeningStockMetrics({ grossWt: 15, blackBeeds: 0.3, stoneWt: 0.7, diamondWt: 1.0, bagWt: 0.25, qty: 2, purity: 75.0, lossWt: 0.45, salesWastagePct: 0, metalRatePerGm: 8671 });
+  assert.equal(open18kPurity.finalWt, 9.825, '13.100g @ 75% Purity must compute 9.825g Final Weight');
+  const open22kWithWastage = calcEng.calculateOpeningStockMetrics({ grossWt: 10, purity: 91.6, salesWastagePct: 2.0, metalRatePerGm: 10000 });
+  assert.equal(open22kWithWastage.finalWt, 9.36, '10g @ 91.6% Purity + 2% Wastage must compute 9.360g Final Weight');
+  const openNonGroup = calcEng.calculateOpeningStockMetrics({ grossWt: 15, blackBeeds: 0.3, stoneWt: 0.7, diamondWt: 1.0, bagWt: 0.25, qty: 2, purity: 0, isNonPurityGroup: true, lossWt: 0.45, salesWastagePct: 0 });
+  assert.equal(openNonGroup.finalWt, 13.1, 'Non group with Purity omitted keeps physical Net Weight after loss');
 
   // TDS threshold checks
   assert.equal(calcEng.TDS_PURCHASE_THRESHOLD, 5000000);

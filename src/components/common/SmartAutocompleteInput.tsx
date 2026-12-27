@@ -61,7 +61,12 @@ export function SmartAutocompleteInput<T>({
   const { isDark } = useTheme();
   const [isOpen, setIsOpen] = useState(false);
   const [highlightedIdx, setHighlightedIdx] = useState(0);
-  const [rect, setRect] = useState<{ top: number; left: number; width: number } | null>(null);
+  const [rect, setRect] = useState<{
+    top: number;
+    bottom: number;
+    left: number;
+    width: number;
+  } | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
 
   const filtered = useMemo(() => {
@@ -82,9 +87,10 @@ export function SmartAutocompleteInput<T>({
     if (!el) return;
     const r = el.getBoundingClientRect();
     setRect({
-      top: r.bottom + 4,
+      top: r.top,
+      bottom: r.bottom + 4,
       left: r.left,
-      width: Math.max(r.width, 250),
+      width: Math.max(r.width, 420),
     });
   };
 
@@ -137,6 +143,15 @@ export function SmartAutocompleteInput<T>({
     onKeyDown?.(e);
   };
 
+  const dropdownWidth =
+    rect && typeof window !== 'undefined'
+      ? Math.min(rect.width, window.innerWidth - 20)
+      : 420;
+  const openUpwards =
+    rect && typeof window !== 'undefined'
+      ? rect.bottom + 240 > window.innerHeight && rect.top > 240
+      : false;
+
   const dropdownNode =
     isOpen &&
     rect &&
@@ -145,9 +160,11 @@ export function SmartAutocompleteInput<T>({
       <div
         style={{
           position: 'fixed',
-          top: Math.min(rect.top, window.innerHeight - 230),
-          left: Math.min(rect.left, window.innerWidth - Math.min(rect.width, 340) - 8),
-          width: Math.min(rect.width, 360),
+          ...(openUpwards
+            ? { bottom: Math.max(8, window.innerHeight - rect.top + 4) }
+            : { top: Math.max(8, Math.min(rect.bottom, window.innerHeight - 245)) }),
+          left: Math.max(10, Math.min(rect.left, window.innerWidth - dropdownWidth - 10)),
+          width: dropdownWidth,
           zIndex: 9999,
         }}
         className={`rounded-xl border shadow-2xl overflow-hidden text-xs ${
@@ -159,7 +176,7 @@ export function SmartAutocompleteInput<T>({
         {filtered.length === 0 ? (
           <div className="px-3 py-2 text-[11px] opacity-65">{emptyText}</div>
         ) : (
-          <div className="max-h-52 overflow-y-auto py-1 divide-y divide-slate-500/10">
+          <div className="max-h-60 overflow-y-auto py-1 divide-y divide-slate-500/10">
             {filtered.map((opt, idx) => {
               const active = idx === highlightedIdx;
               return (
@@ -171,7 +188,7 @@ export function SmartAutocompleteInput<T>({
                     commitOption(opt);
                   }}
                   onMouseEnter={() => setHighlightedIdx(idx)}
-                  className={`w-full text-left px-2.5 py-1.5 flex items-center justify-between gap-2 cursor-pointer transition ${
+                  className={`w-full text-left px-3 py-2 flex flex-col gap-0.5 cursor-pointer transition ${
                     active
                       ? 'bg-[#97144d] text-white'
                       : isDark
@@ -179,8 +196,22 @@ export function SmartAutocompleteInput<T>({
                       : 'hover:bg-rose-50 text-slate-800'
                   }`}
                 >
-                  <div className="min-w-0 flex-1">
-                    <div className="flex items-center gap-1.5">
+                  <div className="flex items-start justify-between gap-2 w-full">
+                    <span className="font-semibold text-[12px] leading-snug break-words">
+                      {opt.label}
+                    </span>
+                    {opt.meta && (
+                      <span
+                        className={`text-[10.5px] font-mono font-bold shrink-0 ${
+                          active ? 'text-amber-200' : 'text-emerald-500'
+                        }`}
+                      >
+                        {opt.meta}
+                      </span>
+                    )}
+                  </div>
+                  {(opt.badge || opt.sublabel) && (
+                    <div className="flex items-center flex-wrap gap-1.5 w-full">
                       {opt.badge && (
                         <span
                           className={`px-1.5 py-0.2 rounded text-[9.5px] font-bold shrink-0 ${
@@ -194,18 +225,16 @@ export function SmartAutocompleteInput<T>({
                           {opt.badge}
                         </span>
                       )}
-                      <span className="font-semibold truncate">{opt.label}</span>
+                      {opt.sublabel && (
+                        <span
+                          className={`text-[10px] leading-snug break-words ${
+                            active ? 'text-rose-100' : 'opacity-75'
+                          }`}
+                        >
+                          {opt.sublabel}
+                        </span>
+                      )}
                     </div>
-                    {opt.sublabel && (
-                      <div className={`text-[10px] truncate mt-0.5 ${active ? 'text-rose-100' : 'opacity-70'}`}>
-                        {opt.sublabel}
-                      </div>
-                    )}
-                  </div>
-                  {opt.meta && (
-                    <span className={`text-[10px] font-mono font-bold shrink-0 ${active ? 'text-amber-200' : 'text-emerald-500'}`}>
-                      {opt.meta}
-                    </span>
                   )}
                 </button>
               );

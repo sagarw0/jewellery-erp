@@ -201,6 +201,53 @@ export const ItemCreationView: React.FC<ItemCreationViewProps> = ({
   const [dontViewList, setDontViewList] = useState(false);
   const [isItemDropdownOpen, setIsItemDropdownOpen] = useState(false);
   const [highlightedIndex, setHighlightedIndex] = useState(0);
+  const createItemInputRef = useRef<HTMLInputElement | null>(null);
+  const openingItemInputRef = useRef<HTMLInputElement | null>(null);
+  const [dropdownRect, setDropdownRect] = useState<{
+    top: number;
+    bottom: number;
+    left: number;
+    width: number;
+  } | null>(null);
+
+  const syncItemDropdownPosition = () => {
+    const activeInputEl =
+      activeTab === 'opening_stock' ? openingItemInputRef.current : createItemInputRef.current;
+    if (!activeInputEl) return;
+    const r = activeInputEl.getBoundingClientRect();
+    setDropdownRect({
+      top: r.top,
+      bottom: r.bottom + 4,
+      left: r.left,
+      width: Math.max(r.width, 440),
+    });
+  };
+
+  useEffect(() => {
+    if (!isItemDropdownOpen) return;
+    syncItemDropdownPosition();
+    const handleReposition = () => syncItemDropdownPosition();
+    window.addEventListener('scroll', handleReposition, true);
+    window.addEventListener('resize', handleReposition);
+    return () => {
+      window.removeEventListener('scroll', handleReposition, true);
+      window.removeEventListener('resize', handleReposition);
+    };
+  }, [isItemDropdownOpen, activeTab]);
+
+  const deriveKaratGroupLabel = (cat: string, pur: number, explicitGroup?: string): string => {
+    if (explicitGroup && explicitGroup.trim()) return explicitGroup.trim();
+    const cLower = (cat || '').toLowerCase();
+    if (cLower === 'non') return 'Non';
+    if (cLower === 'silver') return pur >= 99 ? 'Silver 999' : 'Silver 925';
+    if (cLower === 'platinum') return 'Platinum 950';
+    if (cLower === 'diamond') return pur <= 76 ? '18K Diamond' : 'Diamond Jewellery';
+    if (pur >= 99) return '24K Bullion';
+    if (pur >= 89) return '22K Gold';
+    if (pur >= 81) return '20K Gold';
+    if (pur >= 70) return '18K Gold';
+    return `${pur || 91.6}% ${cat || 'Gold'}`;
+  };
 
   // Combined Master Catalog: User-Created Master Items first, then Added Stock Items, then Reference Presets
   const allCatalogItems = useMemo<PresetCatalogItem[]>(() => {
@@ -218,47 +265,52 @@ export const ItemCreationView: React.FC<ItemCreationViewProps> = ({
         knownNames.add(key);
         return true;
       })
-      .map((s) => ({
-        group: s.item_group || s.category || 'Gold',
-        category: (['Gold', 'Silver', 'Diamond', 'Platinum', 'Non'].includes(s.category)
+      .map((s) => {
+        const derivedCat = (['Gold', 'Silver', 'Diamond', 'Platinum', 'Non'].includes(s.category)
           ? s.category
-          : 'Gold') as PresetCatalogItem['category'],
-        type: s.item_group || (s.category === 'Silver' ? 'Silver 925' : s.purity >= 99 ? '24K Bullion' : '22K Gold'),
-        itemType: s.item_name.split(' ').slice(-1)[0] || 'Ornament',
-        design: 'In Stock',
-        name: s.item_name,
-        code: s.item_code || s.tag_no || s.id.slice(-6).toUpperCase(),
-        purity: s.purity ?? 91.6,
-        defaultWt: s.gross_wt || s.net_wt || 0,
-        blackB: s.black_b || 0,
-        stoneWt: s.stone_wt || Math.max(0, roundTo((s.gross_wt || 0) - (s.net_wt || 0), 3)),
-        diamondWt: s.diamond_wt || 0,
-        bagWt: s.bag_wt || 0,
-        lossWt: s.loss_wt || 0,
-        lossPct: s.wastage_pct || 0,
-        size: s.size || 'Std',
-        mkgGm: s.making_per_gm || (s.category === 'Silver' ? 65 : 450),
-        discPct: 0,
-        stoneRate: s.stone_rate || 0,
-        diamondRate: s.diamond_rate || 0,
-        fixRate: s.fix_rate || 0,
-        purRate: s.rate_per_gm || live22k,
-        purWast: s.pur_wastage_pct || 0.8,
-        purMkg: s.pur_making_per_gm || 310,
-        reorderVal: s.reorder_val || 2,
-        huid: s.huid || '',
-        hallChg: s.hallmark_charges ?? 45,
-        hsn: s.hsn_code || (s.category === 'Silver' ? '71141110' : '71131910'),
-        uom: 'GRAM',
-        salesman: s.salesman,
-        location: s.location,
-        shelfTray: s.shelf_tray,
-        description: s.description,
-        isUrd: Boolean(s.is_urd),
-        sourceTag: s.tag_no || (s.is_loose ? 'Opening Pool' : 'In Stock'),
-        sourceStockId: s.id,
-        imageUrl: s.image_url,
-      }));
+          : 'Gold') as PresetCatalogItem['category'];
+        const derivedPurity = derivedCat === 'Non' ? 0 : s.purity ?? 91.6;
+        const derivedLabel = deriveKaratGroupLabel(derivedCat, derivedPurity, s.item_group);
+        return {
+          group: s.item_group || derivedCat,
+          category: derivedCat,
+          type: derivedLabel,
+          itemType: s.item_name.split(' ').slice(-1)[0] || 'Ornament',
+          design: 'In Stock',
+          name: s.item_name,
+          code: s.item_code || s.tag_no || s.id.slice(-6).toUpperCase(),
+          purity: derivedPurity,
+          defaultWt: s.gross_wt || s.net_wt || 0,
+          blackB: s.black_b || 0,
+          stoneWt: s.stone_wt || Math.max(0, roundTo((s.gross_wt || 0) - (s.net_wt || 0), 3)),
+          diamondWt: s.diamond_wt || 0,
+          bagWt: s.bag_wt || 0,
+          lossWt: s.loss_wt || 0,
+          lossPct: s.wastage_pct || 0,
+          size: s.size || 'Std',
+          mkgGm: s.making_per_gm || (derivedCat === 'Silver' ? 65 : 450),
+          discPct: 0,
+          stoneRate: s.stone_rate || 0,
+          diamondRate: s.diamond_rate || 0,
+          fixRate: s.fix_rate || 0,
+          purRate: s.rate_per_gm || live22k,
+          purWast: s.pur_wastage_pct || 0.8,
+          purMkg: s.pur_making_per_gm || 310,
+          reorderVal: s.reorder_val || 2,
+          huid: s.huid || '',
+          hallChg: s.hallmark_charges ?? 45,
+          hsn: s.hsn_code || (derivedCat === 'Silver' ? '71141110' : '71131910'),
+          uom: 'GRAM',
+          salesman: s.salesman,
+          location: s.location,
+          shelfTray: s.shelf_tray,
+          description: s.description,
+          isUrd: Boolean(s.is_urd),
+          sourceTag: s.tag_no || (s.is_loose ? 'Opening Pool' : 'In Stock'),
+          sourceStockId: s.id,
+          imageUrl: s.image_url,
+        };
+      });
 
     const presetList = PRESET_CATALOG_ITEMS.filter(
       (p) => !knownNames.has(p.name.trim().toLowerCase())
@@ -435,6 +487,7 @@ export const ItemCreationView: React.FC<ItemCreationViewProps> = ({
     if (!dontViewList) {
       setIsItemDropdownOpen(true);
       setHighlightedIndex(0);
+      syncItemDropdownPosition();
     } else {
       setIsItemDropdownOpen(false);
     }
@@ -443,6 +496,7 @@ export const ItemCreationView: React.FC<ItemCreationViewProps> = ({
   const handleItemNameFocus = () => {
     if (!dontViewList) {
       setIsItemDropdownOpen(true);
+      syncItemDropdownPosition();
     }
   };
 
@@ -566,7 +620,7 @@ export const ItemCreationView: React.FC<ItemCreationViewProps> = ({
     return resolveAutoRate(category || itemGroup, purity || 91.6);
   }, [purchaseRate, category, itemGroup, purity, live24k, live22k, silverRate]);
 
-  // Automatically compute Net Weight, Loss Deduction, Final Weight, Fine Weight & Stock Valuation
+  // Automatically compute Net Weight, Loss Deduction, Purity-Based Final Weight, Fine Weight & Stock Valuation
   const openingMetrics = useMemo(
     () =>
       calculateOpeningStockMetrics({
@@ -577,6 +631,7 @@ export const ItemCreationView: React.FC<ItemCreationViewProps> = ({
         bagWt,
         qty,
         purity,
+        isNonPurityGroup: isNonGroup,
         lossWt,
         lossPct,
         salesWastagePct,
@@ -597,6 +652,7 @@ export const ItemCreationView: React.FC<ItemCreationViewProps> = ({
       bagWt,
       qty,
       purity,
+      isNonGroup,
       lossWt,
       lossPct,
       salesWastagePct,
@@ -727,8 +783,8 @@ export const ItemCreationView: React.FC<ItemCreationViewProps> = ({
       sourceTag: addAsLoosePool ? 'Opening Pool' : 'Created',
       sourceStockId: editingStockId || undefined,
       imageUrl: itemImagePreview || undefined,
-      total_stock_wt: openingMetrics.finalWt,
-      remaining_stock_wt: openingMetrics.finalWt,
+      total_stock_wt: openingMetrics.netWtAfterLoss,
+      remaining_stock_wt: openingMetrics.netWtAfterLoss,
       total_stock_qty: safeQty,
       remaining_stock_qty: safeQty,
     };
@@ -795,7 +851,7 @@ export const ItemCreationView: React.FC<ItemCreationViewProps> = ({
       item_group: effGroup,
       qty: safeQty,
       gross_wt: grossWt,
-      net_wt: openingMetrics.finalWt,
+      net_wt: openingMetrics.netWtAfterLoss,
       fine_wt: derivedIsNon ? 0 : openingMetrics.fineWt,
       purity: effectivePurity,
       category: derivedCat,
@@ -849,7 +905,7 @@ export const ItemCreationView: React.FC<ItemCreationViewProps> = ({
         section: location,
         qty: safeQty,
         gross_wt: grossWt,
-        net_wt: openingMetrics.finalWt,
+        net_wt: openingMetrics.netWtAfterLoss,
         purity: effectivePurity,
         black_b: blackBeeds,
         stone_wt: stoneWt,
@@ -922,6 +978,100 @@ export const ItemCreationView: React.FC<ItemCreationViewProps> = ({
 
   const renderChildSubModal = (node: React.ReactNode) =>
     typeof document !== 'undefined' ? createPortal(node, document.body) : node;
+
+  const catalogDropdownPortal =
+    !dontViewList &&
+    isItemDropdownOpen &&
+    filteredCatalogItems.length > 0 &&
+    dropdownRect &&
+    typeof document !== 'undefined' &&
+    createPortal(
+      <div
+        style={{
+          position: 'fixed',
+          ...(dropdownRect.bottom + 245 > window.innerHeight && dropdownRect.top > 245
+            ? { bottom: Math.max(8, window.innerHeight - dropdownRect.top + 4) }
+            : { top: Math.max(8, Math.min(dropdownRect.bottom, window.innerHeight - 250)) }),
+          left: Math.max(
+            10,
+            Math.min(
+              dropdownRect.left,
+              window.innerWidth - Math.min(dropdownRect.width, window.innerWidth - 20) - 10
+            )
+          ),
+          width: Math.min(dropdownRect.width, window.innerWidth - 20),
+          zIndex: 9999,
+        }}
+        className={`max-h-60 overflow-y-auto border rounded-xl shadow-2xl py-1 divide-y divide-slate-500/10 text-xs ${isDark
+          ? 'bg-[#0b1324] border-white/20 text-slate-100'
+          : 'bg-white border-slate-300 text-slate-800'
+          }`}
+      >
+        {filteredCatalogItems.map((item, idx) => {
+          const isHighlighted = idx === highlightedIndex;
+          const isItemNon = item.category === 'Non' || item.group.toLowerCase().trim() === 'non';
+          const caretSummary = isItemNon
+            ? 'Non • No Purity'
+            : `${item.type || item.group} • ${item.purity}%`;
+          const distinctCode =
+            item.code && item.sourceTag && item.code.toLowerCase() === item.sourceTag.toLowerCase()
+              ? ''
+              : item.code;
+          return (
+            <div
+              key={`${item.code}-${idx}`}
+              onMouseDown={(e) => {
+                e.preventDefault();
+                handleSelectItem(item);
+              }}
+              onMouseEnter={() => setHighlightedIndex(idx)}
+              className={`px-3 py-2 cursor-pointer flex flex-col gap-0.5 transition ${isHighlighted
+                ? 'bg-[#97144d] text-white'
+                : isDark
+                  ? 'hover:bg-white/10 text-slate-100'
+                  : 'hover:bg-rose-50 text-slate-800'
+                }`}
+            >
+              <div className="flex items-start justify-between gap-2 w-full">
+                <span className="font-semibold text-[12px] leading-snug break-words">
+                  {item.name}
+                </span>
+                <span
+                  className={`text-[10.5px] font-mono font-bold shrink-0 ${
+                    isHighlighted ? 'text-amber-200' : 'text-emerald-500'
+                  }`}
+                >
+                  {item.defaultWt}g
+                </span>
+              </div>
+              <div className="flex items-center flex-wrap gap-1.5 w-full">
+                {item.sourceTag && (
+                  <span
+                    className={`px-1.5 py-0.2 rounded text-[9.5px] font-bold shrink-0 ${
+                      isHighlighted
+                        ? 'bg-white/20 text-white'
+                        : isDark
+                          ? 'bg-amber-400/20 text-amber-300'
+                          : 'bg-rose-100 text-[#97144d]'
+                    }`}
+                  >
+                    {item.sourceTag}
+                  </span>
+                )}
+                <span
+                  className={`text-[10px] font-mono leading-snug ${
+                    isHighlighted ? 'text-rose-100' : 'opacity-75'
+                  }`}
+                >
+                  {caretSummary}{distinctCode ? ` • ${distinctCode}` : ''}
+                </span>
+              </div>
+            </div>
+          );
+        })}
+      </div>,
+      document.body
+    );
 
   useEffect(() => {
     const anySubOpen =
@@ -1044,6 +1194,7 @@ export const ItemCreationView: React.FC<ItemCreationViewProps> = ({
                   </label>
                   <div className="flex-1 flex items-center space-x-1 relative">
                     <input
+                      ref={createItemInputRef}
                       type="text"
                       value={itemName}
                       onChange={(e) => handleItemNameChange(e.target.value)}
@@ -1061,52 +1212,6 @@ export const ItemCreationView: React.FC<ItemCreationViewProps> = ({
                     >
                       V
                     </button>
-
-                    {!dontViewList && isItemDropdownOpen && filteredCatalogItems.length > 0 && (
-                      <div
-                        className={`absolute left-0 top-full mt-1 z-50 w-full max-h-44 overflow-y-auto border rounded-lg shadow-xl py-1 text-xs ${isDark
-                          ? 'bg-slate-900 border-white/20 text-slate-100'
-                          : 'bg-white border-slate-300 text-slate-800'
-                          }`}
-                      >
-                        {filteredCatalogItems.map((item, idx) => {
-                          const isHighlighted = idx === highlightedIndex;
-                          const isItemNon = item.category === 'Non' || item.group.toLowerCase().trim() === 'non';
-                          const caretSummary = isItemNon
-                            ? 'Non • No Purity'
-                            : `${item.type || item.group} • ${item.purity}%`;
-                          return (
-                            <div
-                              key={`${item.code}-${idx}`}
-                              onMouseDown={(e) => {
-                                e.preventDefault();
-                                handleSelectItem(item);
-                              }}
-                              onMouseEnter={() => setHighlightedIndex(idx)}
-                              className={`px-2.5 py-1.5 cursor-pointer flex items-center justify-between transition ${isHighlighted
-                                ? 'bg-[#97144d] text-white font-bold'
-                                : isDark
-                                  ? 'hover:bg-white/10'
-                                  : 'hover:bg-rose-50'
-                                }`}
-                            >
-                              <span className="truncate flex items-center gap-1.5 min-w-0">
-                                {item.sourceTag && (
-                                  <span className="px-1.5 py-0.2 rounded bg-emerald-500/20 text-emerald-500 text-[9.5px] font-bold shrink-0">
-                                    {item.sourceTag}
-                                  </span>
-                                )}
-                                <span className="truncate font-semibold">{item.name}</span>
-                                <span className="text-[10px] font-mono opacity-75 shrink-0">
-                                  ({caretSummary} • {item.code})
-                                </span>
-                              </span>
-                              <span className="text-[10px] font-mono opacity-75 shrink-0 ml-2">{item.defaultWt}g</span>
-                            </div>
-                          );
-                        })}
-                      </div>
-                    )}
                   </div>
                 </div>
 
@@ -1298,6 +1403,7 @@ export const ItemCreationView: React.FC<ItemCreationViewProps> = ({
                     </label>
                     <div className="flex-1 flex items-center space-x-1 relative min-w-0">
                       <input
+                        ref={openingItemInputRef}
                         type="text"
                         value={itemName}
                         onChange={(e) => handleItemNameChange(e.target.value)}
@@ -1315,52 +1421,6 @@ export const ItemCreationView: React.FC<ItemCreationViewProps> = ({
                       >
                         V
                       </button>
-
-                      {!dontViewList && isItemDropdownOpen && filteredCatalogItems.length > 0 && (
-                        <div
-                          className={`absolute left-0 top-full mt-1 z-50 w-full sm:w-[360px] max-h-44 overflow-y-auto border rounded-lg shadow-xl py-1 text-xs ${isDark
-                            ? 'bg-slate-900 border-white/20 text-slate-100'
-                            : 'bg-white border-slate-300 text-slate-800'
-                            }`}
-                        >
-                          {filteredCatalogItems.map((item, idx) => {
-                            const isHighlighted = idx === highlightedIndex;
-                            const isItemNon = item.category === 'Non' || item.group.toLowerCase().trim() === 'non';
-                            const caretSummary = isItemNon
-                              ? 'Non • No Purity'
-                              : `${item.type || item.group} • ${item.purity}%`;
-                            return (
-                              <div
-                                key={`${item.code}-${idx}`}
-                                onMouseDown={(e) => {
-                                  e.preventDefault();
-                                  handleSelectItem(item);
-                                }}
-                                onMouseEnter={() => setHighlightedIndex(idx)}
-                                className={`px-2 py-1.5 cursor-pointer flex items-center justify-between transition ${isHighlighted
-                                  ? 'bg-[#97144d] text-white font-bold'
-                                  : isDark
-                                    ? 'hover:bg-white/10'
-                                    : 'hover:bg-rose-50'
-                                  }`}
-                              >
-                                <span className="truncate flex items-center gap-1.5 min-w-0">
-                                  {item.sourceTag && (
-                                    <span className="px-1.5 py-0.2 rounded bg-emerald-500/20 text-emerald-500 text-[9.5px] font-bold shrink-0">
-                                      {item.sourceTag}
-                                    </span>
-                                  )}
-                                  <span className="truncate font-semibold">{item.name}</span>
-                                  <span className="text-[10px] font-mono opacity-75 shrink-0">
-                                    ({caretSummary} • {item.code})
-                                  </span>
-                                </span>
-                                <span className="text-[10px] font-mono opacity-75 shrink-0 ml-2">{item.defaultWt}g</span>
-                              </div>
-                            );
-                          })}
-                        </div>
-                      )}
                     </div>
                   </div>
 
@@ -1517,7 +1577,7 @@ export const ItemCreationView: React.FC<ItemCreationViewProps> = ({
 
                   <div className="flex items-center">
                     <label className={`w-28 text-right pr-2 font-semibold shrink-0 text-[11px] ${labelCls}`}>
-                      Final Wt (Auto)
+                      Final Wt (Purity)
                     </label>
                     <input
                       type="text"
@@ -1527,7 +1587,11 @@ export const ItemCreationView: React.FC<ItemCreationViewProps> = ({
                         ? 'bg-emerald-950/40 border-emerald-700/50 text-emerald-300'
                         : 'bg-emerald-50 border-emerald-300 text-emerald-800'
                         }`}
-                      title="Auto-calculated: Net Wt - Gold Loss + Wastage"
+                      title={
+                        isNonGroup
+                          ? 'Auto-calculated (Non group): Net Wt - Gold Loss + Wastage'
+                          : 'Auto-calculated on Purity basis: ((Net Wt - Gold Loss) × Purity%) + Wastage'
+                      }
                     />
                   </div>
 
@@ -1898,10 +1962,10 @@ export const ItemCreationView: React.FC<ItemCreationViewProps> = ({
                   </span>
                 )}
                 <span>
-                  Final Wt: <strong className="text-emerald-600">{openingMetrics.finalWt.toFixed(3)}g</strong>
+                  Final Wt ({isNonGroup ? 'Non' : `${purity}%`}): <strong className="text-emerald-600">{openingMetrics.finalWt.toFixed(3)}g</strong>
                 </span>
                 <span>
-                  Fine Gold: <strong className="text-amber-600">{openingMetrics.fineWt.toFixed(3)}g</strong>
+                  Metal Net: <strong>{openingMetrics.netWtAfterLoss.toFixed(3)}g</strong>
                 </span>
                 <span>
                   Net Making: <strong>{formatCurrency(openingMetrics.netMakingAmt)}</strong>
@@ -2041,6 +2105,8 @@ export const ItemCreationView: React.FC<ItemCreationViewProps> = ({
         </div>
       </div>
 
+      {catalogDropdownPortal}
+
       {/* [V] ITEM LOOKUP MODAL */}
       {showItemLookupModal && renderChildSubModal(
         <div
@@ -2050,7 +2116,7 @@ export const ItemCreationView: React.FC<ItemCreationViewProps> = ({
             if (e.target === e.currentTarget) setShowItemLookupModal(false);
           }}
         >
-          <div className={`w-full max-w-md rounded-xl shadow-2xl p-3 space-y-2 ${modalBoxCls}`}>
+          <div className={`w-full max-w-lg rounded-xl shadow-2xl p-3 space-y-2 ${modalBoxCls}`}>
             <div className={`flex items-center justify-between border-b pb-1.5 ${isDark ? 'border-white/10' : 'border-slate-200'}`}>
               <span className={`text-xs font-bold ${isDark ? 'text-rose-400' : 'text-[#97144d]'}`}>
                 Select Master Item (V)
@@ -2059,31 +2125,40 @@ export const ItemCreationView: React.FC<ItemCreationViewProps> = ({
                 <X className="w-4 h-4" />
               </button>
             </div>
-            <div className="space-y-1 max-h-60 overflow-y-auto pr-1">
-              {allCatalogItems.map((item, idx) => (
-                <button
-                  key={`${item.code}-${idx}`}
-                  type="button"
-                  onClick={() => {
-                    handleSelectItem(item);
-                    setShowItemLookupModal(false);
-                  }}
-                  className={`w-full text-left px-2.5 py-1.5 rounded text-xs font-mono border transition cursor-pointer flex items-center justify-between ${isDark
-                    ? 'border-white/10 hover:bg-white/10 text-white'
-                    : 'border-slate-200 hover:bg-rose-50 hover:border-[#97144d] text-slate-900'
-                    }`}
-                >
-                  <span className="font-semibold flex items-center gap-1.5 truncate">
-                    {item.sourceTag && (
-                      <span className="px-1.5 py-0.2 rounded bg-emerald-500/20 text-emerald-500 text-[9.5px] font-sans font-bold shrink-0">
-                        {item.sourceTag}
+            <div className="space-y-1 max-h-72 overflow-y-auto pr-1">
+              {allCatalogItems.map((item, idx) => {
+                const isItemNon = item.category === 'Non' || item.group.toLowerCase().trim() === 'non';
+                const caretSummary = isItemNon ? 'Non • No Purity' : `${item.type || item.group} • ${item.purity}%`;
+                return (
+                  <button
+                    key={`${item.code}-${idx}`}
+                    type="button"
+                    onClick={() => {
+                      handleSelectItem(item);
+                      setShowItemLookupModal(false);
+                    }}
+                    className={`w-full text-left px-3 py-2 rounded-lg text-xs border transition cursor-pointer flex flex-col gap-0.5 ${isDark
+                      ? 'border-white/10 hover:bg-white/10 text-white'
+                      : 'border-slate-200 hover:bg-rose-50 hover:border-[#97144d] text-slate-900'
+                      }`}
+                  >
+                    <div className="flex items-start justify-between gap-2 w-full">
+                      <span className="font-sans font-semibold text-[12px] leading-snug break-words">{item.name}</span>
+                      <span className="text-[10.5px] font-mono text-emerald-500 font-bold shrink-0">{item.defaultWt}g</span>
+                    </div>
+                    <div className="flex items-center flex-wrap gap-1.5">
+                      {item.sourceTag && (
+                        <span className="px-1.5 py-0.2 rounded bg-emerald-500/20 text-emerald-500 text-[9.5px] font-sans font-bold shrink-0">
+                          {item.sourceTag}
+                        </span>
+                      )}
+                      <span className="text-[10px] font-mono opacity-75">
+                        {caretSummary} • {item.itemType}{item.code && item.code !== item.sourceTag ? ` • ${item.code}` : ''}
                       </span>
-                    )}
-                    <span className="truncate">{item.group} : {item.type} : {item.name} : 0 : {item.code}</span>
-                  </span>
-                  <span className="text-[10px] opacity-65 font-bold shrink-0 ml-2">{item.defaultWt}g</span>
-                </button>
-              ))}
+                    </div>
+                  </button>
+                );
+              })}
             </div>
           </div>
         </div>

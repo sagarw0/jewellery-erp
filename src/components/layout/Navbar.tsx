@@ -316,35 +316,35 @@ export const BRANCHES_CONFIG: {
   city: string;
   tag: string;
 }[] = [
-  {
-    id: 'all',
-    label: 'All Branches (Consolidated View)',
-    shortName: 'All Branches (Consolidated)',
-    city: 'Multi-Location Hub',
-    tag: 'Combined (Mumbai + Pune + Thane)',
-  },
-  {
-    id: 'mumbai',
-    label: 'Mumbai Flagship Showroom (HM-916-MH-4421)',
-    shortName: 'Mumbai Flagship (Zaveri)',
-    city: 'Mumbai',
-    tag: 'Zaveri Bazaar',
-  },
-  {
-    id: 'pune',
-    label: 'Pune Camp Showroom (HM-916-PN-1102)',
-    shortName: 'Pune Camp Branch',
-    city: 'Pune',
-    tag: 'Camp MG Road',
-  },
-  {
-    id: 'thane',
-    label: 'Thane West Luxury Boutique (HM-916-TH-8833)',
-    shortName: 'Thane West Boutique',
-    city: 'Thane',
-    tag: 'Naupada Luxury',
-  },
-];
+    {
+      id: 'all',
+      label: 'All Branches (Consolidated View)',
+      shortName: 'All Branches (Consolidated)',
+      city: 'Multi-Location Hub',
+      tag: 'Combined (Mumbai + Pune + Thane)',
+    },
+    {
+      id: 'mumbai',
+      label: 'Mumbai Flagship Showroom (HM-916-MH-4421)',
+      shortName: 'Mumbai Flagship (Zaveri)',
+      city: 'Mumbai',
+      tag: 'Zaveri Bazaar',
+    },
+    {
+      id: 'pune',
+      label: 'Pune Camp Showroom (HM-916-PN-1102)',
+      shortName: 'Pune Camp Branch',
+      city: 'Pune',
+      tag: 'Camp MG Road',
+    },
+    {
+      id: 'thane',
+      label: 'Thane West Luxury Boutique (HM-916-TH-8833)',
+      shortName: 'Thane West Boutique',
+      city: 'Thane',
+      tag: 'Naupada Luxury',
+    },
+  ];
 
 interface NavbarProps {
   currentSection: NavSection;
@@ -476,33 +476,33 @@ export const Navbar: React.FC<NavbarProps> = ({
   const qLower = searchQuery.trim().toLowerCase();
   const filteredSearch = qLower
     ? quickSearchOptions.filter(
-        (opt) =>
-          opt.label.toLowerCase().includes(qLower) ||
-          opt.category.toLowerCase().includes(qLower)
-      )
+      (opt) =>
+        opt.label.toLowerCase().includes(qLower) ||
+        opt.category.toLowerCase().includes(qLower)
+    )
     : [];
 
   const matchedCustomers = qLower
     ? customers
-        .filter(
-          (c) =>
-            c.customer_name.toLowerCase().includes(qLower) ||
-            c.phone.includes(qLower) ||
-            c.customer_code.toLowerCase().includes(qLower) ||
-            (c.pan_no || '').toLowerCase().includes(qLower)
-        )
-        .slice(0, 4)
+      .filter(
+        (c) =>
+          c.customer_name.toLowerCase().includes(qLower) ||
+          c.phone.includes(qLower) ||
+          c.customer_code.toLowerCase().includes(qLower) ||
+          (c.pan_no || '').toLowerCase().includes(qLower)
+      )
+      .slice(0, 4)
     : [];
 
   const matchedStockItems = qLower
     ? stockItems
-        .filter(
-          (s) =>
-            s.item_name.toLowerCase().includes(qLower) ||
-            (s.tag_no || '').toLowerCase().includes(qLower) ||
-            (s.huid || '').toLowerCase().includes(qLower)
-        )
-        .slice(0, 4)
+      .filter(
+        (s) =>
+          s.item_name.toLowerCase().includes(qLower) ||
+          (s.tag_no || '').toLowerCase().includes(qLower) ||
+          (s.huid || '').toLowerCase().includes(qLower)
+      )
+      .slice(0, 4)
     : [];
 
   const handleAction = (actionId: string) => {
@@ -678,10 +678,13 @@ export const Navbar: React.FC<NavbarProps> = ({
                           if (onSelectCustomerShortcut) onSelectCustomerShortcut(c);
                           else handleAction('customer_master');
                         }}
-                        className="w-full text-left px-3 py-1.5 rounded-xl text-xs font-semibold text-slate-900 hover:bg-rose-50 flex items-center justify-between transition cursor-pointer"
+                        className="w-full text-left px-3 py-1.5 rounded-xl text-xs font-semibold text-slate-900 hover:bg-rose-50 flex items-center justify-between gap-2 transition cursor-pointer"
                       >
-                        <span>{c.customer_name} • <span className="font-mono text-slate-500">{c.phone}</span></span>
-                        <span className="text-[10px] px-2 py-0.5 rounded-md bg-emerald-100 text-emerald-800 font-bold">
+                        <div className="min-w-0 flex-1">
+                          <div className="font-semibold text-slate-900 break-words">{c.customer_name}</div>
+                          <div className="text-[10.5px] font-mono text-slate-500">{c.phone}</div>
+                        </div>
+                        <span className="text-[10px] px-2 py-0.5 rounded-md bg-emerald-100 text-emerald-800 font-bold shrink-0">
                           Customer → POS
                         </span>
                       </button>
@@ -700,9 +703,14 @@ export const Navbar: React.FC<NavbarProps> = ({
                           setSearchQuery('');
                           handleAction(s.tag_no ? 'barcode' : 'stock_report');
                         }}
-                        className="w-full text-left px-3 py-1.5 rounded-xl text-xs font-semibold text-slate-900 hover:bg-rose-50 flex items-center justify-between transition cursor-pointer"
+                        className="w-full text-left px-3 py-1.5 rounded-xl text-xs font-semibold text-slate-900 hover:bg-rose-50 flex items-center justify-between gap-2 transition cursor-pointer"
                       >
-                        <span className="truncate">{s.tag_no ? `[${s.tag_no}] ` : ''}{s.item_name} ({s.net_wt}g)</span>
+                        <div className="min-w-0 flex-1">
+                          <div className="font-semibold text-slate-900 break-words">{s.item_name}</div>
+                          <div className="text-[10.5px] font-mono text-slate-500">
+                            {s.tag_no ? `${s.tag_no} • ` : ''}{s.purity}% • {s.net_wt}g
+                          </div>
+                        </div>
                         <span className="text-[10px] px-2 py-0.5 rounded-md bg-amber-100 text-amber-800 font-bold shrink-0">
                           {s.is_loose ? 'Inward Loose' : 'Tagged Stock'}
                         </span>
@@ -749,11 +757,10 @@ export const Navbar: React.FC<NavbarProps> = ({
                 }}
                 disabled={isBranchLocked}
                 data-testid="navbar-branch-switcher"
-                className={`px-2.5 py-1 rounded-full border text-white font-bold transition flex items-center space-x-1.5 text-[11px] ${
-                  isBranchLocked
-                    ? 'bg-black/35 border-amber-400/40 cursor-not-allowed opacity-90'
-                    : 'bg-black/25 hover:bg-black/35 border-white/25 cursor-pointer'
-                }`}
+                className={`px-2.5 py-1 rounded-full border text-white font-bold transition flex items-center space-x-1.5 text-[11px] ${isBranchLocked
+                  ? 'bg-black/35 border-amber-400/40 cursor-not-allowed opacity-90'
+                  : 'bg-black/25 hover:bg-black/35 border-white/25 cursor-pointer'
+                  }`}
                 title={
                   isBranchLocked
                     ? `Branch-Locked (${getBranchDisplayName(branches, currentUser?.branchId || selectedBranch)})`
@@ -798,11 +805,10 @@ export const Navbar: React.FC<NavbarProps> = ({
                         onSelectBranch('all');
                         setShowBranchDropdown(false);
                       }}
-                      className={`w-full text-left px-3 py-2 rounded-xl transition cursor-pointer flex items-center justify-between ${
-                        selectedBranch === 'all'
-                          ? 'bg-rose-50 text-[#97144d] font-bold'
-                          : 'hover:bg-slate-50 text-slate-800 font-semibold'
-                      }`}
+                      className={`w-full text-left px-3 py-2 rounded-xl transition cursor-pointer flex items-center justify-between ${selectedBranch === 'all'
+                        ? 'bg-rose-50 text-[#97144d] font-bold'
+                        : 'hover:bg-slate-50 text-slate-800 font-semibold'
+                        }`}
                     >
                       <div>
                         <div>All Branches (Consolidated)</div>
@@ -827,11 +833,10 @@ export const Navbar: React.FC<NavbarProps> = ({
                             onSelectBranch(b.id);
                             setShowBranchDropdown(false);
                           }}
-                          className={`w-full text-left px-3 py-1.5 rounded-xl transition cursor-pointer flex items-center justify-between ${
-                            selectedBranch === b.id
-                              ? 'bg-rose-50 text-[#97144d] font-bold'
-                              : 'hover:bg-slate-50 text-slate-800 font-medium'
-                          }`}
+                          className={`w-full text-left px-3 py-1.5 rounded-xl transition cursor-pointer flex items-center justify-between ${selectedBranch === b.id
+                            ? 'bg-rose-50 text-[#97144d] font-bold'
+                            : 'hover:bg-slate-50 text-slate-800 font-medium'
+                            }`}
                         >
                           <div className="min-w-0 pr-2">
                             <div className="truncate">
@@ -1017,11 +1022,10 @@ export const Navbar: React.FC<NavbarProps> = ({
                       setHoveredMenu(null);
                       onSelectSection(menu.id);
                     }}
-                    className={`flex items-center space-x-1 py-1 px-2.5 rounded-lg hover:text-white cursor-pointer whitespace-nowrap transition text-xs font-semibold ${
-                      isSelected
-                        ? 'bg-white/20 text-amber-300 font-bold shadow-xs border border-white/20'
-                        : 'text-white/90 hover:bg-white/10'
-                    }`}
+                    className={`flex items-center space-x-1 py-1 px-2.5 rounded-lg hover:text-white cursor-pointer whitespace-nowrap transition text-xs font-semibold ${isSelected
+                      ? 'bg-white/20 text-amber-300 font-bold shadow-xs border border-white/20'
+                      : 'text-white/90 hover:bg-white/10'
+                      }`}
                     title={`Open ${menu.label} module`}
                   >
                     <span>{menu.label}</span>
@@ -1032,9 +1036,8 @@ export const Navbar: React.FC<NavbarProps> = ({
                     )}
                     {hasSubItems && menu.id !== 'dashboard' && (
                       <ChevronDown
-                        className={`w-3 h-3 transition-transform duration-200 ${
-                          isSelected ? 'text-amber-300' : 'opacity-70'
-                        }`}
+                        className={`w-3 h-3 transition-transform duration-200 ${isSelected ? 'text-amber-300' : 'opacity-70'
+                          }`}
                       />
                     )}
                   </button>
@@ -1049,80 +1052,78 @@ export const Navbar: React.FC<NavbarProps> = ({
           style={{ backgroundColor: '#75103d' }}
           className="nav-burgundy-subbar w-full text-white px-4 sm:px-6 py-1.5 border-t border-white/10 shadow-inner select-none"
         >
-        <div className="max-w-7xl mx-auto flex items-center justify-between overflow-x-auto scrollbar-none gap-3">
-          {/* Submenu Capsule */}
-          {(() => {
-            const activeSubBarMenu = hoveredMenu
-              ? MAIN_NAV_MENUS.find((m) => m.id === hoveredMenu) || currentMenu
-              : currentMenu;
-            return (
-              <div className="flex items-center space-x-2">
-                <div className="flex items-center space-x-1 bg-black/25 p-1 rounded-xl text-xs font-semibold shadow-inner">
-                  <span className="text-amber-300 text-[11px] font-bold px-2 py-0.5 uppercase tracking-wider flex items-center space-x-1 shrink-0">
-                    <span>{activeSubBarMenu?.label}:</span>
-                  </span>
-                  {(activeSubBarMenu?.subItems || [])
-                    .filter((sub) => {
-                      const mapped = mapActionToModuleAndPerm(sub.action);
-                      return hasModulePermission(currentUser, mapped.moduleKey, mapped.action, roleDefs);
-                    })
-                    .map((sub) => {
-                    const isSubActive =
-                      (activeSubBarMenu?.id === 'masters' && masterSubView === sub.action) ||
-                      (activeSubBarMenu?.id === 'transactions' && transSubView === sub.action) ||
-                      (activeSubBarMenu?.id === 'accounts' &&
-                        (accSubView === sub.action || (sub.action === 'debtors' && accSubView === 'book_display'))) ||
-                      (activeSubBarMenu?.id === 'stock' &&
-                        (stockSubView === sub.action || (sub.action === 'audit' && stockSubView === 'audit'))) ||
-                      (currentSection === sub.action);
+          <div className="max-w-7xl mx-auto flex items-center justify-between overflow-x-auto scrollbar-none gap-3">
+            {/* Submenu Capsule */}
+            {(() => {
+              const activeSubBarMenu = hoveredMenu
+                ? MAIN_NAV_MENUS.find((m) => m.id === hoveredMenu) || currentMenu
+                : currentMenu;
+              return (
+                <div className="flex items-center space-x-2">
+                  <div className="flex items-center space-x-1 bg-black/25 p-1 rounded-xl text-xs font-semibold shadow-inner">
+                    <span className="text-amber-300 text-[11px] font-bold px-2 py-0.5 uppercase tracking-wider flex items-center space-x-1 shrink-0">
+                      <span>{activeSubBarMenu?.label}:</span>
+                    </span>
+                    {(activeSubBarMenu?.subItems || [])
+                      .filter((sub) => {
+                        const mapped = mapActionToModuleAndPerm(sub.action);
+                        return hasModulePermission(currentUser, mapped.moduleKey, mapped.action, roleDefs);
+                      })
+                      .map((sub) => {
+                        const isSubActive =
+                          (activeSubBarMenu?.id === 'masters' && masterSubView === sub.action) ||
+                          (activeSubBarMenu?.id === 'transactions' && transSubView === sub.action) ||
+                          (activeSubBarMenu?.id === 'accounts' &&
+                            (accSubView === sub.action || (sub.action === 'debtors' && accSubView === 'book_display'))) ||
+                          (activeSubBarMenu?.id === 'stock' &&
+                            (stockSubView === sub.action || (sub.action === 'audit' && stockSubView === 'audit'))) ||
+                          (currentSection === sub.action);
 
-                    return (
-                      <button
-                        key={sub.id}
-                        onClick={() => handleAction(sub.action)}
-                        className={`px-3 py-1 rounded-lg transition-all cursor-pointer whitespace-nowrap text-xs flex items-center space-x-1.5 ${
-                          isSubActive
-                            ? 'bg-white text-[#831244] font-bold shadow-xs'
-                            : 'text-white/85 hover:text-white hover:bg-white/10'
-                        }`}
-                        title={sub.description || sub.label}
-                      >
-                        <span>{sub.label}</span>
-                        {sub.hotkey && (
-                          <span
-                            className={`text-[9.5px] font-mono px-1 rounded ${
-                              isSubActive ? 'bg-rose-100 text-[#831244]' : 'bg-black/25 text-rose-200'
-                            }`}
+                        return (
+                          <button
+                            key={sub.id}
+                            onClick={() => handleAction(sub.action)}
+                            className={`px-3 py-1 rounded-lg transition-all cursor-pointer whitespace-nowrap text-xs flex items-center space-x-1.5 ${isSubActive
+                              ? 'bg-white text-[#831244] font-bold shadow-xs'
+                              : 'text-white/85 hover:text-white hover:bg-white/10'
+                              }`}
+                            title={sub.description || sub.label}
                           >
-                            {sub.hotkey}
-                          </span>
-                        )}
-                      </button>
-                    );
-                  })}
+                            <span>{sub.label}</span>
+                            {sub.hotkey && (
+                              <span
+                                className={`text-[9.5px] font-mono px-1 rounded ${isSubActive ? 'bg-rose-100 text-[#831244]' : 'bg-black/25 text-rose-200'
+                                  }`}
+                              >
+                                {sub.hotkey}
+                              </span>
+                            )}
+                          </button>
+                        );
+                      })}
+                  </div>
                 </div>
-              </div>
-            );
-          })()}
+              );
+            })()}
 
-          {/* Quick Info on Right: Active Branch & Hotkey prompt */}
-          <div className="hidden sm:flex items-center space-x-3 text-[11px] font-semibold text-rose-200">
-            <div className="flex items-center space-x-1.5 opacity-80">
-              <Keyboard className="w-3.5 h-3.5 text-amber-300" />
-              <span>F1-F12 Hotkeys Active</span>
+            {/* Quick Info on Right: Active Branch & Hotkey prompt */}
+            <div className="hidden sm:flex items-center space-x-3 text-[11px] font-semibold text-rose-200">
+              <div className="flex items-center space-x-1.5 opacity-80">
+                <Keyboard className="w-3.5 h-3.5 text-amber-300" />
+                <span>F1-F12 Hotkeys Active</span>
+              </div>
+              <span className="opacity-40">•</span>
+              <button
+                type="button"
+                onClick={() => handleAction('branches')}
+                className="text-white hover:text-amber-300 font-medium underline decoration-dotted cursor-pointer transition"
+                title="Open All Branches Consolidated & Branch-Wise Hub"
+              >
+                {getBranchDisplayName(branches, selectedBranch)}
+              </button>
             </div>
-            <span className="opacity-40">•</span>
-            <button
-              type="button"
-              onClick={() => handleAction('branches')}
-              className="text-white hover:text-amber-300 font-medium underline decoration-dotted cursor-pointer transition"
-              title="Open All Branches Consolidated & Branch-Wise Hub"
-            >
-              {getBranchDisplayName(branches, selectedBranch)}
-            </button>
           </div>
         </div>
-      </div>
       </div>
     </header>
   );

@@ -346,6 +346,7 @@ export interface OpeningStockCalcInput {
   bagWt?: number;
   qty?: number;
   purity?: number;
+  isNonPurityGroup?: boolean;
   lossWt?: number;
   lossPct?: number;
   salesWastagePct?: number;
@@ -363,6 +364,7 @@ export interface OpeningStockCalcResult {
   diamondGrams: number;
   nonMetalDeductionWt: number;
   netWt: number;
+  netWtAfterLoss: number;
   effectiveLossWt: number;
   wastageAddedWt: number;
   finalWt: number;
@@ -380,7 +382,8 @@ export interface OpeningStockCalcResult {
 
 /**
  * Computes auto-deducted weights, gold loss adjustments, fine gold weight,
- * discounted making charges, and final inventory value for Item Master Opening Stock.
+ * purity-based final weight, discounted making charges, and inventory valuation
+ * for Item Master Opening Stock.
  */
 export function calculateOpeningStockMetrics(
   input: OpeningStockCalcInput
@@ -402,22 +405,30 @@ export function calculateOpeningStockMetrics(
   const effectiveLossWt =
     explicitLossWt > 0 ? roundTo(explicitLossWt, 3) : roundTo((netWt * explicitLossPct) / 100, 3);
 
+  const netWtAfterLoss = roundTo(Math.max(0, netWt - effectiveLossWt), 3);
   const salesWastagePct = Math.max(0, Number(input.salesWastagePct) || 0);
-  const wastageAddedWt = roundTo((netWt * salesWastagePct) / 100, 3);
+  const wastageAddedWt = roundTo((netWtAfterLoss * salesWastagePct) / 100, 3);
 
-  const finalWt = roundTo(Math.max(0, netWt - effectiveLossWt + wastageAddedWt), 3);
-  const fineWt = roundTo((finalWt * purity) / 100, 3);
+  const fineWt = purity > 0 ? roundTo((netWtAfterLoss * purity) / 100, 3) : 0;
+  // Final Weight on Opening Stock auto-calculates on Purity basis (Fine + Wastage)
+  // unless Item Group is 'Non' (where Purity is omitted and physical net weight applies).
+  const finalWt = input.isNonPurityGroup
+    ? roundTo(Math.max(0, netWtAfterLoss + wastageAddedWt), 3)
+    : purity > 0
+      ? roundTo(Math.max(0, fineWt + wastageAddedWt), 3)
+      : 0;
   const totalBagWt = roundTo(bag * qty, 3);
 
   const metalRate = Math.max(0, Number(input.metalRatePerGm) || 0);
   const lossValueReduction = roundTo(effectiveLossWt * metalRate, 2);
-  const metalValue = roundTo(finalWt * metalRate, 2);
+  const physicalValWt = roundTo(Math.max(0, netWtAfterLoss + wastageAddedWt), 3);
+  const metalValue = roundTo(netWtAfterLoss * metalRate, 2);
 
   const mkgRate = Math.max(0, Number(input.makingRate) || 0);
   const grossMakingAmt =
     input.makingType === 'Making %'
       ? roundTo((metalValue * mkgRate) / 100, 2)
-      : roundTo(finalWt * mkgRate, 2);
+      : roundTo(netWtAfterLoss * mkgRate, 2);
   const discPct = Math.max(0, Math.min(100, Number(input.makingDiscountPct) || 0));
   const makingDiscountAmt = roundTo((grossMakingAmt * discPct) / 100, 2);
   const netMakingAmt = roundTo(Math.max(0, grossMakingAmt - makingDiscountAmt), 2);
@@ -426,6 +437,7 @@ export function calculateOpeningStockMetrics(
   const diamondAmt = roundTo(diaCt * Math.max(0, Number(input.diamondRate) || 0), 2);
   const hallmark = Math.max(0, Number(input.hallmarkCharges) || 0);
   const fix = Math.max(0, Number(input.fixRate) || 0);
+  void physicalValWt;
 
   const computedTotalValue =
     fix > 0
@@ -436,6 +448,7 @@ export function calculateOpeningStockMetrics(
     diamondGrams,
     nonMetalDeductionWt,
     netWt,
+    netWtAfterLoss,
     effectiveLossWt,
     wastageAddedWt,
     finalWt,
