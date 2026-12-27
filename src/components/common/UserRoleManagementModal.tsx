@@ -447,6 +447,107 @@ export const UserRoleManagementModal: React.FC<UserRoleManagementModalProps> = (
   const activeRoleDef =
     roleDefinitions.find((r) => r.role_name === selectedRoleName) || roleDefinitions[0];
 
+  const [matrixMode, setMatrixMode] = useState<'simple' | 'advanced'>('simple');
+
+  const applyRolePresetToModule = (
+    modKey: RbacModuleKey,
+    preset: 'none' | 'view' | 'write' | 'full'
+  ) => {
+    if (!activeRoleDef) return;
+    if (activeRoleDef.role_name === 'Super Admin' || activeRoleDef.role_name === 'Owner') {
+      notifyAndLog('⚠️ Action Blocked: Super Admin / Owner full permissions cannot be removed.');
+      return;
+    }
+    const nextPerms: RbacModulePermissionMap = { ...(activeRoleDef.permissions || {}) };
+    nextPerms[modKey] =
+      preset === 'full'
+        ? { view: true, add: true, edit: true, delete: true, print: true, download: true, approve: true, configure: true }
+        : preset === 'write'
+          ? { view: true, add: true, edit: true, delete: false, print: true, download: true, approve: false, configure: false }
+          : preset === 'view'
+            ? { view: true, add: false, edit: false, delete: false, print: true, download: true, approve: false, configure: false }
+            : { view: false, add: false, edit: false, delete: false, print: false, download: false, approve: false, configure: false };
+    const updatedDef: DynamicRoleDefinition = { ...activeRoleDef, permissions: nextPerms };
+    const saved = saveTenantRoleDefinition(updatedDef, tenantId);
+    setRoleDefinitions(saved);
+    recordRbacAuditLog(
+      {
+        actor_code: currentUser?.code || 'OWNER-01',
+        actor_name: currentUser?.name || 'Admin',
+        action: 'role_permission_updated',
+        module: modKey,
+        target_id: activeRoleDef.role_name,
+        details: { preset },
+      },
+      tenantId
+    );
+    setAuditLogs(getRbacAuditLogs(tenantId));
+  };
+
+  const applyRolePresetToAll = (preset: 'none' | 'view' | 'write' | 'full') => {
+    if (!activeRoleDef) return;
+    if (activeRoleDef.role_name === 'Super Admin' || activeRoleDef.role_name === 'Owner') {
+      notifyAndLog('⚠️ Action Blocked: Super Admin / Owner full permissions cannot be removed.');
+      return;
+    }
+    const nextPerms: RbacModulePermissionMap = { ...(activeRoleDef.permissions || {}) };
+    for (const mod of RBAC_MODULES) {
+      nextPerms[mod.key] =
+        preset === 'full'
+          ? { view: true, add: true, edit: true, delete: true, print: true, download: true, approve: true, configure: true }
+          : preset === 'write'
+            ? { view: true, add: true, edit: true, delete: false, print: true, download: true, approve: false, configure: false }
+            : preset === 'view'
+              ? { view: true, add: false, edit: false, delete: false, print: true, download: true, approve: false, configure: false }
+              : { view: false, add: false, edit: false, delete: false, print: false, download: false, approve: false, configure: false };
+    }
+    const updatedDef: DynamicRoleDefinition = { ...activeRoleDef, permissions: nextPerms };
+    const saved = saveTenantRoleDefinition(updatedDef, tenantId);
+    setRoleDefinitions(saved);
+    recordRbacAuditLog(
+      {
+        actor_code: currentUser?.code || 'OWNER-01',
+        actor_name: currentUser?.name || 'Admin',
+        action: 'role_permission_updated',
+        module: 'all_modules',
+        target_id: activeRoleDef.role_name,
+        details: { bulkPreset: preset },
+      },
+      tenantId
+    );
+    setAuditLogs(getRbacAuditLogs(tenantId));
+  };
+
+  const handleToggleColumnAll = (actionKey: RolePermissionAction) => {
+    if (!activeRoleDef) return;
+    if (activeRoleDef.role_name === 'Super Admin' || activeRoleDef.role_name === 'Owner') {
+      notifyAndLog('⚠️ Action Blocked: Super Admin / Owner full permissions cannot be removed.');
+      return;
+    }
+    const allChecked = RBAC_MODULES.every((m) => Boolean((activeRoleDef.permissions?.[m.key] as any)?.[actionKey]));
+    const nextVal = !allChecked;
+    const nextPerms: RbacModulePermissionMap = { ...(activeRoleDef.permissions || {}) };
+    for (const mod of RBAC_MODULES) {
+      const prevRow = nextPerms[mod.key] || { view: false, add: false, edit: false, delete: false, print: false, download: false, approve: false, configure: false };
+      nextPerms[mod.key] = {
+        ...prevRow,
+        [actionKey]: nextVal,
+        ...(nextVal && actionKey !== 'view' ? { view: true } : {}),
+      };
+    }
+    const updatedDef: DynamicRoleDefinition = { ...activeRoleDef, permissions: nextPerms };
+    const saved = saveTenantRoleDefinition(updatedDef, tenantId);
+    setRoleDefinitions(saved);
+    setAuditLogs(getRbacAuditLogs(tenantId));
+  };
+
+  const getModulePresetLevel = (rowPerms: Partial<Record<RolePermissionAction, boolean>>): 'none' | 'view' | 'write' | 'full' => {
+    if (rowPerms.delete && rowPerms.approve && rowPerms.configure) return 'full';
+    if (rowPerms.add || rowPerms.edit) return 'write';
+    if (rowPerms.view) return 'view';
+    return 'none';
+  };
+
   const handleToggleRoleMatrixCell = (modKey: RbacModuleKey, actionKey: RolePermissionAction) => {
     if (!activeRoleDef) return;
     if (activeRoleDef.role_name === 'Super Admin' || activeRoleDef.role_name === 'Owner') {
@@ -1188,66 +1289,171 @@ export const UserRoleManagementModal: React.FC<UserRoleManagementModalProps> = (
                 }`}
               >
                 <div
-                  className={`px-4 py-2.5 border-b flex flex-wrap items-center justify-between gap-2 ${
+                  className={`px-3 py-2 border-b flex flex-wrap items-center justify-between gap-2 ${
                     isDark ? 'bg-white/5 border-white/10' : 'bg-slate-50 border-slate-200'
                   }`}
                 >
                   <div>
                     <span className="font-bold text-sm">{activeRoleDef.role_name}</span>
-                    <span className="text-xs opacity-70 ml-2">{activeRoleDef.description}</span>
+                    <span className="text-[11px] opacity-70 ml-2">{activeRoleDef.description}</span>
                   </div>
-                  <span className="text-[11px] font-semibold text-emerald-500">
-                    Changes auto-saved &amp; audited without duplicate role creation
-                  </span>
-                </div>
-
-                <div className="overflow-x-auto max-h-[52vh]">
-                  <table className="w-full text-xs border-collapse">
-                    <thead
-                      className={`sticky top-0 z-10 text-[10.5px] font-bold ${
-                        isDark ? 'bg-slate-800 text-slate-200' : 'bg-slate-100 text-slate-800'
+                  <div className="flex flex-wrap items-center gap-1.5 text-[10.5px]">
+                    {!(activeRoleDef.role_name === 'Super Admin' || activeRoleDef.role_name === 'Owner') && (
+                      <>
+                        <span className="opacity-65 font-semibold mr-0.5">All:</span>
+                        <button type="button" onClick={() => applyRolePresetToAll('view')} className={`px-2 py-0.5 rounded font-bold border cursor-pointer ${isDark ? 'bg-sky-500/15 border-sky-400/30 text-sky-300' : 'bg-sky-50 border-sky-200 text-sky-700'}`}>View</button>
+                        <button type="button" onClick={() => applyRolePresetToAll('write')} className={`px-2 py-0.5 rounded font-bold border cursor-pointer ${isDark ? 'bg-amber-500/15 border-amber-400/30 text-amber-300' : 'bg-amber-50 border-amber-200 text-amber-700'}`}>Write</button>
+                        <button type="button" onClick={() => applyRolePresetToAll('full')} className={`px-2 py-0.5 rounded font-bold border cursor-pointer ${isDark ? 'bg-emerald-500/15 border-emerald-400/30 text-emerald-300' : 'bg-emerald-50 border-emerald-200 text-emerald-700'}`}>Full</button>
+                        <button type="button" onClick={() => applyRolePresetToAll('none')} className={`px-2 py-0.5 rounded font-bold border cursor-pointer ${isDark ? 'bg-rose-500/15 border-rose-400/30 text-rose-300' : 'bg-rose-50 border-rose-200 text-rose-700'}`}>Clear</button>
+                      </>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => setMatrixMode((m) => (m === 'simple' ? 'advanced' : 'simple'))}
+                      className={`ml-1 px-2.5 py-0.5 rounded-md font-bold border cursor-pointer ${
+                        isDark ? 'bg-white/10 border-white/20 text-slate-200' : 'bg-white border-slate-300 text-slate-700'
                       }`}
                     >
-                      <tr>
-                        <th className="px-3 py-2 text-left">Module</th>
-                        {RBAC_ACTIONS.map((act) => (
-                          <th key={act.key} className="px-2 py-2 text-center">
-                            {act.short}
-                          </th>
-                        ))}
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {RBAC_MODULES.map((mod) => {
-                        const rowPerms = activeRoleDef.permissions?.[mod.key] || {};
-                        const isProtectedRole =
-                          activeRoleDef.role_name === 'Super Admin' ||
-                          activeRoleDef.role_name === 'Owner';
-                        return (
-                          <tr
-                            key={mod.key}
-                            className={`border-t ${isDark ? 'border-white/10' : 'border-slate-100'}`}
-                          >
-                            <td className="px-3 py-1.5 font-semibold">{mod.label}</td>
-                            {RBAC_ACTIONS.map((act) => (
-                              <td key={act.key} className="px-2 py-1.5 text-center">
+                      {matrixMode === 'simple' ? 'Advanced (8)' : 'Simple View'}
+                    </button>
+                  </div>
+                </div>
+
+                {matrixMode === 'simple' ? (
+                  <div className="overflow-x-auto max-h-[52vh]">
+                    <table className="w-full text-xs border-collapse">
+                      <thead
+                        className={`sticky top-0 z-10 text-[10.5px] font-bold ${
+                          isDark ? 'bg-slate-800 text-slate-200' : 'bg-slate-100 text-slate-800'
+                        }`}
+                      >
+                        <tr>
+                          <th className="px-3 py-1.5 text-left">Module</th>
+                          <th className="px-3 py-1.5 text-right">Access Level (1-Click)</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {RBAC_MODULES.map((mod) => {
+                          const rowPerms = activeRoleDef.permissions?.[mod.key] || {};
+                          const isProtectedRole =
+                            activeRoleDef.role_name === 'Super Admin' ||
+                            activeRoleDef.role_name === 'Owner';
+                          const currentLevel = isProtectedRole
+                            ? 'full'
+                            : getModulePresetLevel(rowPerms);
+                          const levels: { id: 'none' | 'view' | 'write' | 'full'; label: string; activeCls: string }[] = [
+                            { id: 'none', label: 'None', activeCls: 'bg-slate-600 text-white' },
+                            { id: 'view', label: 'View', activeCls: 'bg-sky-600 text-white' },
+                            { id: 'write', label: 'Write', activeCls: 'bg-amber-600 text-white' },
+                            { id: 'full', label: 'Full', activeCls: 'bg-[#97144d] text-white' },
+                          ];
+                          return (
+                            <tr
+                              key={mod.key}
+                              className={`border-t ${isDark ? 'border-white/10' : 'border-slate-100'}`}
+                            >
+                              <td className="px-3 py-1.5 font-semibold">{mod.label}</td>
+                              <td className="px-3 py-1 text-right">
+                                <div className="inline-flex rounded-lg border overflow-hidden divide-x border-slate-300/60 divide-slate-300/40">
+                                  {levels.map((lv) => {
+                                    const isActive = currentLevel === lv.id;
+                                    return (
+                                      <button
+                                        key={lv.id}
+                                        type="button"
+                                        disabled={isProtectedRole}
+                                        onClick={() => applyRolePresetToModule(mod.key, lv.id)}
+                                        className={`px-2.5 py-0.5 text-[10.5px] font-bold transition cursor-pointer disabled:opacity-60 ${
+                                          isActive
+                                            ? lv.activeCls
+                                            : isDark
+                                              ? 'bg-slate-900 text-slate-300 hover:bg-white/10'
+                                              : 'bg-white text-slate-600 hover:bg-slate-100'
+                                        }`}
+                                      >
+                                        {lv.label}
+                                      </button>
+                                    );
+                                  })}
+                                </div>
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                ) : (
+                  <div className="overflow-x-auto max-h-[52vh]">
+                    <table className="w-full text-xs border-collapse">
+                      <thead
+                        className={`sticky top-0 z-10 text-[10.5px] font-bold ${
+                          isDark ? 'bg-slate-800 text-slate-200' : 'bg-slate-100 text-slate-800'
+                        }`}
+                      >
+                        <tr>
+                          <th className="px-3 py-2 text-left">Module</th>
+                          <th className="px-1.5 py-2 text-center">All</th>
+                          {RBAC_ACTIONS.map((act) => (
+                            <th key={act.key} className="px-2 py-2 text-center">
+                              <button
+                                type="button"
+                                onClick={() => handleToggleColumnAll(act.key)}
+                                title={`Toggle ${act.label} for all modules`}
+                                className="hover:underline cursor-pointer"
+                              >
+                                {act.short}
+                              </button>
+                            </th>
+                          ))}
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {RBAC_MODULES.map((mod) => {
+                          const rowPerms = activeRoleDef.permissions?.[mod.key] || {};
+                          const isProtectedRole =
+                            activeRoleDef.role_name === 'Super Admin' ||
+                            activeRoleDef.role_name === 'Owner';
+                          const rowAllOn =
+                            isProtectedRole ||
+                            RBAC_ACTIONS.every((a) => Boolean((rowPerms as any)[a.key]));
+                          return (
+                            <tr
+                              key={mod.key}
+                              className={`border-t ${isDark ? 'border-white/10' : 'border-slate-100'}`}
+                            >
+                              <td className="px-3 py-1.5 font-semibold">{mod.label}</td>
+                              <td className="px-1.5 py-1.5 text-center">
                                 <input
                                   type="checkbox"
                                   disabled={isProtectedRole}
-                                  checked={isProtectedRole || Boolean((rowPerms as any)[act.key])}
+                                  checked={rowAllOn}
                                   onChange={() =>
-                                    handleToggleRoleMatrixCell(mod.key, act.key)
+                                    applyRolePresetToModule(mod.key, rowAllOn ? 'none' : 'full')
                                   }
-                                  className="rounded accent-[#97144d] cursor-pointer disabled:opacity-60"
+                                  className="rounded accent-emerald-600 cursor-pointer disabled:opacity-60"
                                 />
                               </td>
-                            ))}
-                          </tr>
-                        );
-                      })}
-                    </tbody>
-                  </table>
-                </div>
+                              {RBAC_ACTIONS.map((act) => (
+                                <td key={act.key} className="px-2 py-1.5 text-center">
+                                  <input
+                                    type="checkbox"
+                                    disabled={isProtectedRole}
+                                    checked={isProtectedRole || Boolean((rowPerms as any)[act.key])}
+                                    onChange={() =>
+                                      handleToggleRoleMatrixCell(mod.key, act.key)
+                                    }
+                                    className="rounded accent-[#97144d] cursor-pointer disabled:opacity-60"
+                                  />
+                                </td>
+                              ))}
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
               </div>
             )}
           </div>
