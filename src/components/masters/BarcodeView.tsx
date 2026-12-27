@@ -1471,52 +1471,108 @@ export const BarcodeView: React.FC<BarcodeViewProps> = ({
         </div>
       )}
 
-      {/* 2. OPENING STOCK / TRANSFER BALANCE STRIP */}
+      {/* 2. OPENING STOCK / TRANSFER BALANCE STRIP (Compact Single-Row Pill Bar) */}
       {activeTab !== 'barcode_printing' && (
         <div
           data-testid="opening-stock-balance-bar"
-          className={`mb-2 px-3 py-2 rounded-xl border grid grid-cols-2 sm:grid-cols-3 md:grid-cols-6 gap-2 text-[11px] font-mono ${
+          className={`mb-1.5 px-2 py-1 rounded-lg border flex flex-wrap items-center justify-between gap-1.5 text-[11px] shrink-0 ${
             isDark
               ? 'bg-slate-900/90 border-white/15 text-slate-200'
-              : 'bg-gradient-to-r from-slate-50 via-amber-50/40 to-emerald-50/40 border-slate-200 text-slate-800'
+              : 'bg-white border-slate-200/90 text-slate-800 shadow-2xs'
           }`}
         >
-          <div>
-            <span className="block font-sans text-[10px] opacity-70">Available Opening Wt</span>
-            <strong className="text-xs">{openingBalanceStats.availableWt.toFixed(3)} g</strong>
-          </div>
-          <div>
-            <span className="block font-sans text-[10px] opacity-70">Available Opening Qty</span>
-            <strong className="text-xs">{openingBalanceStats.availableQty} Items</strong>
-          </div>
-          <div>
-            <span className="block font-sans text-[10px] opacity-70">Total Tagged Wt</span>
-            <strong className="text-xs text-indigo-500">{openingBalanceStats.queuedWt.toFixed(3)} g</strong>
-          </div>
-          <div>
-            <span className="block font-sans text-[10px] opacity-70">Total Tagged Qty</span>
-            <strong className="text-xs text-indigo-500">{openingBalanceStats.queuedQty} Items</strong>
-          </div>
-          <div>
-            <span className="block font-sans text-[10px] opacity-70">Remaining Weight</span>
-            <strong
-              className={`text-xs ${
-                openingBalanceStats.exceedsWt ? 'text-rose-500' : 'text-emerald-600'
+          <div className="flex flex-wrap items-center gap-1.5">
+            {/* Available Opening */}
+            <div
+              className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md border ${
+                isDark
+                  ? 'bg-slate-800/80 border-white/10 text-slate-200'
+                  : 'bg-slate-50 border-slate-200 text-slate-700'
               }`}
             >
-              {openingBalanceStats.remainingWt.toFixed(3)} g
-            </strong>
-          </div>
-          <div>
-            <span className="block font-sans text-[10px] opacity-70">Remaining Quantity</span>
-            <strong
-              className={`text-xs ${
-                openingBalanceStats.exceedsQty ? 'text-rose-500' : 'text-emerald-600'
+              <span className="w-1.5 h-1.5 rounded-full bg-slate-400 shrink-0" />
+              <span className="font-sans text-[10px] font-semibold opacity-75">Opening:</span>
+              <strong className="font-mono">{openingBalanceStats.availableWt.toFixed(3)} g</strong>
+              <span className="opacity-40">|</span>
+              <strong className="font-mono">{openingBalanceStats.availableQty} pcs</strong>
+            </div>
+
+            {/* Total Tagged */}
+            <div
+              className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md border ${
+                isDark
+                  ? 'bg-indigo-500/15 border-indigo-400/25 text-indigo-200'
+                  : 'bg-indigo-50/80 border-indigo-200/80 text-indigo-800'
               }`}
             >
-              {openingBalanceStats.remainingQty} Items
-            </strong>
+              <span className="w-1.5 h-1.5 rounded-full bg-indigo-500 shrink-0" />
+              <span className="font-sans text-[10px] font-semibold opacity-80">Tagged:</span>
+              <strong className="font-mono">{openingBalanceStats.queuedWt.toFixed(3)} g</strong>
+              <span className="opacity-40">|</span>
+              <strong className="font-mono">{openingBalanceStats.queuedQty} pcs</strong>
+            </div>
+
+            {/* Remaining */}
+            <div
+              className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md border ${
+                openingBalanceStats.exceedsWt || openingBalanceStats.exceedsQty
+                  ? isDark
+                    ? 'bg-rose-500/20 border-rose-400/40 text-rose-200'
+                    : 'bg-rose-50 border-rose-300 text-rose-700'
+                  : isDark
+                    ? 'bg-emerald-500/15 border-emerald-400/25 text-emerald-200'
+                    : 'bg-emerald-50/80 border-emerald-200/90 text-emerald-800'
+              }`}
+            >
+              <span
+                className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                  openingBalanceStats.exceedsWt || openingBalanceStats.exceedsQty
+                    ? 'bg-rose-500'
+                    : 'bg-emerald-500'
+                }`}
+              />
+              <span className="font-sans text-[10px] font-semibold opacity-85">Remaining:</span>
+              <strong className="font-mono">{openingBalanceStats.remainingWt.toFixed(3)} g</strong>
+              <span className="opacity-40">|</span>
+              <strong className="font-mono">{openingBalanceStats.remainingQty} pcs</strong>
+            </div>
           </div>
+
+          {/* Slim Inline Progress Indicator */}
+          {openingBalanceStats.availableWt > 0 && (
+            <div className="flex items-center gap-1.5 ml-auto pr-0.5">
+              <div
+                className={`w-20 h-1.5 rounded-full overflow-hidden ${
+                  isDark ? 'bg-white/10' : 'bg-slate-200'
+                }`}
+              >
+                <div
+                  className={`h-full rounded-full transition-all duration-200 ${
+                    openingBalanceStats.exceedsWt
+                      ? 'bg-rose-500'
+                      : 'bg-gradient-to-r from-indigo-500 to-emerald-500'
+                  }`}
+                  style={{
+                    width: `${Math.min(
+                      100,
+                      Math.round(
+                        (openingBalanceStats.queuedWt / openingBalanceStats.availableWt) * 100
+                      )
+                    )}%`,
+                  }}
+                />
+              </div>
+              <span className="font-mono text-[10px] font-bold opacity-75">
+                {Math.min(
+                  999,
+                  Math.round(
+                    (openingBalanceStats.queuedWt / openingBalanceStats.availableWt) * 100
+                  )
+                )}
+                %
+              </span>
+            </div>
+          )}
         </div>
       )}
 
