@@ -196,7 +196,7 @@ export const DEFAULT_TENANT: TenantConfig = {
   slug: 'akshayjewellers',
   shop_code: 'AKSHAY',
   custom_domain: 'akshayjewellers.ogaworld.in',
-  company_name: 'Akshay Jewellers',
+  company_name: 'Swarna ERP Demo Jewellers',
   headquarters: 'Zaveri Bazaar, Mumbai, Maharashtra',
   huid_license: 'HM-916-MH-4421',
   support_phone: '+91 97672 11065',

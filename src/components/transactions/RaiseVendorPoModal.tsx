@@ -76,7 +76,7 @@ export const RaiseVendorPoModal: React.FC<RaiseVendorPoModalProps> = ({
   activeBranchId = 'all',
   tenantId,
   tenantSlug,
-  companyName = 'Akshay Jewellers',
+  companyName = 'Swarna ERP Demo Jewellers',
   preselectedVendor = null,
   existingPo = null,
   onSavePo,
