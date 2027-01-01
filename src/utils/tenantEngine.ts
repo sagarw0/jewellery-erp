@@ -194,7 +194,7 @@ export function buildBuyerLaunchUrls(
 export const DEFAULT_TENANT: TenantConfig = {
   id: DEFAULT_TENANT_ID,
   slug: 'akshayjewellers',
-  shop_code: 'AKSHAY',
+  shop_code: 'SWARNA DEMO',
   custom_domain: 'akshayjewellers.ogaworld.in',
   company_name: 'Swarna ERP Demo Jewellers',
   headquarters: 'Zaveri Bazaar, Mumbai, Maharashtra',
