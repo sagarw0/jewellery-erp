@@ -70,39 +70,28 @@ export const MAIN_NAV_MENUS: MainNavMenuItem[] = [
     subItems: [
       { id: 'dash_home', label: 'Executive Overview', action: 'dashboard', description: 'Counter totals, revenue wave & KPIs' },
       { id: 'dash_branches', label: 'All Branches & Branch-Wise', action: 'branches', description: 'Consolidated multi-branch comparison & per-branch details' },
-      { id: 'dash_analytics', label: 'Business Analytics 📊', action: 'analytics', description: 'Demand analysis, top ornaments & job workers', hotkey: 'F1' },
-      { id: 'dash_rates', label: 'Live Bullion Rates', action: 'bullion_rates', description: '24K, 22K, 18K & Silver 999 desk' },
-      { id: 'dash_history', label: 'Working History (Audit)', action: 'working_history', description: 'Live & past system event logs' },
-    ],
-  },
-  {
-    id: 'branches',
-    label: 'Branches',
-    subItems: [
-      { id: 'br_consolidated', label: 'All Branches Consolidated', action: 'branches_all', description: 'Combined network totals & showroom comparison matrix' },
-      { id: 'br_wise', label: 'Branch-Wise Details', action: 'branches_wise', description: 'Inspect statutory profile, vault, cashflow & staff per branch' },
-      { id: 'br_add', label: '+ Add New Branch', action: 'add_branch', description: 'Open a new showroom branch (month 2, 3...) anytime' },
-      { id: 'br_analytics', label: 'Branch Analytics (F1)', action: 'analytics', description: 'Visual branch performance comparison & charts', hotkey: 'F1' },
+      { id: 'dash_analytics', label: 'Analytics', action: 'analytics', description: 'Demand analysis, top ornaments & job workers', hotkey: 'F1' },
+      { id: 'dash_history', label: 'Working History', action: 'working_history', description: 'Live & past system event logs' },
     ],
   },
   {
     id: 'masters',
     label: 'Masters',
     subItems: [
-      { id: 'account_master', label: 'Account Master', action: 'account_master', description: 'Customer & party accounts setup', hotkey: 'F8' },
-      { id: 'customer_master', label: 'Customer Master', action: 'customer_master', description: 'Retail & VIP customer directory & dues' },
-      { id: 'vendor_master', label: 'Vendor Master', action: 'vendor_master', description: 'Bullion suppliers & wholesalers', hotkey: 'F1' },
-      { id: 'karagir_master', label: 'Karagir Master', action: 'karagir_master', description: 'Artisans & workshops loss %', hotkey: 'F6' },
-      { id: 'item_creation', label: 'Item Master', action: 'item_creation', description: 'Ornaments, charges & divided pieces', hotkey: 'F2' },
-      { id: 'barcode', label: 'Barcode Management', action: 'barcode', description: 'RFID tags & thermal barcode printing', hotkey: 'F3' },
-      { id: 'employee_master', label: 'Employee Master & Roles', action: 'user_roles', description: 'Add employees, Cashiers, Managers & access' },
+      { id: 'account_master', label: 'Accounts', action: 'account_master', description: 'Customer & party accounts setup', hotkey: 'F8' },
+      { id: 'customer_master', label: 'Customers', action: 'customer_master', description: 'Retail & VIP customer directory & dues' },
+      { id: 'vendor_master', label: 'Vendors', action: 'vendor_master', description: 'Bullion suppliers & products catalog', hotkey: 'F1' },
+      { id: 'karagir_master', label: 'Karagirs', action: 'karagir_master', description: 'Artisans & workshops loss %', hotkey: 'F6' },
+      { id: 'item_creation', label: 'Items', action: 'item_creation', description: 'Ornaments, Opening Stock & RFID tags', hotkey: 'F2' },
+      { id: 'barcode', label: 'Barcodes', action: 'barcode', description: 'Multiple barcodes, transfers & printing', hotkey: 'F3' },
+      { id: 'employee_master', label: 'Employees & Roles', action: 'user_roles', description: 'Add employees, Cashiers, Managers & access' },
     ],
   },
   {
     id: 'transactions',
     label: 'Transactions',
     subItems: [
-      { id: 'sales_invoice', label: 'Sales Invoice (POS)', action: 'sales_invoice', description: 'Direct sales counter & GST billing', hotkey: 'F4' },
+      { id: 'sales_invoice', label: 'Sales POS', action: 'sales_invoice', description: 'Direct sales counter & GST billing', hotkey: 'F4' },
       { id: 'new_order', label: 'Order Booking', action: 'new_order', description: 'Custom bridal orders & metal advances', hotkey: 'F7' },
       { id: 'purchase', label: 'Purchase Inward', action: 'purchase', description: 'Bullion & stock procurement', hotkey: 'F5' },
       { id: 'refinery_in', label: 'Refinery Inward', action: 'refinery_in', description: 'Old gold melting & fine conversion', hotkey: 'F6' },
@@ -114,7 +103,7 @@ export const MAIN_NAV_MENUS: MainNavMenuItem[] = [
     subItems: [
       { id: 'day_book', label: 'Day Book & Till', action: 'day_book', description: 'Daily cash, bank & counter reconciliations', hotkey: 'F10' },
       { id: 'debtors', label: 'Sundry Debtors', action: 'debtors', description: 'Customer credit dues & ledger aging', hotkey: 'F11' },
-      { id: 'account_display', label: 'General Ledgers', action: 'account_display', description: 'Double entry statements & balance sheets', hotkey: 'F8' },
+      { id: 'account_display', label: 'Ledgers & Statements', action: 'account_display', description: 'Trial Balance, P&L, Balance Sheet & Ledgers', hotkey: 'F8' },
     ],
   },
   {
@@ -122,74 +111,36 @@ export const MAIN_NAV_MENUS: MainNavMenuItem[] = [
     label: 'Stock',
     subItems: [
       { id: 'stock_report', label: 'Vault Inventory', action: 'stock_report', description: 'Gold, Silver & Diamond stock valuation', hotkey: 'F9' },
-      { id: 'stock_refill', label: 'Stock Refill Reorders', action: 'stock_refill', description: 'Inventory deficit alerts & WhatsApp POs' },
-      { id: 'stock_catalogue', label: 'Digital Catalogue', action: 'catalogue', description: 'Customer shop links, QR codes & published items' },
+      { id: 'stock_refill', label: 'Stock Refill', action: 'stock_refill', description: 'Inventory deficit alerts & WhatsApp POs' },
+      { id: 'stock_catalogue', label: 'Digital Catalogue & QR', action: 'catalogue', description: 'Unique shop URLs, QR code & published items' },
       { id: 'audit', label: 'Stock Audit', action: 'audit', description: 'Barcode & physical counter verification' },
-    ],
-  },
-  {
-    id: 'catalogue',
-    label: 'Catalogue',
-    subItems: [
-      { id: 'cat_studio', label: 'Digital Catalogue & QR', action: 'catalogue', description: 'Unique shop URL, QR code, publishing & WhatsApp enquiries' },
-    ],
-  },
-  {
-    id: 'reports',
-    label: 'Reports',
-    subItems: [
-      { id: 'rep_branches', label: 'All Branches Consolidated Report', action: 'branches', description: 'Consolidated vs Branch-Wise comparison matrix & CSV' },
-      { id: 'rep_daybook', label: 'Daily Cash & Day Book', action: 'reports', description: 'Consolidated financial transactions register' },
-      { id: 'rep_stock', label: 'Vault Stock Valuation', action: 'stock_report', description: 'Net weight, fine weight & current valuation' },
-      { id: 'rep_analytics', label: 'Executive Analytics 📊', action: 'analytics', description: 'Top sold ornaments & demand analytics' },
-      { id: 'rep_history', label: 'Working History Trail', action: 'working_history', description: 'Operational event logs & user audits' },
     ],
   },
   {
     id: 'gold_scheme',
     label: 'Gold Scheme',
     subItems: [
-      { id: 'gs_passbook', label: 'Scheme Passbook', action: 'gold_scheme', description: 'Customer monthly savings schemes (11+1)' },
-      { id: 'gs_installments', label: 'Installment Collection', action: 'gold_scheme', description: 'Monthly payment receipts & ledger' },
-      { id: 'gs_maturity', label: 'Maturity Settlement', action: 'gold_scheme', description: 'Bonus calculation & gold redemption' },
+      { id: 'gs_passbook', label: 'Scheme Passbook & Maturity', action: 'gold_scheme', description: 'Monthly gold savings schemes, installments & maturity' },
     ],
   },
   {
     id: 'messenger',
     label: 'Messenger',
     subItems: [
-      { id: 'msg_teams', label: 'Teams Chat (Vendors & Karagirs)', action: 'teams_chat', description: 'Live 1:1 & group collaboration channels like MS Teams' },
-      { id: 'msg_whatsapp', label: 'WhatsApp Messaging', action: 'messenger', description: 'Send digital invoices & order updates' },
-      { id: 'msg_broadcast', label: 'Rate Broadcast', action: 'messenger', description: 'Broadcast daily 24K/22K rates to customers' },
-      { id: 'msg_refill', label: 'Vendor Reorders', action: 'stock_refill', description: 'Send purchase orders directly to karagirs' },
-    ],
-  },
-  {
-    id: 'backup',
-    label: 'Backup',
-    subItems: [
-      { id: 'bk_local', label: 'Local Laptop DB', action: 'backup', description: 'Encrypted local browser database' },
-      { id: 'bk_usb', label: 'USB External Backup', action: 'usb_backup', description: 'Offline backup to thumb drive / external disk', hotkey: 'F12' },
-      { id: 'bk_restore', label: 'Restore Snapshot', action: 'backup', description: 'One-click recovery from saved points' },
+      { id: 'msg_teams', label: 'Teams Chat (Vendors & Karagirs)', action: 'teams_chat', description: 'Live 1:1 & group collaboration channels' },
+      { id: 'msg_whatsapp', label: 'WhatsApp & Rate Broadcast', action: 'messenger', description: 'Send digital invoices, orders & rate updates' },
     ],
   },
   {
     id: 'settings',
     label: 'Settings',
     subItems: [
-      { id: 'st_general', label: 'General Configuration', action: 'settings', description: 'Store details, tax, hallmark & billing rules' },
+      { id: 'st_general', label: 'General & Sequences', action: 'settings', description: 'Store details, tax, hallmark & billing rules' },
       { id: 'st_rates', label: 'Bullion Rates Setup', action: 'bullion_rates', description: 'Configure live gold/silver auto-polling' },
       { id: 'st_roles', label: 'User Roles & Access', action: 'user_roles', description: 'Staff permissions (Owner, Cashier, etc.)' },
-      { id: 'st_theme', label: 'Luxury Theme Picker', action: 'theme_customizer', description: 'Royal Gold, Obsidian Velvet & Custom themes' },
-    ],
-  },
-  {
-    id: 'field_dictionary',
-    label: 'Field Dictionary',
-    subItems: [
-      { id: 'fd_all', label: 'Master Field Specs', action: 'field_dictionary', description: 'Specification dictionary for all ERP fields' },
-      { id: 'fd_jewellery', label: '10 Jewellery Attributes', action: 'field_dictionary', description: 'Item, Qty, Gross, Net, BB, Stone, Dia, Back, Purity, Size' },
-      { id: 'fd_huid', label: 'HUID & Purity Rules', action: 'field_dictionary', description: 'BIS hallmark compliance standards' },
+      { id: 'st_theme', label: 'Theme Picker', action: 'theme_customizer', description: 'White & Dark enterprise visual theme' },
+      { id: 'st_backup', label: 'Backup & USB Export', action: 'usb_backup', description: 'Local & offline external backup', hotkey: 'F12' },
+      { id: 'st_dict', label: 'Field Dictionary', action: 'field_dictionary', description: 'Master field specifications & HUID rules' },
     ],
   },
 ];
@@ -585,41 +536,46 @@ export const Navbar: React.FC<NavbarProps> = ({
     }
   };
 
-  const currentMenu = MAIN_NAV_MENUS.find((m) => m.id === currentSection) || MAIN_NAV_MENUS[0];
+  const currentMenu =
+    MAIN_NAV_MENUS.find((m) => m.id === currentSection) ||
+    MAIN_NAV_MENUS.find((m) =>
+      m.subItems.some((s) => s.action === currentSection)
+    ) ||
+    MAIN_NAV_MENUS[0];
 
   return (
     <header className="header-burgundy-top sticky top-0 z-[65] no-print select-none shadow-md">
       {/* ------------------------------------------------------------- */}
-      {/* ROW 1: BRAND LOGO, CENTRAL SEARCH BAR, UTILITIES               */}
+      {/* ROW 1: COMPACT SINGLE-LINE UTILITY & SEARCH BAR               */}
       {/* ------------------------------------------------------------- */}
       <div
         style={{ backgroundColor: '#97144d' }}
-        className="w-full text-white px-4 sm:px-6 py-2.5 border-b border-white/10"
+        className="w-full text-white px-3 sm:px-5 py-1.5 border-b border-white/10"
       >
-        <div className="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-3">
+        <div className="max-w-7xl mx-auto flex items-center justify-between gap-2 min-w-0">
           {/* Brand Logo & Name */}
           <div
             onClick={() => handleAction('dashboard')}
-            className="flex items-center space-x-2.5 cursor-pointer hover:opacity-95 transition"
+            className="flex items-center space-x-2 cursor-pointer hover:opacity-95 transition shrink-0"
             title="Go to Home Dashboard"
           >
-            <div className="w-8 h-8 rounded-lg bg-white/20 border border-white/30 flex items-center justify-center font-black text-amber-300 text-lg shadow-xs">
+            <div className="w-7 h-7 rounded-lg bg-white/20 border border-white/30 flex items-center justify-center font-black text-amber-300 text-sm shadow-xs">
               ▲
             </div>
             <div>
-              <div className="text-lg font-black tracking-tight font-sans leading-none flex items-center space-x-1.5">
-                <span>{companyName.toUpperCase()}</span>
+              <div className="text-sm sm:text-base font-black tracking-tight font-sans leading-none flex items-center space-x-1">
+                <span className="whitespace-nowrap">{companyName.toUpperCase()}</span>
               </div>
-              <span className="text-[9.5px] font-medium tracking-widest uppercase text-rose-200 block mt-0.5">
+              <span className="text-[9px] font-medium tracking-widest uppercase text-rose-200 block leading-tight">
                 {tenantCode ? `${tenantCode} • ` : ''}ENTERPRISE SUITE
               </span>
             </div>
           </div>
 
-          {/* Central Rounded Pill Search Bar */}
-          <div className="relative flex-1 max-w-lg mx-2">
-            <div className="relative flex items-center bg-white rounded-full px-3.5 py-1.5 shadow-sm border border-slate-200 text-slate-800">
-              <Search className="w-4 h-4 text-slate-400 mr-2 shrink-0" />
+          {/* Compact Search Bar */}
+          <div className="relative flex-1 min-w-[140px] max-w-xs xl:max-w-sm mx-1">
+            <div className="relative flex items-center bg-white rounded-full px-3 py-1 shadow-sm border border-slate-200 text-slate-800">
+              <Search className="w-3.5 h-3.5 text-slate-400 mr-1.5 shrink-0" />
               <input
                 type="text"
                 value={searchQuery}
@@ -746,8 +702,8 @@ export const Navbar: React.FC<NavbarProps> = ({
             )}
           </div>
 
-          {/* Right Utility Actions */}
-          <div className="flex items-center space-x-2.5 text-xs font-semibold">
+          {/* Right Utility Actions (Never wraps on desktop) */}
+          <div className="flex items-center space-x-1.5 sm:space-x-2 text-xs font-semibold shrink-0">
             {/* Branch Selector Dropdown (All Branches Consolidated vs Branch-Wise) */}
             <div className="relative">
               <button
@@ -883,47 +839,29 @@ export const Navbar: React.FC<NavbarProps> = ({
             <div
               onClick={onOpenBullionRates}
               role="button"
-              className="hidden lg:flex items-center space-x-2 px-3 py-1 rounded-xl bg-black/20 hover:bg-black/30 border border-white/20 text-white cursor-pointer transition text-[11px] font-mono"
+              className="hidden lg:flex items-center space-x-1.5 px-2.5 py-1 rounded-xl bg-black/20 hover:bg-black/30 border border-white/20 text-white cursor-pointer transition text-[11px] font-mono whitespace-nowrap"
               title="Click to open Live Bullion Rates Center"
             >
-              <TrendingUp className="w-3.5 h-3.5 text-amber-300" />
-              <span className="text-amber-200 font-semibold hidden xl:inline">India Spot:</span>
-              <span>24K: ₹{gold24kRate.toLocaleString('en-IN')}/g</span>
+              <TrendingUp className="w-3 h-3 text-amber-300 shrink-0" />
+              <span className="text-amber-200 font-semibold hidden xl:inline">Spot:</span>
+              <span>24K: ₹{gold24kRate.toLocaleString('en-IN')}</span>
               <span className="opacity-40">•</span>
-              <span>22K: ₹{gold22kRate.toLocaleString('en-IN')}/g</span>
+              <span>22K: ₹{gold22kRate.toLocaleString('en-IN')}</span>
               <span className="opacity-40">•</span>
-              <span>Ag: ₹{silverRate.toLocaleString('en-IN')}/g</span>
+              <span>Ag: ₹{silverRate.toLocaleString('en-IN')}</span>
               {bullionIsStale && !bullionIsLive && (
-                <span className="ml-1 px-1.5 py-0.2 rounded bg-amber-400/25 text-amber-200 border border-amber-300/40 text-[9px] font-sans font-bold">
+                <span className="ml-1 px-1 py-0.2 rounded bg-amber-400/25 text-amber-200 border border-amber-300/40 text-[9px] font-sans font-bold">
                   STALE
                 </span>
               )}
             </div>
 
-            {/* Support */}
-            <button
-              onClick={onOpenAiAssistant}
-              className="text-white/90 hover:text-white transition cursor-pointer hidden sm:inline text-xs"
-            >
-              Support
-            </button>
-
-            {/* Audit History */}
-            {onOpenWorkingHistory && (
-              <button
-                onClick={onOpenWorkingHistory}
-                className="text-white/90 hover:text-white transition cursor-pointer hidden sm:inline text-xs"
-              >
-                History
-              </button>
-            )}
-
             {/* Open Digital Billing Button */}
             <button
               onClick={() => handleAction('sales_invoice')}
-              className="px-3.5 py-1.5 bg-white text-[#97144d] hover:bg-rose-50 rounded-full font-bold shadow-xs transition cursor-pointer text-xs flex items-center space-x-1"
+              className="px-2.5 py-1 bg-white text-[#97144d] hover:bg-rose-50 rounded-full font-bold shadow-xs transition cursor-pointer text-[11px] whitespace-nowrap"
             >
-              <span>+ Sales POS</span>
+              + POS
             </button>
 
             {/* User Profile & Role Dropdown */}
@@ -973,6 +911,17 @@ export const Navbar: React.FC<NavbarProps> = ({
                           System Audit Trail
                         </button>
                       )}
+                      {onOpenAiAssistant && (
+                        <button
+                          onClick={() => {
+                            setShowRoleDropdown(false);
+                            onOpenAiAssistant();
+                          }}
+                          className="w-full text-left px-3 py-2 rounded-xl hover:bg-slate-100 text-slate-800 transition cursor-pointer font-medium"
+                        >
+                          AI Copilot &amp; Support (Ctrl+Space)
+                        </button>
+                      )}
                       <div className="border-t border-slate-100 my-1" />
                       <button
                         onClick={() => {
@@ -1000,11 +949,11 @@ export const Navbar: React.FC<NavbarProps> = ({
       <div onMouseLeave={() => setHoveredMenu(null)}>
         <nav
           style={{ backgroundColor: '#831244' }}
-          className="nav-burgundy-bar w-full text-white px-4 sm:px-6 py-2 select-none border-t border-white/10 shadow-xs relative z-40"
+          className="nav-burgundy-bar w-full text-white px-3 sm:px-5 py-1 select-none border-t border-white/10 shadow-xs relative z-40"
         >
-          <div className="max-w-7xl mx-auto flex flex-wrap items-center gap-1.5 sm:gap-2.5 text-xs font-semibold text-white/95">
+          <div className="max-w-7xl mx-auto flex items-center gap-1 sm:gap-1.5 text-xs font-semibold text-white/95 overflow-x-auto scrollbar-none">
             {MAIN_NAV_MENUS.map((menu) => {
-              const isSelected = hoveredMenu ? hoveredMenu === menu.id : currentSection === menu.id;
+              const isSelected = hoveredMenu ? hoveredMenu === menu.id : currentMenu.id === menu.id;
               const hasSubItems = menu.subItems && menu.subItems.length > 0;
               const isAllowed = hasNavSectionAccess(currentUser, menu.id, roleDefs);
 
@@ -1022,7 +971,7 @@ export const Navbar: React.FC<NavbarProps> = ({
                       setHoveredMenu(null);
                       onSelectSection(menu.id);
                     }}
-                    className={`flex items-center space-x-1 py-1 px-2.5 rounded-lg hover:text-white cursor-pointer whitespace-nowrap transition text-xs font-semibold ${isSelected
+                    className={`flex items-center space-x-1 py-0.5 px-2.5 rounded-md hover:text-white cursor-pointer whitespace-nowrap transition text-[11.5px] font-semibold ${isSelected
                       ? 'bg-white/20 text-amber-300 font-bold shadow-xs border border-white/20'
                       : 'text-white/90 hover:bg-white/10'
                       }`}
@@ -1047,22 +996,22 @@ export const Navbar: React.FC<NavbarProps> = ({
           </div>
         </nav>
 
-        {/* ROW 3: SUBMENU CAPSULE BAR */}
+        {/* ROW 3: COMPACT SUBMENU CAPSULE BAR (Zero duplicate badges or multi-line wrap) */}
         <div
           style={{ backgroundColor: '#75103d' }}
-          className="nav-burgundy-subbar w-full text-white px-4 sm:px-6 py-1.5 border-t border-white/10 shadow-inner select-none"
+          className="nav-burgundy-subbar w-full text-white px-3 sm:px-5 py-1 border-t border-white/10 shadow-inner select-none"
         >
-          <div className="max-w-7xl mx-auto flex items-center justify-between overflow-x-auto scrollbar-none gap-3">
+          <div className="max-w-7xl mx-auto flex items-center justify-between overflow-x-auto scrollbar-none gap-2">
             {/* Submenu Capsule */}
             {(() => {
               const activeSubBarMenu = hoveredMenu
                 ? MAIN_NAV_MENUS.find((m) => m.id === hoveredMenu) || currentMenu
                 : currentMenu;
               return (
-                <div className="flex items-center space-x-2">
-                  <div className="flex items-center space-x-1 bg-black/25 p-1 rounded-xl text-xs font-semibold shadow-inner">
-                    <span className="text-amber-300 text-[11px] font-bold px-2 py-0.5 uppercase tracking-wider flex items-center space-x-1 shrink-0">
-                      <span>{activeSubBarMenu?.label}:</span>
+                <div className="flex items-center space-x-1.5">
+                  <div className="flex items-center space-x-0.5 bg-black/25 p-0.5 rounded-lg text-[11px] font-semibold shadow-inner">
+                    <span className="text-amber-300 text-[10px] font-bold px-2 py-0.5 uppercase tracking-wider shrink-0">
+                      {activeSubBarMenu?.label}:
                     </span>
                     {(activeSubBarMenu?.subItems || [])
                       .filter((sub) => {
@@ -1083,7 +1032,7 @@ export const Navbar: React.FC<NavbarProps> = ({
                           <button
                             key={sub.id}
                             onClick={() => handleAction(sub.action)}
-                            className={`px-3 py-1 rounded-lg transition-all cursor-pointer whitespace-nowrap text-xs flex items-center space-x-1.5 ${isSubActive
+                            className={`px-2.5 py-0.5 rounded-md transition-all cursor-pointer whitespace-nowrap text-[11px] flex items-center space-x-1 ${isSubActive
                               ? 'bg-white text-[#831244] font-bold shadow-xs'
                               : 'text-white/85 hover:text-white hover:bg-white/10'
                               }`}
@@ -1092,7 +1041,7 @@ export const Navbar: React.FC<NavbarProps> = ({
                             <span>{sub.label}</span>
                             {sub.hotkey && (
                               <span
-                                className={`text-[9.5px] font-mono px-1 rounded ${isSubActive ? 'bg-rose-100 text-[#831244]' : 'bg-black/25 text-rose-200'
+                                className={`text-[9px] font-mono px-1 rounded ${isSubActive ? 'bg-rose-100 text-[#831244]' : 'bg-black/25 text-rose-200'
                                   }`}
                               >
                                 {sub.hotkey}
@@ -1105,23 +1054,6 @@ export const Navbar: React.FC<NavbarProps> = ({
                 </div>
               );
             })()}
-
-            {/* Quick Info on Right: Active Branch & Hotkey prompt */}
-            <div className="hidden sm:flex items-center space-x-3 text-[11px] font-semibold text-rose-200">
-              <div className="flex items-center space-x-1.5 opacity-80">
-                <Keyboard className="w-3.5 h-3.5 text-amber-300" />
-                <span>F1-F12 Hotkeys Active</span>
-              </div>
-              <span className="opacity-40">•</span>
-              <button
-                type="button"
-                onClick={() => handleAction('branches')}
-                className="text-white hover:text-amber-300 font-medium underline decoration-dotted cursor-pointer transition"
-                title="Open All Branches Consolidated & Branch-Wise Hub"
-              >
-                {getBranchDisplayName(branches, selectedBranch)}
-              </button>
-            </div>
           </div>
         </div>
       </div>

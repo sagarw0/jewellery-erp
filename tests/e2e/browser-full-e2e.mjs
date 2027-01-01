@@ -214,6 +214,13 @@ try {
     if (ok) break;
   }
   await checkScreenLayout(cdp, 'Dashboard');
+  await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 720, deviceScaleFactor: 1, mobile: false });
+  await wait(250);
+  const headerH1280 = await cdp.evalExpr(`Math.round(document.querySelector('header')?.getBoundingClientRect().height || 0)`);
+  assert.ok(headerH1280 > 60 && headerH1280 <= 122, `Compact top header at 1280px must stay <= 122px (got ${headerH1280}px)`);
+  await cdp.screenshot('verify_compact_header_1280.png');
+  await cdp.send('Emulation.clearDeviceMetricsOverride');
+  await wait(150);
 
   const openNavItem = async (topMenu, subLabelRegex, waitMs = 420) => {
     await cdp.evalExpr(`(() => {
@@ -293,16 +300,16 @@ try {
   }
 
   // 3. Audit Branches, Masters, Transactions, Accounts, Stock, Catalogue, Settings & Overlays
-  await openNavItem('Branches', 'All Branches Consolidated');
+  await openNavItem('Dashboard', 'All Branches');
   await checkScreenLayout(cdp, 'Branches');
 
-  await openNavItem('Masters', 'Account Master');
+  await openNavItem('Masters', 'Accounts');
   await checkScreenLayout(cdp, 'AccountMaster');
 
-  await openNavItem('Masters', 'Customer Master');
+  await openNavItem('Masters', 'Customers');
   await checkScreenLayout(cdp, 'CustomerMaster');
 
-  await openNavItem('Masters', 'Vendor Master');
+  await openNavItem('Masters', 'Vendors');
   await checkScreenLayout(cdp, 'VendorMaster_Suppliers');
   await cdp.evalExpr(`Array.from(document.querySelectorAll('button')).find(b => /Available Vendor Products/i.test(b.textContent || ''))?.click()`);
   await wait(300);
@@ -314,27 +321,27 @@ try {
   await cdp.evalExpr(`Array.from(document.querySelectorAll('button')).find(b => /^Cancel$/i.test(b.textContent.trim()))?.click()`);
   await wait(180);
 
-  await openNavItem('Masters', 'Karagir Master');
+  await openNavItem('Masters', 'Karagirs');
   const karagirHasDoubleG = await cdp.evalExpr(`document.body.innerText.includes('gg')`);
   assert.equal(karagirHasDoubleG, false, 'Karagir Master must not render duplicate unit "gg"');
   await checkScreenLayout(cdp, 'KaragirMaster');
   await cdp.screenshot('verify_fix_karagir.png');
 
-  await openNavItem('Masters', 'Item Master');
+  await openNavItem('Masters', 'Items');
   await checkScreenLayout(cdp, 'ItemMaster_Create');
   await cdp.evalExpr(`Array.from(document.querySelectorAll('button')).find(b => b.textContent.trim() === 'Opening Stock')?.click()`);
   await wait(280);
   await checkScreenLayout(cdp, 'ItemMaster_OpeningStock');
   await closeActivePopup();
 
-  await openNavItem('Masters', 'Barcode Management');
+  await openNavItem('Masters', 'Barcodes');
   await checkScreenLayout(cdp, 'BarcodeManagement');
   await cdp.evalExpr(`Array.from(document.querySelectorAll('button')).find(b => /Stock Transfer/i.test(b.textContent || ''))?.click()`);
   await wait(280);
   await checkScreenLayout(cdp, 'StockTransfer');
   await closeActivePopup();
 
-  await openNavItem('Transactions', 'Sales Invoice');
+  await openNavItem('Transactions', 'Sales POS');
   await checkScreenLayout(cdp, 'SalesInvoice');
   await closeActivePopup();
 
@@ -357,16 +364,16 @@ try {
   await openNavItem('Accounts', 'Sundry Debtors');
   await checkScreenLayout(cdp, 'SundryDebtors');
 
-  await openNavItem('Accounts', 'General Ledgers');
+  await openNavItem('Accounts', 'Ledgers & Statements');
   await checkScreenLayout(cdp, 'GeneralLedgers');
 
   await openNavItem('Stock', 'Vault Inventory');
   await checkScreenLayout(cdp, 'StockReport');
 
-  await openNavItem('Stock', 'Stock Refill Reorders');
+  await openNavItem('Stock', 'Stock Refill');
   await checkScreenLayout(cdp, 'StockRefill');
 
-  await openNavItem('Catalogue', 'Digital Catalogue');
+  await openNavItem('Stock', 'Digital Catalogue');
   await checkScreenLayout(cdp, 'DigitalCatalogueMgr');
 
   await openNavItem('Gold Scheme', 'Scheme Passbook');
@@ -375,7 +382,7 @@ try {
   await openNavItem('Messenger', 'Teams Chat');
   await checkScreenLayout(cdp, 'TeamsChat');
 
-  await openNavItem('Settings', 'General Configuration');
+  await openNavItem('Settings', 'General');
   const settingsTopY = await cdp.evalExpr(`Math.round(window.scrollY)`);
   assert.equal(settingsTopY, 0, `Settings page must scroll cleanly to top (got ${settingsTopY})`);
   await checkScreenLayout(cdp, 'Settings');
@@ -392,10 +399,10 @@ try {
   await cdp.screenshot('verify_fix_bullion_4col.png');
   await closeActivePopup();
 
-  await openNavItem('Field Dictionary', 'Master Field Specs');
+  await openNavItem('Settings', 'Field Dictionary');
   await checkScreenLayout(cdp, 'FieldDictionary');
 
-  await openNavItem('Dashboard', 'Business Analytics');
+  await openNavItem('Dashboard', 'Analytics');
   await checkScreenLayout(cdp, 'AnalyticsModal');
   await closeActivePopup();
 
