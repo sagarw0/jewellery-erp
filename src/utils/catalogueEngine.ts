@@ -7,7 +7,7 @@ export const INITIAL_SHOP_CATALOGUES: ShopCatalogueConfig[] = [
   {
     shopId: 'mumbai',
     shopSlug: 'akshay-mumbai-flagship',
-    shopName: 'Swarna ERP Demo Jewellers — Zaveri Bazaar Flagship',
+    shopName: 'Demo jewelers — Zaveri Bazaar Flagship',
     city: 'Mumbai',
     address: 'Shop 14-18, Bullion Tower, Zaveri Bazaar, Mumbai - 400002',
     tagline: 'BIS 916 Hallmarked Gold, IGI Solitaires & Bridal Heritage Since 1994',
@@ -22,7 +22,7 @@ export const INITIAL_SHOP_CATALOGUES: ShopCatalogueConfig[] = [
   {
     shopId: 'pune',
     shopSlug: 'akshay-pune-camp',
-    shopName: 'Swarna ERP Demo Jewellers — Pune Camp Showroom',
+    shopName: 'Demo jewelers — Pune Camp Showroom',
     city: 'Pune',
     address: 'MG Road Heritage Plaza, Camp, Pune - 411001',
     tagline: 'Signature Maharashtrian Thushi, Kolhapuri Saaj & Lightweight Collections',
@@ -37,7 +37,7 @@ export const INITIAL_SHOP_CATALOGUES: ShopCatalogueConfig[] = [
   {
     shopId: 'thane',
     shopSlug: 'akshay-thane-boutique',
-    shopName: 'Swarna ERP Demo Jewellers — Thane West Luxury Boutique',
+    shopName: 'Demo jewelers — Thane West Luxury Boutique',
     city: 'Thane',
     address: 'Gokhale Road, Naupada Luxury Enclave, Thane West - 400602',
     tagline: 'Bridal Couture Jewellery, Certified Diamonds & Custom Crafted Polki',

@@ -1469,6 +1469,26 @@ export interface CatalogueEnquiry {
   status: 'New' | 'Contacted' | 'Converted';
 }
 
+export interface VendorProduct {
+  id: string;
+  tenant_id: string;
+  vendor_id: string;
+  vendor_name: string;
+  vendor_phone: string;
+  product_name: string;
+  category: 'Gold' | 'Silver' | 'Diamond' | 'Platinum' | 'Bullion' | 'Other';
+  purity: number;
+  gross_wt: number;
+  net_wt: number;
+  rate_per_gm: number;
+  making_per_gm: number;
+  available_qty: number;
+  description?: string;
+  image_url?: string;
+  status: 'Available' | 'Out of Stock';
+  created_at: string;
+}
+
 export interface ReturnRecord {
   id: string;
   return_no: string;

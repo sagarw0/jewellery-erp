@@ -30,6 +30,8 @@ import { INITIAL_BRANCHES } from '../../utils/branchEngine';
 import { getVendorRegisteredBranches } from '../../utils/vendorStockMonitor';
 import { normalizeMobile10 } from '../../utils/partnerLinks';
 import { allocateNextDocNumber, previewNextDocNumber } from '../../utils/sequenceEngine';
+import { VendorProductsPanel } from '../portal/VendorProductsPanel';
+import { resolveActiveTenantId } from '../../utils/tenantEngine';
 
 interface VendorMasterViewProps {
   vendors: Vendor[];
@@ -100,6 +102,8 @@ export const VendorMasterView: React.FC<VendorMasterViewProps> = ({
   companyName,
 }) => {
   const { currentTheme, isDark } = useTheme();
+  const [vendorViewMode, setVendorViewMode] = useState<'suppliers' | 'products'>('suppliers');
+  const effectiveTenantId = tenantId || resolveActiveTenantId();
   const defaultOnboardingBranchId: BranchId =
     activeBranchId && activeBranchId !== 'all'
       ? activeBranchId
@@ -586,6 +590,45 @@ export const VendorMasterView: React.FC<VendorMasterViewProps> = ({
         </div>
       </div>
 
+      {/* Suppliers / Vendor Products Toggle */}
+      <div className="flex flex-wrap items-center gap-2">
+        <button
+          type="button"
+          onClick={() => setVendorViewMode('suppliers')}
+          className={`px-4 py-1.5 rounded-xl text-xs font-bold border cursor-pointer transition ${
+            vendorViewMode === 'suppliers'
+              ? 'bg-[#97144d] text-white border-[#97144d] shadow-xs'
+              : isDark
+                ? 'bg-[#121a2d] border-white/10 text-slate-300'
+                : 'bg-white border-slate-300 text-slate-700'
+          }`}
+        >
+          Suppliers Directory ({vendors.length})
+        </button>
+        <button
+          type="button"
+          onClick={() => setVendorViewMode('products')}
+          className={`px-4 py-1.5 rounded-xl text-xs font-bold border cursor-pointer transition ${
+            vendorViewMode === 'products'
+              ? 'bg-[#97144d] text-white border-[#97144d] shadow-xs'
+              : isDark
+                ? 'bg-[#121a2d] border-white/10 text-slate-300'
+                : 'bg-white border-slate-300 text-slate-700'
+          }`}
+        >
+          Available Vendor Products
+        </button>
+      </div>
+
+      {vendorViewMode === 'products' ? (
+        <VendorProductsPanel
+          mode="jeweller"
+          tenantId={effectiveTenantId}
+          vendors={vendors}
+          gold22kRate={gold22kRate}
+        />
+      ) : (
+        <>
       {/* Filter and Search Bar */}
       <div className={`p-3 rounded-2xl border flex flex-col md:flex-row items-center justify-between gap-3 ${
         isDark ? 'bg-[#121a2d] border-white/10 text-slate-100 shadow-xs' : 'bg-white border-slate-300 text-slate-800 shadow-xs'
@@ -926,6 +969,9 @@ export const VendorMasterView: React.FC<VendorMasterViewProps> = ({
             </table>
           </div>
         </div>
+      )}
+
+        </>
       )}
 
       {/* Minimal Add / Edit Vendor Modal Form (Portal, Required Fields Only) */}

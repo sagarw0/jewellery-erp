@@ -7,7 +7,7 @@ export const APP_CONFIG = {
   shortName: 'Swarna ERP',
   version: '3.0.0-Enterprise',
   buildDate: '2026-11-28',
-  companyName: 'Swarna ERP Demo Jewellers',
+  companyName: 'Demo jewelers',
   headquarters: 'Zaveri Bazaar, Mumbai, Maharashtra',
   huidLicense: 'HM-916-MH-4421',
   supportPhone: '+91 97672 11065',

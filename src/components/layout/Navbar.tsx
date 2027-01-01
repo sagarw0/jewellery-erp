@@ -414,7 +414,7 @@ export const Navbar: React.FC<NavbarProps> = ({
   customers = [],
   stockItems = [],
   onSelectCustomerShortcut,
-  companyName = 'Swarna ERP Demo Jewellers',
+  companyName = 'Demo jewelers',
   tenantCode,
 }) => {
   const { isDark, setIsCustomizerOpen } = useTheme();

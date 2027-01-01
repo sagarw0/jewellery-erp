@@ -23,7 +23,9 @@ import {
   MessageSquare,
   ChevronDown,
   ChevronUp,
+  Package,
 } from 'lucide-react';
+import { VendorProductsPanel } from './VendorProductsPanel';
 import {
   AuthUser,
   BranchInfo,
@@ -137,7 +139,7 @@ export const PartnerPortalView: React.FC<PartnerPortalViewProps> = ({
   const [raisePoBranchId, setRaisePoBranchId] = useState<string>(() =>
     String(registeredBranchInfo.allowedBranches[0]?.id || branches[0]?.id || 'mumbai')
   );
-  const [vendorTab, setVendorTab] = useState<'assigned' | 'raise' | 'chat'>('assigned');
+  const [vendorTab, setVendorTab] = useState<'assigned' | 'raise' | 'products' | 'chat'>('assigned');
   const [karagirTab, setKaragirTab] = useState<'orders' | 'chat'>('orders');
   const [activeChatChannelId, setActiveChatChannelId] = useState<string | null>(null);
   const [profileExpandedMobile, setProfileExpandedMobile] = useState<boolean>(false);
@@ -780,6 +782,20 @@ export const PartnerPortalView: React.FC<PartnerPortalViewProps> = ({
               </button>
               <button
                 type="button"
+                onClick={() => setVendorTab('products')}
+                className={`px-3.5 sm:px-4 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 cursor-pointer shrink-0 ${
+                  vendorTab === 'products'
+                    ? 'bg-[#97144d] text-white shadow'
+                    : isDark
+                      ? 'bg-[#121a2d] border border-white/10 text-slate-300'
+                      : 'bg-white border border-slate-300 text-slate-700'
+                }`}
+              >
+                <Package className="w-4 h-4" />
+                <span>My Products</span>
+              </button>
+              <button
+                type="button"
                 onClick={() => setVendorTab('chat')}
                 className={`px-3.5 sm:px-4 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 cursor-pointer shrink-0 ${
                   vendorTab === 'chat'
@@ -1166,6 +1182,16 @@ export const PartnerPortalView: React.FC<PartnerPortalViewProps> = ({
                   </div>
                 </div>
               </form>
+            )}
+
+            {/* Vendor Tab: My Products with Pictures */}
+            {vendorTab === 'products' && (
+              <VendorProductsPanel
+                mode="vendor"
+                tenantId={tenant?.id || currentUser.tenantId || DEFAULT_TENANT_ID}
+                currentVendor={vendor}
+                gold22kRate={gold22kRate}
+              />
             )}
 
             {/* Vendor Tab 3: Microsoft Teams-Style Collaboration Chat */}
@@ -1580,6 +1606,19 @@ export const PartnerPortalView: React.FC<PartnerPortalViewProps> = ({
             >
               <Plus className="w-4 h-4 mb-0.5" />
               <span>+ New Lot</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setVendorTab('products');
+                window.scrollTo({ top: 0, behavior: 'smooth' });
+              }}
+              className={`flex flex-col items-center justify-center px-3 py-1 rounded-xl text-[10px] font-bold cursor-pointer ${
+                vendorTab === 'products' ? 'text-[#97144d] bg-rose-500/10' : 'opacity-75'
+              }`}
+            >
+              <Package className="w-4 h-4 mb-0.5" />
+              <span>Products</span>
             </button>
             <button
               type="button"
