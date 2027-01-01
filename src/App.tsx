@@ -1461,7 +1461,8 @@ export function App() {
         break;
       case 'catalogue':
         if (!canAccessSection('catalogue', 'Digital Catalogue')) return;
-        setCurrentSection('catalogue');
+        setCurrentSection('stock');
+        setStockSubView('catalogue');
         break;
       case 'day_book':
         if (!canAccessSection('accounts', 'Day Book')) return;
@@ -1495,9 +1496,14 @@ export function App() {
         setMasterSubView('karagir_master');
         break;
       case 'audit':
+        if (!canAccessSection('stock', 'Vault Inventory')) return;
+        setCurrentSection('stock');
+        setStockSubView('stock_report');
+        break;
       case 'reports':
         if (!canAccessSection('reports', 'MIS Reports')) return;
-        setCurrentSection('reports');
+        setCurrentSection('accounts');
+        setAccSubView('day_book');
         break;
       case 'branches':
       case 'branches_all':
@@ -3050,7 +3056,17 @@ export function App() {
         currentSection={currentSection}
         onSelectSection={(sec) => {
           if (canAccessSection(sec)) {
-            setCurrentSection(sec);
+            if (sec === 'catalogue') {
+              setCurrentSection('stock');
+              setStockSubView('catalogue');
+            } else {
+              if (sec === 'stock' && !stockSubView) {
+                setStockSubView('stock_report');
+              } else if (sec === 'accounts' && !accSubView) {
+                setAccSubView('day_book');
+              }
+              setCurrentSection(sec);
+            }
             window.scrollTo({ top: 0, behavior: 'auto' });
           }
         }}
@@ -3668,18 +3684,12 @@ export function App() {
                 gold22kRate={gold22kRate}
               />
             )}
-            {stockSubView === 'audit' && (
-              <StockReportView
-                stockItems={scopedStockItems}
-                branchLabel={selectedBranchLabel}
-                onClose={() => setStockSubView(null)}
-              />
-            )}
           </>
         )}
 
         {/* 5B. DIGITAL JEWELLERY CATALOGUE & QR STOREFRONT MANAGER */}
-        {currentSection === 'catalogue' && (
+        {((currentSection === 'stock' && stockSubView === 'catalogue') ||
+          currentSection === 'catalogue') && (
           <CatalogueManagerView
             shops={shopCatalogues}
             selectedShopId={selectedCatalogueShopId}

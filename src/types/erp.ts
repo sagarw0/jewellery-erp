@@ -18,7 +18,7 @@ export type NavSection =
 export type MasterSubView = 'account_master' | 'customer_master' | 'vendor_master' | 'karagir_master' | 'item_creation' | 'barcode';
 export type TransactionSubView = 'new_order' | 'purchase' | 'refinery_in' | 'sales_invoice';
 export type AccountSubView = 'day_book' | 'book_display' | 'account_display';
-export type StockSubView = 'stock_report' | 'stock_refill' | 'audit';
+export type StockSubView = 'stock_report' | 'stock_refill' | 'catalogue';
 
 // ----------------------------------------------------
 // Theme Types & Customization (Strict 3 Luxury Themes)

@@ -368,12 +368,16 @@ try {
   await checkScreenLayout(cdp, 'GeneralLedgers');
 
   await openNavItem('Stock', 'Vault Inventory');
+  const stockBarText = await cdp.evalExpr(`document.querySelector('header')?.innerText || ''`);
+  assert.ok(!stockBarText.includes('Stock Audit'), 'Duplicate Stock Audit submenu must be removed');
   await checkScreenLayout(cdp, 'StockReport');
 
   await openNavItem('Stock', 'Stock Refill');
   await checkScreenLayout(cdp, 'StockRefill');
 
   await openNavItem('Stock', 'Digital Catalogue');
+  const catalogueHeader = await cdp.evalExpr(`document.querySelector('header')?.innerText || ''`);
+  assert.ok(catalogueHeader.toUpperCase().includes('STOCK:'), `Catalogue must stay under Stock menu, got: ${catalogueHeader}`);
   await checkScreenLayout(cdp, 'DigitalCatalogueMgr');
 
   await openNavItem('Gold Scheme', 'Scheme Passbook');
@@ -383,10 +387,17 @@ try {
   await checkScreenLayout(cdp, 'TeamsChat');
 
   await openNavItem('Settings', 'General');
+  const settingsBarText = await cdp.evalExpr(`document.querySelector('header')?.innerText || ''`);
   const settingsTopY = await cdp.evalExpr(`Math.round(window.scrollY)`);
   assert.equal(settingsTopY, 0, `Settings page must scroll cleanly to top (got ${settingsTopY})`);
+  assert.ok(settingsBarText.includes('Employees & User Roles'), 'Employees & User Roles should live under Settings');
   await checkScreenLayout(cdp, 'Settings');
   await cdp.screenshot('verify_fix_settings.png');
+
+  await openNavItem('Settings', 'Backup & USB Export');
+  const backupHeader = await cdp.evalExpr(`document.querySelector('header')?.innerText || ''`);
+  assert.ok(backupHeader.toUpperCase().includes('SETTINGS:'), `Backup & USB Export must stay under Settings menu, got: ${backupHeader}`);
+  await checkScreenLayout(cdp, 'BackupManager');
 
   await openNavItem('Settings', 'User Roles');
   await checkScreenLayout(cdp, 'RBACModal');
@@ -400,6 +411,8 @@ try {
   await closeActivePopup();
 
   await openNavItem('Settings', 'Field Dictionary');
+  const dictHeader = await cdp.evalExpr(`document.querySelector('header')?.innerText || ''`);
+  assert.ok(dictHeader.toUpperCase().includes('SETTINGS:'), `Field Dictionary must stay under Settings menu, got: ${dictHeader}`);
   await checkScreenLayout(cdp, 'FieldDictionary');
 
   await openNavItem('Dashboard', 'Analytics');

@@ -225,13 +225,13 @@ export const SubNavbar: React.FC<SubNavbarProps> = ({
         onClick: () => setStockSubView && setStockSubView('stock_refill'),
       },
       {
-        id: 'audit',
-        label: 'Showroom Stock Audit',
-        hotkey: 'F8',
+        id: 'catalogue',
+        label: 'Digital Catalogue & QR',
+        hotkey: 'Ctrl+Q',
         icon: ClipboardCheck,
-        isActive: stockSubView === 'audit',
+        isActive: stockSubView === 'catalogue',
         allowedRoles: ['Owner', 'Manager'],
-        onClick: () => setStockSubView && setStockSubView('audit'),
+        onClick: () => setStockSubView && setStockSubView('catalogue'),
       },
     ];
   } else {

@@ -84,7 +84,6 @@ export const MAIN_NAV_MENUS: MainNavMenuItem[] = [
       { id: 'karagir_master', label: 'Karagirs', action: 'karagir_master', description: 'Artisans & workshops loss %', hotkey: 'F6' },
       { id: 'item_creation', label: 'Items', action: 'item_creation', description: 'Ornaments, Opening Stock & RFID tags', hotkey: 'F2' },
       { id: 'barcode', label: 'Barcodes', action: 'barcode', description: 'Multiple barcodes, transfers & printing', hotkey: 'F3' },
-      { id: 'employee_master', label: 'Employees & Roles', action: 'user_roles', description: 'Add employees, Cashiers, Managers & access' },
     ],
   },
   {
@@ -113,7 +112,6 @@ export const MAIN_NAV_MENUS: MainNavMenuItem[] = [
       { id: 'stock_report', label: 'Vault Inventory', action: 'stock_report', description: 'Gold, Silver & Diamond stock valuation', hotkey: 'F9' },
       { id: 'stock_refill', label: 'Stock Refill', action: 'stock_refill', description: 'Inventory deficit alerts & WhatsApp POs' },
       { id: 'stock_catalogue', label: 'Digital Catalogue & QR', action: 'catalogue', description: 'Unique shop URLs, QR code & published items' },
-      { id: 'audit', label: 'Stock Audit', action: 'audit', description: 'Barcode & physical counter verification' },
     ],
   },
   {
@@ -137,9 +135,9 @@ export const MAIN_NAV_MENUS: MainNavMenuItem[] = [
     subItems: [
       { id: 'st_general', label: 'General & Sequences', action: 'settings', description: 'Store details, tax, hallmark & billing rules' },
       { id: 'st_rates', label: 'Bullion Rates Setup', action: 'bullion_rates', description: 'Configure live gold/silver auto-polling' },
-      { id: 'st_roles', label: 'User Roles & Access', action: 'user_roles', description: 'Staff permissions (Owner, Cashier, etc.)' },
+      { id: 'st_roles', label: 'Employees & User Roles', action: 'user_roles', description: 'Add employees & configure staff permissions (Owner, Cashier, etc.)' },
       { id: 'st_theme', label: 'Theme Picker', action: 'theme_customizer', description: 'White & Dark enterprise visual theme' },
-      { id: 'st_backup', label: 'Backup & USB Export', action: 'usb_backup', description: 'Local & offline external backup', hotkey: 'F12' },
+      { id: 'st_backup', label: 'Backup & USB Export', action: 'backup', description: 'Local & offline external backup', hotkey: 'F12' },
       { id: 'st_dict', label: 'Field Dictionary', action: 'field_dictionary', description: 'Master field specifications & HUID rules' },
     ],
   },
@@ -536,8 +534,16 @@ export const Navbar: React.FC<NavbarProps> = ({
     }
   };
 
+  const SECTION_TO_PARENT_MENU: Partial<Record<NavSection, NavSection>> = {
+    branches: 'dashboard',
+    catalogue: 'stock',
+    reports: 'accounts',
+    backup: 'settings',
+    field_dictionary: 'settings',
+  };
+  const effectiveSection = SECTION_TO_PARENT_MENU[currentSection] || currentSection;
   const currentMenu =
-    MAIN_NAV_MENUS.find((m) => m.id === currentSection) ||
+    MAIN_NAV_MENUS.find((m) => m.id === effectiveSection) ||
     MAIN_NAV_MENUS.find((m) =>
       m.subItems.some((s) => s.action === currentSection)
     ) ||
@@ -1023,9 +1029,12 @@ export const Navbar: React.FC<NavbarProps> = ({
                           (activeSubBarMenu?.id === 'masters' && masterSubView === sub.action) ||
                           (activeSubBarMenu?.id === 'transactions' && transSubView === sub.action) ||
                           (activeSubBarMenu?.id === 'accounts' &&
-                            (accSubView === sub.action || (sub.action === 'debtors' && accSubView === 'book_display'))) ||
+                            ((currentSection === 'reports' && sub.action === 'day_book') ||
+                              (currentSection !== 'reports' &&
+                                (accSubView === sub.action || (sub.action === 'debtors' && accSubView === 'book_display'))))) ||
                           (activeSubBarMenu?.id === 'stock' &&
-                            (stockSubView === sub.action || (sub.action === 'audit' && stockSubView === 'audit'))) ||
+                            ((currentSection === 'catalogue' && sub.action === 'catalogue') ||
+                              (currentSection !== 'catalogue' && stockSubView === sub.action))) ||
                           (currentSection === sub.action);
 
                         return (
