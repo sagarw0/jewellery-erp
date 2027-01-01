@@ -1549,6 +1549,17 @@ export function App() {
         if (!canAccessSection('field_dictionary', 'Field Dictionary')) return;
         setCurrentSection('field_dictionary');
         break;
+      case 'download_user_guide': {
+        const link = document.createElement('a');
+        link.href = '/Swarna_ERP_End_to_End_User_Guide.pdf';
+        link.download = 'Swarna_ERP_End_to_End_User_Guide.pdf';
+        link.target = '_blank';
+        link.rel = 'noopener noreferrer';
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+        break;
+      }
       default:
         setCurrentSection('dashboard');
     }
@@ -3690,48 +3701,48 @@ export function App() {
         {/* 5B. DIGITAL JEWELLERY CATALOGUE & QR STOREFRONT MANAGER */}
         {((currentSection === 'stock' && stockSubView === 'catalogue') ||
           currentSection === 'catalogue') && (
-          <CatalogueManagerView
-            shops={shopCatalogues}
-            selectedShopId={selectedCatalogueShopId}
-            onSelectShopId={(id) => setSelectedCatalogueShopId(id)}
-            onSaveShop={(updatedShop) => {
-              setShopCatalogues((prev) =>
-                prev.map((s) => (s.shopId === updatedShop.shopId ? updatedShop : s))
-              );
-            }}
-            onAddShop={(created) => {
-              setShopCatalogues((prev) => [created, ...prev]);
-            }}
-            stockItems={stockItems}
-            onUpdateStockItem={(updated) => {
-              setStockItems((prev) =>
-                prev.map((s) => (s.id === updated.id ? updated : s))
-              );
-              cloudService.saveStockItem(updated);
-            }}
-            onBulkSetPublish={(published) => {
-              setStockItems((prev) =>
-                prev.map((s) =>
-                  s.is_urd ? s : { ...s, catalogue_published: published }
-                )
-              );
-            }}
-            enquiries={catalogueEnquiries}
-            onUpdateEnquiryStatus={(id, status) => {
-              setCatalogueEnquiries((prev) =>
-                prev.map((e) => (e.id === id ? { ...e, status } : e))
-              );
-            }}
-            onOpenStorefrontPreview={(slug) => {
-              setPreviewCatalogueItemId(undefined);
-              setPreviewCatalogueSlug(slug);
-            }}
-            onOpenNamabhItem={(itemId) => setInspectedNamabhItemId(itemId)}
-            gold24kRate={gold24kRate}
-            gold22kRate={gold22kRate}
-            silverRate={silverRate}
-          />
-        )}
+            <CatalogueManagerView
+              shops={shopCatalogues}
+              selectedShopId={selectedCatalogueShopId}
+              onSelectShopId={(id) => setSelectedCatalogueShopId(id)}
+              onSaveShop={(updatedShop) => {
+                setShopCatalogues((prev) =>
+                  prev.map((s) => (s.shopId === updatedShop.shopId ? updatedShop : s))
+                );
+              }}
+              onAddShop={(created) => {
+                setShopCatalogues((prev) => [created, ...prev]);
+              }}
+              stockItems={stockItems}
+              onUpdateStockItem={(updated) => {
+                setStockItems((prev) =>
+                  prev.map((s) => (s.id === updated.id ? updated : s))
+                );
+                cloudService.saveStockItem(updated);
+              }}
+              onBulkSetPublish={(published) => {
+                setStockItems((prev) =>
+                  prev.map((s) =>
+                    s.is_urd ? s : { ...s, catalogue_published: published }
+                  )
+                );
+              }}
+              enquiries={catalogueEnquiries}
+              onUpdateEnquiryStatus={(id, status) => {
+                setCatalogueEnquiries((prev) =>
+                  prev.map((e) => (e.id === id ? { ...e, status } : e))
+                );
+              }}
+              onOpenStorefrontPreview={(slug) => {
+                setPreviewCatalogueItemId(undefined);
+                setPreviewCatalogueSlug(slug);
+              }}
+              onOpenNamabhItem={(itemId) => setInspectedNamabhItemId(itemId)}
+              gold24kRate={gold24kRate}
+              gold22kRate={gold22kRate}
+              silverRate={silverRate}
+            />
+          )}
 
         {/* 6. REPORTS (Day Book & MIS) */}
         {currentSection === 'reports' && (

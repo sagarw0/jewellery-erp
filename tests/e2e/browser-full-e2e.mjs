@@ -419,6 +419,19 @@ try {
   await checkScreenLayout(cdp, 'AnalyticsModal');
   await closeActivePopup();
 
+  // Verify User Guide PDF download option under Dashboard menu & valid PDF asset served
+  const dashBarText = await cdp.evalExpr(`document.querySelector('header')?.innerText || ''`);
+  assert.ok(dashBarText.includes('User Guide (PDF)'), 'Dashboard submenu must show User Guide (PDF) download option');
+  const pdfCheck = await cdp.evalExpr(`(async () => {
+    const res = await fetch('/Swarna_ERP_End_to_End_User_Guide.pdf');
+    const buf = await res.arrayBuffer();
+    const header = new TextDecoder().decode(new Uint8Array(buf.slice(0, 5)));
+    return { status: res.status, ct: res.headers.get('content-type') || '', size: buf.byteLength, header };
+  })()`);
+  assert.equal(pdfCheck.status, 200, `User Guide PDF HTTP status expected 200, got ${pdfCheck.status}`);
+  assert.ok(pdfCheck.header === '%PDF-', `User Guide PDF must return valid PDF binary, got ${pdfCheck.header}`);
+  assert.ok(pdfCheck.size > 100000, `User Guide PDF unexpectedly small (${pdfCheck.size} bytes)`);
+
   const runtimeErrors = await cdp.evalExpr(`window.__e2eErrors || []`);
   assert.deepEqual(runtimeErrors, [], `Browser runtime errors detected: ${JSON.stringify(runtimeErrors)}`);
   console.log(`ALL ${findings.length} SCREEN E2E & LAYOUT CHECKS PASSED WITH 0 RUNTIME ERRORS!`);

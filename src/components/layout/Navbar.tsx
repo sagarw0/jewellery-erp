@@ -72,6 +72,7 @@ export const MAIN_NAV_MENUS: MainNavMenuItem[] = [
       { id: 'dash_branches', label: 'All Branches & Branch-Wise', action: 'branches', description: 'Consolidated multi-branch comparison & per-branch details' },
       { id: 'dash_analytics', label: 'Analytics', action: 'analytics', description: 'Demand analysis, top ornaments & job workers', hotkey: 'F1' },
       { id: 'dash_history', label: 'Working History', action: 'working_history', description: 'Live & past system event logs' },
+      { id: 'dash_user_guide', label: 'User Guide (PDF)', action: 'download_user_guide', description: 'Download complete End-to-End ERP User Guide PDF' },
     ],
   },
   {
@@ -417,6 +418,7 @@ export const Navbar: React.FC<NavbarProps> = ({
     { label: 'All Branches Consolidated & Branch-Wise Hub', action: 'branches', category: 'Branches' },
     { label: 'Showroom System Settings', action: 'settings', category: 'Settings' },
     { label: 'Master Field Dictionary', action: 'field_dictionary', category: 'Reference' },
+    { label: 'Download Complete User Guide (PDF Manual)', action: 'download_user_guide', category: 'Help & Guide' },
   ].filter((opt) => {
     const mapped = mapActionToModuleAndPerm(opt.action);
     return hasModulePermission(currentUser, mapped.moduleKey, mapped.action, roleDefs);
@@ -500,6 +502,13 @@ export const Navbar: React.FC<NavbarProps> = ({
 
     if (onQuickAction) {
       onQuickAction(actionId);
+    } else if (actionId === 'download_user_guide') {
+      const link = document.createElement('a');
+      link.href = '/Swarna_ERP_End_to_End_User_Guide.pdf';
+      link.download = 'Swarna_ERP_End_to_End_User_Guide.pdf';
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
     } else {
       if (
         actionId === 'sales_invoice' ||

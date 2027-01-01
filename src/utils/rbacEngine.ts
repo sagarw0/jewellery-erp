@@ -472,6 +472,8 @@ export function mapActionToModuleAndPerm(
       };
     case 'analytics':
       return { moduleKey: 'dashboard', action: 'view', label: 'Business Analytics' };
+    case 'download_user_guide':
+      return { moduleKey: 'dashboard', action: 'view', label: 'User Guide (PDF)' };
     default:
       return { moduleKey: 'dashboard', action: 'view', label: actionId };
   }
