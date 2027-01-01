@@ -878,3 +878,26 @@ BEGIN
   RETURN v_allowed;
 END;
 $$;
+
+CREATE TABLE IF NOT EXISTS public.erp_vendor_products (
+  id TEXT PRIMARY KEY,
+  tenant_id TEXT NOT NULL DEFAULT 'ten_akshay',
+  vendor_id TEXT NOT NULL,
+  vendor_name TEXT NOT NULL,
+  vendor_phone TEXT NOT NULL DEFAULT '',
+  product_name TEXT NOT NULL,
+  category TEXT NOT NULL DEFAULT 'Gold',
+  purity NUMERIC NOT NULL DEFAULT 91.6,
+  gross_wt NUMERIC NOT NULL DEFAULT 0,
+  net_wt NUMERIC NOT NULL DEFAULT 0,
+  rate_per_gm NUMERIC NOT NULL DEFAULT 0,
+  making_per_gm NUMERIC NOT NULL DEFAULT 0,
+  available_qty INTEGER NOT NULL DEFAULT 1,
+  description TEXT,
+  image_url TEXT,
+  status TEXT NOT NULL DEFAULT 'Available',
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_erp_vendor_products_tenant ON public.erp_vendor_products (tenant_id, vendor_id);
+ALTER TABLE public.erp_vendor_products ENABLE ROW LEVEL SECURITY;

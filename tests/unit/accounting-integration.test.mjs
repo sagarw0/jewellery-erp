@@ -2008,16 +2008,17 @@ try {
   assert.equal(computedRow.final_wt, 18.9);
 
   // 21c. Strict Serial Barcodes & Row Delete Rearrange
-  const serial5 = bcGen.generateUniqueBarcodes('A-ring Jod', 'Gold', 3, ['AR26-916-1001'], {
+  const yr2 = String(new Date().getFullYear()).slice(-2);
+  const serial5 = bcGen.generateUniqueBarcodes('A-ring Jod', 'Gold', 3, [`AR${yr2}-916-1001`], {
     purity: 91.6,
     includePurityCode: true,
   });
-  assert.deepEqual(serial5, ['AR26-916-1002', 'AR26-916-1003', 'AR26-916-1004']);
-  const rearranged = bcGen.buildRearrangedSerialTags('A-ring Jod', 'Gold', 2, ['AR26-916-1001'], {
+  assert.deepEqual(serial5, [`AR${yr2}-916-1002`, `AR${yr2}-916-1003`, `AR${yr2}-916-1004`]);
+  const rearranged = bcGen.buildRearrangedSerialTags('A-ring Jod', 'Gold', 2, [`AR${yr2}-916-1001`], {
     purity: 91.6,
     includePurityCode: true,
   });
-  assert.deepEqual(rearranged, ['AR26-916-1002', 'AR26-916-1003']);
+  assert.deepEqual(rearranged, [`AR${yr2}-916-1002`, `AR${yr2}-916-1003`]);
 
   // 21d. Genuine Bullion Rates: 20K math, Stale detection on offline, Manual override protection
   const karats = bullionSvc.calculateAllKaratRates(10000, 100, 50, 5);

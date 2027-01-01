@@ -182,6 +182,7 @@ check('BarcodeView, Purchase, Order Booking, Sales & Refinery preserve portal & 
     'src/components/common/UserRoleManagementModal.tsx',
     'src/components/masters/ItemCreationView.tsx',
     'src/components/masters/BarcodeView.tsx',
+    'src/components/portal/VendorProductsPanel.tsx',
   ];
   for (const rel of files) {
     const src = fs.readFileSync(path.join(rootDir, rel), 'utf8');
@@ -199,6 +200,17 @@ check('Live Bullion API & Backend RBAC endpoints exist and contain zero syntheti
   assert.ok(fs.existsSync(authApi), 'api/erp-authorize.ts must exist');
   const svcSrc = fs.readFileSync(bullionSvc, 'utf8');
   assert.ok(!svcSrc.includes('Math.sin'), 'bullionRatesService must NOT contain synthetic Math.sin jitter');
+});
+
+check('Vendor Products Catalog schema, cloud sync & Raise PO bridge wired cleanly', () => {
+  const schemaSrc = fs.readFileSync(path.join(rootDir, 'database/sql/supabase_schema.sql'), 'utf8');
+  const sbSrc = fs.readFileSync(path.join(rootDir, 'src/lib/supabase.ts'), 'utf8');
+  const panelSrc = fs.readFileSync(path.join(rootDir, 'src/components/portal/VendorProductsPanel.tsx'), 'utf8');
+  const cfgSrc = fs.readFileSync(path.join(rootDir, 'src/config/appConfig.ts'), 'utf8');
+  assert.ok(schemaSrc.includes('erp_vendor_products'), 'supabase_schema.sql must define erp_vendor_products');
+  assert.ok(sbSrc.includes('saveVendorProduct') && sbSrc.includes('getVendorProducts'), 'supabase.ts must expose VendorProduct CRUD');
+  assert.ok(panelSrc.includes('onOrderProduct'), 'VendorProductsPanel must support Raise PO callback');
+  assert.ok(cfgSrc.includes('Demo jewelers'), 'Default demo showroom name must be Demo jewelers');
 });
 
 console.log('\n========================================================');

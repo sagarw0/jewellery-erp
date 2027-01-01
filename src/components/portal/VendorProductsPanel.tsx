@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
   ImagePlus,
@@ -10,10 +10,13 @@ import {
   X,
   CheckCircle2,
   XCircle,
+  Send,
+  ChevronUp,
 } from 'lucide-react';
 import { Vendor, VendorProduct } from '../../types/erp';
 import { useTheme } from '../../context/ThemeContext';
 import { localDb } from '../../db/database';
+import { cloudService } from '../../lib/supabase';
 import { formatCurrency, formatWeight } from '../../utils/calculations';
 
 interface VendorProductsPanelProps {
@@ -22,6 +25,7 @@ interface VendorProductsPanelProps {
   currentVendor?: Vendor | null;
   vendors?: Vendor[];
   gold22kRate?: number;
+  onOrderProduct?: (product: VendorProduct) => void;
 }
 
 const STORAGE_TABLE = 'erp_vendor_products';
@@ -32,6 +36,7 @@ export const VendorProductsPanel: React.FC<VendorProductsPanelProps> = ({
   currentVendor,
   vendors = [],
   gold22kRate = 10500,
+  onOrderProduct,
 }) => {
   const { isDark } = useTheme();
   const fileRef = useRef<HTMLInputElement | null>(null);
@@ -45,6 +50,26 @@ export const VendorProductsPanel: React.FC<VendorProductsPanelProps> = ({
   const [showAddForm, setShowAddForm] = useState(mode === 'vendor');
   const [lightboxProduct, setLightboxProduct] = useState<VendorProduct | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+
+  // Sync live with Supabase across Vendor phone and Jeweller PC
+  useEffect(() => {
+    let cancelled = false;
+    cloudService.getVendorProducts(tenantId).then((remote) => {
+      if (cancelled || !remote) return;
+      setProducts((prev) => {
+        const byId = new Map(prev.map((p) => [p.id, p]));
+        remote.forEach((r) => byId.set(r.id, r));
+        const merged = Array.from(byId.values()).sort((a, b) =>
+          (b.created_at || '').localeCompare(a.created_at || '')
+        );
+        localDb.saveTable(STORAGE_TABLE, merged, tenantId);
+        return merged;
+      });
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [tenantId]);
 
   // Add Product Form State (Vendor Mode)
   const [productName, setProductName] = useState('');
@@ -100,6 +125,7 @@ export const VendorProductsPanel: React.FC<VendorProductsPanelProps> = ({
       created_at: new Date().toISOString(),
     };
     persist([newItem, ...products]);
+    cloudService.saveVendorProduct(newItem, tenantId);
     setProductName('');
     setGrossWt('');
     setNetWt('');
@@ -111,14 +137,18 @@ export const VendorProductsPanel: React.FC<VendorProductsPanelProps> = ({
   };
 
   const handleToggleStatus = (prod: VendorProduct) => {
-    const nextStatus = prod.status === 'Available' ? 'Out of Stock' : 'Available';
+    const nextStatus: VendorProduct['status'] =
+      prod.status === 'Available' ? 'Out of Stock' : 'Available';
+    const updated: VendorProduct = { ...prod, status: nextStatus };
     persist(
-      products.map((p) => (p.id === prod.id ? { ...p, status: nextStatus } : p))
+      products.map((p) => (p.id === prod.id ? updated : p))
     );
+    cloudService.saveVendorProduct(updated, tenantId);
   };
 
   const handleDelete = (id: string) => {
     persist(products.filter((p) => p.id !== id));
+    cloudService.deleteVendorProduct(id, tenantId);
   };
 
   const filteredProducts = useMemo(() => {
@@ -201,7 +231,7 @@ export const VendorProductsPanel: React.FC<VendorProductsPanelProps> = ({
             onClick={() => setShowAddForm((s) => !s)}
             className="px-3.5 py-1.5 rounded-xl bg-[#97144d] hover:bg-[#800f40] text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer"
           >
-            <Plus className="w-3.5 h-3.5" />
+            {showAddForm ? <ChevronUp className="w-3.5 h-3.5" /> : <Plus className="w-3.5 h-3.5" />}
             <span>{showAddForm ? 'Hide Form' : 'Add Product'}</span>
           </button>
         )}
@@ -389,7 +419,7 @@ export const VendorProductsPanel: React.FC<VendorProductsPanelProps> = ({
               <button
                 type="button"
                 onClick={() => p.image_url && setLightboxProduct(p)}
-                className={`h-36 w-full relative overflow-hidden flex items-center justify-center ${
+                className={`h-32 w-full relative overflow-hidden flex items-center justify-center ${
                   isDark ? 'bg-slate-900' : 'bg-slate-100'
                 } ${p.image_url ? 'cursor-pointer' : 'cursor-default'}`}
               >
@@ -435,6 +465,19 @@ export const VendorProductsPanel: React.FC<VendorProductsPanelProps> = ({
                 </div>
                 {p.description && (
                   <p className="text-[10.5px] opacity-70 line-clamp-2">{p.description}</p>
+                )}
+
+                {mode === 'jeweller' && onOrderProduct && p.status === 'Available' && (
+                  <div className="mt-auto pt-2">
+                    <button
+                      type="button"
+                      onClick={() => onOrderProduct(p)}
+                      className="w-full py-1.5 rounded-lg bg-[#97144d] hover:bg-[#800f40] text-white text-[11px] font-bold flex items-center justify-center gap-1.5 cursor-pointer"
+                    >
+                      <Send className="w-3 h-3" />
+                      <span>Raise PO for Item</span>
+                    </button>
+                  </div>
                 )}
 
                 {mode === 'vendor' && (

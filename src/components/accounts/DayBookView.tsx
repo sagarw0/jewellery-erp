@@ -352,18 +352,18 @@ export const DayBookView: React.FC<DayBookViewProps> = ({
                     : 'bg-slate-100 text-slate-700 border-slate-200'
                 }`}
               >
-                <th className="p-3.5 pl-4">Invoice Type</th>
-                <th className="p-3.5 font-mono">Invoice No</th>
-                <th className="p-3.5 text-right">Total Amt</th>
-                <th className="p-3.5 text-right text-amber-600">URD Amt</th>
-                <th className="p-3.5 text-right font-bold">Net Billed</th>
-                <th className="p-3.5 text-right text-emerald-600">Cash Rec</th>
-                <th className="p-3.5 text-right text-rose-600">Cash Pay</th>
-                <th className="p-3.5 text-right text-blue-600">Bank Rec</th>
-                <th className="p-3.5 text-right text-rose-600">Bank Pay</th>
-                <th className="p-3.5">Date</th>
-                <th className="p-3.5 min-w-[180px]">Details</th>
-                <th className="p-3.5 text-right pr-4">Total w/o Disc</th>
+                <th className="px-2 py-2 pl-2.5 whitespace-nowrap">Type</th>
+                <th className="px-2 py-2 font-mono whitespace-nowrap">Invoice No</th>
+                <th className="px-2 py-2 text-right whitespace-nowrap">Total Amt</th>
+                <th className="px-2 py-2 text-right text-amber-600 whitespace-nowrap">URD Amt</th>
+                <th className="px-2 py-2 text-right font-bold whitespace-nowrap">Net Billed</th>
+                <th className="px-2 py-2 text-right text-emerald-600 whitespace-nowrap">Cash Rec</th>
+                <th className="px-2 py-2 text-right text-rose-600 whitespace-nowrap">Cash Pay</th>
+                <th className="px-2 py-2 text-right text-blue-600 whitespace-nowrap">Bank Rec</th>
+                <th className="px-2 py-2 text-right text-rose-600 whitespace-nowrap">Bank Pay</th>
+                <th className="px-2 py-2 whitespace-nowrap">Date</th>
+                <th className="px-2 py-2 max-w-[120px]">Details</th>
+                <th className="px-2 py-2 text-right pr-2.5 whitespace-nowrap">Gross Tot</th>
               </tr>
             </thead>
             <tbody className={`divide-y ${isDark ? 'divide-white/10' : 'divide-slate-200'} font-mono text-[11px]`}>
@@ -381,40 +381,40 @@ export const DayBookView: React.FC<DayBookViewProps> = ({
                       isDark ? 'hover:bg-white/5' : 'hover:bg-blue-50/70'
                     }`}
                   >
-                    <td className="p-3.5 pl-4 font-sans font-semibold text-slate-900 text-slate-900">
+                    <td className="px-2 py-2 pl-2.5 font-sans font-semibold text-slate-900 whitespace-nowrap">
                       <span className="px-2 py-0.5 rounded-full text-[10px] bg-slate-100 ">
                         {row.invoice_type}
                       </span>
                     </td>
-                    <td className="p-3.5 font-bold text-blue-600 text-blue-700">
+                    <td className="px-2 py-2 font-bold text-blue-700 whitespace-nowrap">
                       {row.invoice_no}
                     </td>
-                    <td className="p-3.5 text-right text-slate-700 text-slate-700">
+                    <td className="px-2 py-2 text-right text-slate-700 whitespace-nowrap">
                       {formatCurrency(row.total_amt)}
                     </td>
-                    <td className="p-3.5 text-right text-amber-600 text-amber-700">
+                    <td className="px-2 py-2 text-right text-amber-700 whitespace-nowrap">
                       {row.urd_amt > 0 ? formatCurrency(row.urd_amt) : '—'}
                     </td>
-                    <td className="p-3.5 text-right font-bold text-slate-900 text-slate-900">
+                    <td className="px-2 py-2 text-right font-bold text-slate-900 whitespace-nowrap">
                       {formatCurrency(row.net_amt)}
                     </td>
-                    <td className="p-3.5 text-right text-emerald-600 text-emerald-700 font-bold">
+                    <td className="px-2 py-2 text-right text-emerald-700 font-bold whitespace-nowrap">
                       {row.cash_received > 0 ? formatCurrency(row.cash_received) : '—'}
                     </td>
-                    <td className="p-3.5 text-right text-rose-600 text-rose-700">
+                    <td className="px-2 py-2 text-right text-rose-700 whitespace-nowrap">
                       {row.cash_payment > 0 ? formatCurrency(row.cash_payment) : '—'}
                     </td>
-                    <td className="p-3.5 text-right text-blue-600 text-blue-700 font-bold">
+                    <td className="px-2 py-2 text-right text-blue-700 font-bold whitespace-nowrap">
                       {row.bank_received > 0 ? formatCurrency(row.bank_received) : '—'}
                     </td>
-                    <td className="p-3.5 text-right text-rose-600 text-rose-700">
+                    <td className="px-2 py-2 text-right text-rose-700 whitespace-nowrap">
                       {row.bank_payment > 0 ? formatCurrency(row.bank_payment) : '—'}
                     </td>
-                    <td className="p-3.5 font-sans text-slate-500">{row.date}</td>
-                    <td className="p-3.5 font-sans text-slate-700 text-slate-700 truncate max-w-[200px]">
+                    <td className="px-2 py-2 font-sans text-slate-500 whitespace-nowrap">{row.date}</td>
+                    <td className="px-2 py-2 font-sans text-slate-700 truncate max-w-[120px]">
                       {row.details}
                     </td>
-                    <td className="p-3.5 text-right pr-4 text-slate-500">
+                    <td className="px-2 py-2 text-right pr-2.5 text-slate-500 whitespace-nowrap">
                       {formatCurrency(row.total_amt_without_disc)}
                     </td>
                   </tr>

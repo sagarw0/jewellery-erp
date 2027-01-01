@@ -374,7 +374,7 @@ export const KaragirMasterView: React.FC<KaragirMasterViewProps> = ({
             className={`px-4 py-2 rounded-xl text-xs font-bold ${currentTheme.primaryBtn} shadow-md hover:shadow-lg flex items-center space-x-1.5 transition-all cursor-pointer`}
           >
             <Plus className="w-4 h-4" />
-            <span>+ New Karagir</span>
+            <span>New Karagir</span>
           </button>
         </div>
       </div>
@@ -414,7 +414,7 @@ export const KaragirMasterView: React.FC<KaragirMasterViewProps> = ({
               Fine Gold in Workshop
             </span>
             <div className={`text-2xl font-bold font-mono tracking-normal mt-1 ${isDark ? 'text-amber-300' : 'text-amber-950'}`}>
-              {formatWeight(kpis.totalGoldDue)}g
+              {formatWeight(kpis.totalGoldDue)}
             </div>
             <span className={`text-[11px] font-semibold ${isDark ? 'text-slate-400' : 'text-amber-800'}`}>
               ≈ {(kpis.totalGoldDue / 11.664).toFixed(2)} tolas 24K metal
@@ -531,17 +531,17 @@ export const KaragirMasterView: React.FC<KaragirMasterViewProps> = ({
         <div className="overflow-x-auto">
           <table className="w-full text-xs text-left border-collapse">
             <thead>
-              <tr className="bg-slate-800 text-white font-bold border-b border-slate-700 text-[11px] uppercase tracking-wider">
-                <th className="p-3.5 whitespace-nowrap text-slate-200">Code</th>
-                <th className="p-3.5 whitespace-nowrap text-slate-200">Artisan & Workshop</th>
-                <th className="p-3.5 whitespace-nowrap text-slate-200">Specialty & Craft</th>
-                <th className="p-3.5 whitespace-nowrap text-slate-200">Making Rate & Wastage</th>
-                <th className="p-3.5 whitespace-nowrap text-slate-200">Contact & City</th>
-                <th className="p-3.5 text-right whitespace-nowrap text-slate-200">Fine Gold Bal</th>
-                <th className="p-3.5 text-right whitespace-nowrap text-slate-200">Labor Due (₹)</th>
-                <th className="p-3.5 text-center whitespace-nowrap text-slate-200">Active Jobs</th>
-                <th className="p-3.5 text-center whitespace-nowrap text-slate-200">Status</th>
-                <th className="p-3.5 text-center whitespace-nowrap text-slate-200">Actions</th>
+              <tr className="bg-slate-800 text-white font-bold border-b border-slate-700 text-[10.5px] uppercase tracking-wider">
+                <th className="p-2.5 whitespace-nowrap text-slate-200">Code</th>
+                <th className="p-2.5 whitespace-nowrap text-slate-200">Artisan &amp; Workshop</th>
+                <th className="p-2.5 whitespace-nowrap text-slate-200">Specialty</th>
+                <th className="p-2.5 whitespace-nowrap text-slate-200">Rate / Loss</th>
+                <th className="p-2.5 whitespace-nowrap text-slate-200">Contact &amp; City</th>
+                <th className="p-2.5 text-right whitespace-nowrap text-slate-200">Fine Gold</th>
+                <th className="p-2.5 text-right whitespace-nowrap text-slate-200">Labor Due</th>
+                <th className="p-2.5 text-center whitespace-nowrap text-slate-200">Jobs</th>
+                <th className="p-2.5 text-center whitespace-nowrap text-slate-200">Status</th>
+                <th className="p-2.5 text-center whitespace-nowrap text-slate-200">Actions</th>
               </tr>
             </thead>
             <tbody className={`divide-y font-sans ${isDark ? 'divide-white/10 bg-[#0b1324]' : 'divide-slate-200 bg-white'}`}>
@@ -559,15 +559,14 @@ export const KaragirMasterView: React.FC<KaragirMasterViewProps> = ({
                     key={k.id}
                     className={`transition-colors border-b ${isDark ? 'hover:bg-white/5 border-white/10 text-slate-200' : 'hover:bg-amber-50/50 border-slate-100'}`}
                   >
-                    {/* Karagir Code */}
-                    <td className="p-3.5 font-mono font-bold whitespace-nowrap">
-                      <span className="px-2.5 py-1 rounded-md bg-amber-100 text-amber-950 font-bold border border-amber-300 font-mono text-xs shadow-2xs inline-block">
+                    <td className="p-2.5 font-mono font-bold whitespace-nowrap">
+                      <span className="px-2 py-0.5 rounded-md bg-amber-100 text-amber-950 font-bold border border-amber-300 font-mono text-[11px] shadow-2xs inline-block">
                         {k.karagir_code}
                       </span>
                     </td>
 
                     {/* Name & Workshop */}
-                    <td className="p-3.5">
+                    <td className="p-2.5 max-w-[200px]">
                       <div className="font-bold text-slate-950 text-xs">
                         {k.karagir_name}
                       </div>
@@ -584,52 +583,52 @@ export const KaragirMasterView: React.FC<KaragirMasterViewProps> = ({
                     </td>
 
                     {/* Specialty */}
-                    <td className="p-3.5">
-                      <span className="px-2.5 py-1 rounded-lg text-xs font-bold bg-indigo-100 text-indigo-950 border border-indigo-300 shadow-2xs inline-block">
+                    <td className="p-2.5 max-w-[170px]">
+                      <span className="px-2 py-0.5 rounded-lg text-[11px] font-bold bg-indigo-100 text-indigo-950 border border-indigo-300 shadow-2xs inline-block">
                         {k.specialty}
                       </span>
                     </td>
 
                     {/* Making Rate & Wastage */}
-                    <td className="p-3.5 font-mono text-xs">
+                    <td className="p-2.5 font-mono text-xs whitespace-nowrap">
                       <div className="font-bold text-slate-950">
                         ₹{k.default_making_rate_per_gm}/g
                       </div>
                       <div className="text-[11px] font-bold text-rose-800 mt-0.5">
-                        Loss: {k.default_wastage_pct}% wastage
+                        Loss: {k.default_wastage_pct}%
                       </div>
                     </td>
 
                     {/* Contact & Location */}
-                    <td className="p-3.5">
-                      <div className="font-bold text-emerald-950 font-mono text-xs flex items-center space-x-1.5">
-                        <Phone className="w-3.5 h-3.5 text-emerald-700" />
+                    <td className="p-2.5 whitespace-nowrap">
+                      <div className="font-bold text-emerald-950 font-mono text-xs flex items-center space-x-1">
+                        <Phone className="w-3 h-3 text-emerald-700 shrink-0" />
                         <span>{k.phone}</span>
                       </div>
                       <div className="text-[11px] text-slate-700 font-semibold flex items-center space-x-1 mt-0.5">
-                        <MapPin className="w-3.5 h-3.5 text-slate-600" />
+                        <MapPin className="w-3 h-3 text-slate-600 shrink-0" />
                         <span>{k.city ? `${k.city}, ${k.state.split(' ')[0]}` : k.state}</span>
                       </div>
                     </td>
 
                     {/* Fine Gold Bal */}
-                    <td className="p-3.5 text-right font-mono whitespace-nowrap">
+                    <td className="p-2.5 text-right font-mono whitespace-nowrap">
                       {(k.opening_balance_gold_fine_gm || 0) > 0 ? (
                         <div className="text-amber-950 font-bold text-xs">
-                          Au: {formatWeight(k.opening_balance_gold_fine_gm)}g (24K)
+                          Au: {formatWeight(k.opening_balance_gold_fine_gm)} (24K)
                         </div>
                       ) : (
-                        <span className="text-slate-500 font-medium text-xs">0.000g</span>
+                        <span className="text-slate-500 font-medium text-xs">0.000 g</span>
                       )}
                       {(k.opening_balance_silver_fine_gm || 0) > 0 && (
                         <div className="text-slate-700 font-bold text-[11px] mt-0.5">
-                          Ag: {formatWeight(k.opening_balance_silver_fine_gm)}g
+                          Ag: {formatWeight(k.opening_balance_silver_fine_gm)}
                         </div>
                       )}
                     </td>
 
                     {/* Labor Ledger Balance */}
-                    <td className="p-3.5 text-right font-mono whitespace-nowrap">
+                    <td className="p-2.5 text-right font-mono whitespace-nowrap">
                       <div className="text-amber-950 font-bold text-xs">
                         {formatCurrency(k.opening_balance_cash)}
                       </div>
@@ -639,9 +638,9 @@ export const KaragirMasterView: React.FC<KaragirMasterViewProps> = ({
                     </td>
 
                     {/* Active Jobs */}
-                    <td className="p-3.5 text-center whitespace-nowrap">
+                    <td className="p-2.5 text-center whitespace-nowrap">
                       {(k.active_jobs_count || 0) > 0 ? (
-                        <span className="px-2.5 py-1 rounded-full text-xs font-bold bg-blue-100 text-blue-950 border border-blue-300 shadow-2xs inline-block">
+                        <span className="px-2 py-0.5 rounded-full text-[11px] font-bold bg-blue-100 text-blue-950 border border-blue-300 shadow-2xs inline-block">
                           {k.active_jobs_count} in queue
                         </span>
                       ) : (

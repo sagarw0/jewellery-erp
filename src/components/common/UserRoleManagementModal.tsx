@@ -622,6 +622,7 @@ export const UserRoleManagementModal: React.FC<UserRoleManagementModalProps> = (
             <button
               type="button"
               onClick={onClose}
+              aria-label="Close dialog"
               className="p-2 rounded-xl hover:bg-white/10 opacity-75 hover:opacity-100 cursor-pointer"
             >
               <X className="w-5 h-5" />

@@ -749,9 +749,9 @@ export const PartnerPortalView: React.FC<PartnerPortalViewProps> = ({
               </div>
             )}
 
-            {/* Sub-Tabs */}
+            {/* Sub-Tabs (hidden on mobile since sticky bottom nav provides direct 1-tap switching) */}
             <div id="vendor-low-stock-section" className="hidden" />
-            <div className="flex flex-wrap items-center gap-2 overflow-x-auto pb-1">
+            <div className="hidden md:flex flex-wrap items-center gap-2 overflow-x-auto pb-1">
               <button
                 type="button"
                 onClick={() => setVendorTab('assigned')}

@@ -1284,7 +1284,7 @@ export function App() {
             );
           }
         })
-        .catch(() => {});
+        .catch(() => { });
     }
     return true;
   };
@@ -1406,6 +1406,7 @@ export function App() {
 
   // Quick Action Router from Card clicks (RBAC Enforced)
   const handleQuickAction = (actionId: string) => {
+    window.scrollTo({ top: 0, behavior: 'auto' });
     const isBranchLocked = Boolean(
       currentUser &&
       (currentUser.role === 'Cashier' || currentUser.role === 'Karagir' || currentUser.role === 'Vendor') &&
@@ -1700,16 +1701,16 @@ export function App() {
           mkg_amt: payload.making_charges_claimed || it.mkg_amt,
           item_amt: roundTo(
             payload.received_net_wt *
-              resolveMetalRate(
-                gold22kRate,
-                gold24kRate,
-                silverRate,
-                it.purity || 91.6,
-                `${target.header.n5 || ''} ${it.item_name}`
-              ) +
-              (payload.making_charges_claimed || it.mkg_amt) +
-              (it.stone_amt || 0) +
-              (it.hallm_charges || 45),
+            resolveMetalRate(
+              gold22kRate,
+              gold24kRate,
+              silverRate,
+              it.purity || 91.6,
+              `${target.header.n5 || ''} ${it.item_name}`
+            ) +
+            (payload.making_charges_claimed || it.mkg_amt) +
+            (it.stone_amt || 0) +
+            (it.hallm_charges || 45),
             2
           ),
         }
@@ -1891,21 +1892,21 @@ export function App() {
       const updatedExisting =
         barteredStockId && barteredNetWt > 0
           ? prev
-              .map((st) => {
-                if (st.id !== barteredStockId) return st;
-                const remNet = roundTo(Math.max(0, (st.net_wt || 0) - barteredNetWt), 3);
-                const remGross = roundTo(Math.max(0, (st.gross_wt || 0) - barteredNetWt), 3);
-                const purityFrac = (st.purity || 91.6) / 100;
-                return {
-                  ...st,
-                  qty: remNet <= 0.001 ? 0 : st.qty,
-                  net_wt: remNet,
-                  gross_wt: remGross,
-                  fine_wt: roundTo(remNet * purityFrac, 3),
-                  total_value: roundTo(remNet * (st.rate_per_gm || 0), 2),
-                };
-              })
-              .filter((st) => (st.qty ?? 1) > 0 && (st.net_wt ?? 0) > 0.001)
+            .map((st) => {
+              if (st.id !== barteredStockId) return st;
+              const remNet = roundTo(Math.max(0, (st.net_wt || 0) - barteredNetWt), 3);
+              const remGross = roundTo(Math.max(0, (st.gross_wt || 0) - barteredNetWt), 3);
+              const purityFrac = (st.purity || 91.6) / 100;
+              return {
+                ...st,
+                qty: remNet <= 0.001 ? 0 : st.qty,
+                net_wt: remNet,
+                gross_wt: remGross,
+                fine_wt: roundTo(remNet * purityFrac, 3),
+                total_value: roundTo(remNet * (st.rate_per_gm || 0), 2),
+              };
+            })
+            .filter((st) => (st.qty ?? 1) > 0 && (st.net_wt ?? 0) > 0.001)
           : prev;
       return [...effects.newStockEntries, ...updatedExisting];
     });
@@ -1952,19 +1953,19 @@ export function App() {
     const goldFineAdded = hasExplicitDelta
       ? roundTo(taggedRecord.payment.vendor_gold_wt_delta || 0, 3)
       : roundTo(
-          taggedRecord.items
-            .filter((it) => !it.trans_type.toLowerCase().includes('silver'))
-            .reduce((s, it) => s + (Number(it.fin_plus_wastage) || 0), 0) * creditFrac,
-          3
-        );
+        taggedRecord.items
+          .filter((it) => !it.trans_type.toLowerCase().includes('silver'))
+          .reduce((s, it) => s + (Number(it.fin_plus_wastage) || 0), 0) * creditFrac,
+        3
+      );
     const silverFineAdded = hasExplicitDelta
       ? roundTo(taggedRecord.payment.vendor_silver_wt_delta || 0, 3)
       : roundTo(
-          taggedRecord.items
-            .filter((it) => it.trans_type.toLowerCase().includes('silver'))
-            .reduce((s, it) => s + (Number(it.fin_plus_wastage) || 0), 0) * creditFrac,
-          3
-        );
+        taggedRecord.items
+          .filter((it) => it.trans_type.toLowerCase().includes('silver'))
+          .reduce((s, it) => s + (Number(it.fin_plus_wastage) || 0), 0) * creditFrac,
+        3
+      );
     setVendors((prev) =>
       applyVendorBalanceDelta(
         prev,
@@ -2062,9 +2063,9 @@ export function App() {
     if (taggedSale.customer_name && taggedSale.customer_name !== 'Walk-in Customer') {
       const rawSettled = roundTo(
         taggedSale.cash_received +
-          taggedSale.bank_received +
-          taggedSale.urd_amount +
-          taggedSale.order_advance_adjusted,
+        taggedSale.bank_received +
+        taggedSale.urd_amount +
+        taggedSale.order_advance_adjusted,
         2
       );
       const excessCredit = roundTo(Math.max(0, rawSettled - taggedSale.total_bill), 2);
@@ -2088,11 +2089,11 @@ export function App() {
           return prev.map((d, i) =>
             i === idx
               ? {
-                  ...d,
-                  tot_amt_inc_opening: roundTo((d.tot_amt_inc_opening || 0) + taggedSale.total_bill, 2),
-                  received_amt: roundTo((d.received_amt || 0) + appliedTowardBill + excessCredit, 2),
-                  balance: updatedBalanceAfterSale,
-                }
+                ...d,
+                tot_amt_inc_opening: roundTo((d.tot_amt_inc_opening || 0) + taggedSale.total_bill, 2),
+                received_amt: roundTo((d.received_amt || 0) + appliedTowardBill + excessCredit, 2),
+                balance: updatedBalanceAfterSale,
+              }
               : d
           );
         }
@@ -2186,10 +2187,10 @@ export function App() {
         prev.map((d) =>
           d.customer_name.trim().toLowerCase() === retName
             ? {
-                ...d,
-                received_amt: roundTo((d.received_amt || 0) + taggedRet.total_amount, 2),
-                balance: Math.max(0, roundTo(d.balance - taggedRet.total_amount, 2)),
-              }
+              ...d,
+              received_amt: roundTo((d.received_amt || 0) + taggedRet.total_amount, 2),
+              balance: Math.max(0, roundTo(d.balance - taggedRet.total_amount, 2)),
+            }
             : d
         )
       );
@@ -2299,10 +2300,10 @@ export function App() {
       prev.map((d) =>
         d.code === payload.customerCode || d.customer_name.trim().toLowerCase() === normName
           ? {
-              ...d,
-              received_amt: roundTo((d.received_amt || 0) + fx.totalReceived, 2),
-              balance: Math.max(0, roundTo((d.balance || 0) - fx.totalReceived, 2)),
-            }
+            ...d,
+            received_amt: roundTo((d.received_amt || 0) + fx.totalReceived, 2),
+            balance: Math.max(0, roundTo((d.balance || 0) - fx.totalReceived, 2)),
+          }
           : d
       )
     );
@@ -3048,7 +3049,10 @@ export function App() {
       <Navbar
         currentSection={currentSection}
         onSelectSection={(sec) => {
-          if (canAccessSection(sec)) setCurrentSection(sec);
+          if (canAccessSection(sec)) {
+            setCurrentSection(sec);
+            window.scrollTo({ top: 0, behavior: 'auto' });
+          }
         }}
         masterSubView={masterSubView}
         transSubView={transSubView}
@@ -3079,8 +3083,16 @@ export function App() {
           setPopupStates(createDefaultPopupStates());
           setCurrentUser(null);
         }}
-        onOpenAnalytics={() => setShowAnalytics(true)}
-        onOpenBullionRates={() => setShowBullionRates(true)}
+        onOpenAnalytics={() => {
+          setShowBullionRates(false);
+          setShowUserRoleModal(false);
+          setShowAnalytics(true);
+        }}
+        onOpenBullionRates={() => {
+          setShowAnalytics(false);
+          setShowUserRoleModal(false);
+          setShowBullionRates(true);
+        }}
         onOpenAiAssistant={() => setShowAiAssistant(true)}
         onOpenStockRefill={() => setIsStockRefillAlertOpen(true)}
         onOpenUserRoleManagement={() => {
@@ -3088,6 +3100,8 @@ export function App() {
             isSuperAdminUser(currentUser) ||
             canPerformModuleAction('employee_access', 'configure', 'Employee & Role RBAC')
           ) {
+            setShowBullionRates(false);
+            setShowAnalytics(false);
             setShowUserRoleModal(true);
           }
         }}
@@ -3397,7 +3411,7 @@ export function App() {
             <PurchaseInvoiceView
               purchases={scopedPurchases}
               onSavePurchase={handleSavePurchase}
-              onDeletePurchase={() => {}}
+              onDeletePurchase={() => { }}
               onClose={() => handleClosePopup('purchase')}
               goldRate={gold24kRate}
               gold22kRate={gold22kRate}
@@ -3771,13 +3785,13 @@ export function App() {
               setSilverRate(sil);
             }}
             onOpenUserRoleManagement={() => {
-          if (
-            isSuperAdminUser(currentUser) ||
-            canPerformModuleAction('employee_access', 'configure', 'Employee & Role RBAC')
-          ) {
-            setShowUserRoleModal(true);
-          }
-        }}
+              if (
+                isSuperAdminUser(currentUser) ||
+                canPerformModuleAction('employee_access', 'configure', 'Employee & Role RBAC')
+              ) {
+                setShowUserRoleModal(true);
+              }
+            }}
             activeTenant={activeTenant}
             allTenants={allTenants}
             branches={branches}
@@ -3834,7 +3848,7 @@ export function App() {
           </span>
         </div>
 
-        <div className="flex items-center space-x-3 text-[11px] font-mono">
+        <div className="flex items-center space-x-3 text-[11px] font-mono sm:pr-44">
           <button
             onClick={() => setCurrentSection('field_dictionary')}
             className={`${isDark ? 'text-[#E879F9] hover:text-[#F0ABFC]' : 'text-blue-700 hover:text-blue-900'} underline font-medium cursor-pointer`}

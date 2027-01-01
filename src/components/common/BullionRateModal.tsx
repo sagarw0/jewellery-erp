@@ -287,7 +287,9 @@ export const BullionRateModal: React.FC<BullionRateModalProps> = ({
 
             {/* Close Modal */}
             <button
+              type="button"
               onClick={onClose}
+              aria-label="Close dialog"
               className={`p-1.5 rounded-xl transition-colors cursor-pointer ${
                 isDark ? 'text-slate-400 hover:text-white hover:bg-white/10' : 'text-slate-400 hover:text-slate-700 hover:bg-slate-100'
               }`}
@@ -509,7 +511,7 @@ export const BullionRateModal: React.FC<BullionRateModalProps> = ({
               </div>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
               {/* Card 1: 24K Pure Gold */}
               <div
                 className={`p-4 rounded-2xl border transition-all duration-200 relative overflow-hidden shadow-xs ${

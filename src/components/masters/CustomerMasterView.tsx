@@ -518,7 +518,7 @@ export const CustomerMasterView: React.FC<CustomerMasterViewProps> = ({
             className="flex items-center space-x-1.5 px-3.5 py-2 rounded-xl bg-[#97144d] hover:bg-[#831244] text-white text-xs font-bold shadow-xs cursor-pointer"
           >
             <Plus className="w-3.5 h-3.5" />
-            <span>+ New Customer</span>
+            <span>New Customer</span>
           </button>
           <button
             onClick={onClose}
@@ -578,8 +578,8 @@ export const CustomerMasterView: React.FC<CustomerMasterViewProps> = ({
             <tbody className={`divide-y ${isDark ? 'divide-white/10' : 'divide-slate-200'}`}>
               {filtered.map((cust) => (
                 <tr key={cust.id || cust.customer_code} className={isDark ? 'hover:bg-white/5' : 'hover:bg-slate-50'}>
-                  <td className="p-3 font-mono font-bold text-[#97144d]">{cust.customer_code}</td>
-                  <td className="p-3">
+                  <td className="p-2.5 font-mono font-bold text-[#97144d] whitespace-nowrap">{cust.customer_code}</td>
+                  <td className="p-2.5">
                     <div className="font-bold">{cust.customer_name}</div>
                     <div className="flex flex-wrap gap-1.5 mt-0.5">
                       {cust.pan_no && (
@@ -605,9 +605,9 @@ export const CustomerMasterView: React.FC<CustomerMasterViewProps> = ({
                       )}
                     </div>
                   </td>
-                  <td className="p-3 font-mono">
+                  <td className="p-2.5 font-mono whitespace-nowrap">
                     <span className="inline-flex items-center space-x-1">
-                      <Phone className="w-3 h-3 opacity-60" />
+                      <Phone className="w-3 h-3 opacity-60 shrink-0" />
                       <span>{cust.phone}</span>
                     </span>
                     {cust.alternate_phone && (
@@ -616,16 +616,16 @@ export const CustomerMasterView: React.FC<CustomerMasterViewProps> = ({
                       </div>
                     )}
                   </td>
-                  <td className="p-3">
+                  <td className="p-2.5 whitespace-nowrap">
                     <span className="inline-flex items-center space-x-1">
-                      <MapPin className="w-3 h-3 opacity-60" />
+                      <MapPin className="w-3 h-3 opacity-60 shrink-0" />
                       <span>{cust.state}</span>
                     </span>
                   </td>
-                  <td className="p-3 text-right font-mono font-bold">
+                  <td className="p-2.5 text-right font-mono font-bold whitespace-nowrap">
                     {formatCurrency(cust.opening_balance)} {cust.balance_type}
                   </td>
-                  <td className="p-3 text-right font-mono text-amber-500 font-bold">
+                  <td className="p-2.5 text-right font-mono text-amber-500 font-bold whitespace-nowrap">
                     {cust.pending_wt ? formatWeight(cust.pending_wt) : '—'}
                   </td>
                   <td className="p-3">

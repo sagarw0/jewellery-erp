@@ -1,6 +1,6 @@
 import React, { useState, useMemo } from 'react';
 import { createPortal } from 'react-dom';
-import { BranchId, BranchInfo, Vendor, VendorOrderRecord, VendorType } from '../../types/erp';
+import { BranchId, BranchInfo, Vendor, VendorOrderRecord, VendorProduct, VendorType } from '../../types/erp';
 import {
   Building2,
   Plus,
@@ -103,6 +103,7 @@ export const VendorMasterView: React.FC<VendorMasterViewProps> = ({
 }) => {
   const { currentTheme, isDark } = useTheme();
   const [vendorViewMode, setVendorViewMode] = useState<'suppliers' | 'products'>('suppliers');
+  const [poPrefillProduct, setPoPrefillProduct] = useState<VendorProduct | null>(null);
   const effectiveTenantId = tenantId || resolveActiveTenantId();
   const defaultOnboardingBranchId: BranchId =
     activeBranchId && activeBranchId !== 'all'
@@ -234,7 +235,16 @@ export const VendorMasterView: React.FC<VendorMasterViewProps> = ({
 
   const handleOpenCreatePo = (v?: Vendor) => {
     setSharingPo(null);
+    setPoPrefillProduct(null);
     setPoTargetVendor(v || vendors[0] || null);
+    setShowPoModal(true);
+  };
+
+  const handleOrderFromVendorProduct = (prod: VendorProduct) => {
+    const matchedVendor = vendors.find((v) => v.id === prod.vendor_id) || vendors[0] || null;
+    setSharingPo(null);
+    setPoPrefillProduct(prod);
+    setPoTargetVendor(matchedVendor);
     setShowPoModal(true);
   };
 
@@ -514,7 +524,7 @@ export const VendorMasterView: React.FC<VendorMasterViewProps> = ({
             }`}
           >
             <Plus className="w-4 h-4" />
-            <span>+ Add New Vendor</span>
+            <span>Add New Vendor</span>
           </button>
         </div>
       </div>
@@ -626,6 +636,7 @@ export const VendorMasterView: React.FC<VendorMasterViewProps> = ({
           tenantId={effectiveTenantId}
           vendors={vendors}
           gold22kRate={gold22kRate}
+          onOrderProduct={onSaveVendorOrder ? handleOrderFromVendorProduct : undefined}
         />
       ) : (
         <>
@@ -1338,6 +1349,7 @@ export const VendorMasterView: React.FC<VendorMasterViewProps> = ({
           onClose={() => {
             setShowPoModal(false);
             setSharingPo(null);
+            setPoPrefillProduct(null);
           }}
           vendors={vendors}
           gold24kRate={gold24kRate}
@@ -1352,6 +1364,7 @@ export const VendorMasterView: React.FC<VendorMasterViewProps> = ({
           companyName={companyName}
           preselectedVendor={poTargetVendor}
           existingPo={sharingPo}
+          prefillProduct={poPrefillProduct}
           onSavePo={(po) => onSaveVendorOrder(po)}
           onPreviewVendorPortal={onPreviewVendorPortal}
         />

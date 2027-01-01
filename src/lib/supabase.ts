@@ -23,6 +23,7 @@ import {
   Vendor,
   VendorLowStockNotification,
   VendorOrderRecord,
+  VendorProduct,
 } from '../types/erp';
 import { resolveActiveTenantId } from '../utils/tenantEngine';
 
@@ -1497,6 +1498,54 @@ export const cloudService = {
       return data;
     } catch {
       return null;
+    }
+  },
+
+  async getVendorProducts(tenantId: string = resolveActiveTenantId()): Promise<VendorProduct[] | null> {
+    try {
+      const { data, error } = await supabase
+        .from('erp_vendor_products')
+        .select('*')
+        .eq('tenant_id', tenantId)
+        .order('created_at', { ascending: false });
+      if (error || !data) return null;
+      return data as VendorProduct[];
+    } catch {
+      return null;
+    }
+  },
+
+  async saveVendorProduct(
+    product: VendorProduct,
+    tenantId: string = resolveActiveTenantId()
+  ): Promise<boolean> {
+    try {
+      const { error } = await supabase.from('erp_vendor_products').upsert(
+        {
+          ...product,
+          tenant_id: product.tenant_id || tenantId,
+        },
+        { onConflict: 'id' }
+      );
+      return !error;
+    } catch {
+      return false;
+    }
+  },
+
+  async deleteVendorProduct(
+    id: string,
+    tenantId: string = resolveActiveTenantId()
+  ): Promise<boolean> {
+    try {
+      const { error } = await supabase
+        .from('erp_vendor_products')
+        .delete()
+        .eq('id', id)
+        .eq('tenant_id', tenantId);
+      return !error;
+    } catch {
+      return false;
     }
   },
 };

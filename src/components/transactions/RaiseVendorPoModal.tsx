@@ -12,7 +12,7 @@ import {
   CheckCircle2,
   Save,
 } from 'lucide-react';
-import { BranchId, BranchInfo, Vendor, VendorOrderRecord } from '../../types/erp';
+import { BranchId, BranchInfo, Vendor, VendorOrderRecord, VendorProduct } from '../../types/erp';
 import { useTheme } from '../../context/ThemeContext';
 import { formatCurrency, formatWeight, roundTo } from '../../utils/calculations';
 import {
@@ -40,6 +40,7 @@ export interface RaiseVendorPoModalProps {
   companyName?: string;
   preselectedVendor?: Vendor | null;
   existingPo?: VendorOrderRecord | null;
+  prefillProduct?: VendorProduct | null;
   onSavePo: (po: VendorOrderRecord) => void;
   onPreviewVendorPortal?: (vendor: Vendor, po: VendorOrderRecord) => void;
 }
@@ -79,6 +80,7 @@ export const RaiseVendorPoModal: React.FC<RaiseVendorPoModalProps> = ({
   companyName = 'Demo jewelers',
   preselectedVendor = null,
   existingPo = null,
+  prefillProduct = null,
   onSavePo,
   onPreviewVendorPortal,
 }) => {
@@ -169,9 +171,19 @@ export const RaiseVendorPoModal: React.FC<RaiseVendorPoModalProps> = ({
       setPoBranchId(String(branches[0].id));
     }
     setSavedPo(null);
-    setItemName('');
-    setNotes('');
-  }, [isOpen, existingPo, preselectedVendor]);
+    if (prefillProduct) {
+      setItemName(prefillProduct.product_name || '');
+      setCategory(prefillProduct.category || 'Gold');
+      setQty(Math.max(1, Number(prefillProduct.available_qty) || 1));
+      setGrossWt(Number(prefillProduct.gross_wt) || 10);
+      setPurity(Number(prefillProduct.purity) || 91.6);
+      setExpectedRate(Number(prefillProduct.rate_per_gm) || defaultPreset.rate);
+      setNotes(prefillProduct.description || 'Ordered from Vendor Available Catalog');
+    } else {
+      setItemName('');
+      setNotes('');
+    }
+  }, [isOpen, existingPo, preselectedVendor, prefillProduct]);
 
   if (!isOpen) return null;
 
